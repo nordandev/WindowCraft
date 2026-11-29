@@ -1,7 +1,11 @@
 <!-- Made by Nordan -->
 # Release Checklist
 
-Status as of 2026-11-21: 1.5.2 is the current release. It fixes Security / Recommended after
+Status as of 2026-11-29: 1.6.0 is the current release. It adds link extensions (`ui.link`, run with
+`--out <folder> -- <link>`), keeps an extension's `data` folder on update, and goes with YouTube
+downloader 1.0.0 in WindowCraftExtensions, see `docs/RELEASE-NOTES-1.6.0.md`. The extension ran
+outside the app; the flow in the app has not been clicked by hand and no VM pass ran yet.
+1.5.2 fixes Security / Recommended after
 Disable ALL Updates, marks Remove Microsoft Edge as irreversible and fixes the New Outlook
 toggle, and adds the user guide in `docs/guide/`, see `docs/RELEASE-NOTES-1.5.2.md`. No VM pass
 ran for 1.5.2. 1.5.1 adds a drop-down list for extensions
@@ -244,7 +248,7 @@ These do not need repeating unless the code changes.
 
 | Area | Result |
 | :--- | :--- |
-| Unit and integration tests | 558 pass in 1.5.2 and 1.5.1 (554 in 1.5.0, 538 in 1.3.0, 511 in 1.2.1, 504 in 1.2.0, 449 in 1.1.0, 432 in 1.0.3, 407 in 1.0.0), 4 network tests are opt-in and pass (pinned downloads, TLS, DNS benchmark), clippy clean with `-D warnings` |
+| Unit and integration tests | 564 pass in 1.6.0 (558 in 1.5.2 and 1.5.1, 554 in 1.5.0, 538 in 1.3.0, 511 in 1.2.1, 504 in 1.2.0, 449 in 1.1.0, 432 in 1.0.3, 407 in 1.0.0), 4 network tests are opt-in and pass (pinned downloads, TLS, DNS benchmark), clippy clean with `-D warnings` |
 | GitHub CI | Passes on an elevated Windows Server 2025 runner, including the ARM64 compile |
 | Lockfile | `cargo check --locked` passes |
 | Console program | `windowcraft-cli` waits, passes output through, returns exit codes, and reports a missing `windowcraft.exe` |

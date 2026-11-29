@@ -1,6 +1,14 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 1.6.0 - 2026-11-29
+
+Extensions can take a web link instead of files, and the YouTube downloader is back as an extension.
+
+- The `ui` block of an extension can have `link` in place of `dialog`, `files` and `patterns`: a placeholder text and 1 to 8 hosts. WindowCraft then shows a field for the link, the button from the list entry, and "Save to" with the Downloads folder and a Browse button. The button stays off until the link is an http or https link to one of the hosts or a subdomain of one, with no user name in it and something after the host; another link shows "This extension does not take this link." WindowCraft runs `<exe> --json --lang <tag> [--to <value>] --out <folder> -- <link>`. The link and the folder are kept until WindowCraft closes and are not written anywhere, and these runs stay out of `windowcraft.log` like file runs. An entry with `link` and a file picker field, or with `link` and patterns in its list, is left out. 1.5.x leaves every entry with `link` out of its list.
+- An update of an extension keeps the `data` folder in the extension's folder, so tools an extension fetched for itself are not downloaded again. Uninstall still deletes the whole folder.
+- YouTube downloader 1.0.0 (by WindowCraft Dev Team, MIT) is in the extension list. It saves one video as MP4 (H.264 and AAC when YouTube has them) or its sound as MP3. The first download fetches yt-dlp, ffmpeg and Deno from their GitHub releases, about 150 MB, checks their SHA-256 and keeps them in the extension's `data` folder, about 300 MB on disk; a new yt-dlp is looked for once a day. yt-dlp runs without an account, cookies, cache or config files and writes or embeds nothing besides the video. The file is named after the title, without the video id, and cleaned with the metadata stripper code before it reaches the chosen folder. Cancel also ends yt-dlp, ffmpeg and Deno.
+
 ## 1.5.2 - 2026-11-21
 
 Three fixes in the catalog, found while writing the user guide, and the guide itself.
