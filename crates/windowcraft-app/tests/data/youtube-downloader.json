@@ -1,0 +1,119 @@
+{
+  "schema": 1,
+  "id": "youtube-downloader",
+  "version": "1.0.0",
+  "name": {
+    "en": "YouTube downloader",
+    "pl": "Pobieranie z YouTube",
+    "de": "YouTube-Download",
+    "fr": "Téléchargeur YouTube",
+    "es": "Descargador de YouTube",
+    "it": "Download da YouTube",
+    "pt-BR": "Download do YouTube",
+    "uk": "Завантаження з YouTube"
+  },
+  "summary": {
+    "en": "Saves one YouTube video as MP4, or only its sound as MP3. The first download fetches yt-dlp, ffmpeg and Deno from their GitHub releases (about 150 MB) and checks their SHA-256.",
+    "pl": "Zapisuje film z YouTube jako MP4 albo sam dźwięk jako MP3. Pierwsze pobieranie ściąga yt-dlp, ffmpeg i Deno z ich wydań na GitHubie (około 150 MB) i sprawdza ich SHA-256.",
+    "de": "Speichert ein YouTube-Video als MP4 oder nur den Ton als MP3. Der erste Download lädt yt-dlp, ffmpeg und Deno aus ihren GitHub-Releases (etwa 150 MB) und prüft ihre SHA-256.",
+    "fr": "Enregistre une vidéo YouTube en MP4, ou seulement le son en MP3. Le premier téléchargement récupère yt-dlp, ffmpeg et Deno depuis leurs versions GitHub (environ 150 Mo) et vérifie leur SHA-256.",
+    "es": "Guarda un vídeo de YouTube como MP4, o solo el sonido como MP3. La primera descarga obtiene yt-dlp, ffmpeg y Deno de sus versiones en GitHub (unos 150 MB) y comprueba su SHA-256.",
+    "it": "Salva un video di YouTube come MP4, o solo l'audio come MP3. Il primo download scarica yt-dlp, ffmpeg e Deno dalle loro release su GitHub (circa 150 MB) e ne controlla lo SHA-256.",
+    "pt-BR": "Salva um vídeo do YouTube como MP4, ou só o som como MP3. O primeiro download baixa yt-dlp, ffmpeg e Deno das versões deles no GitHub (cerca de 150 MB) e confere o SHA-256.",
+    "uk": "Зберігає відео з YouTube як MP4 або лише звук як MP3. Перше завантаження бере yt-dlp, ffmpeg і Deno з їхніх випусків на GitHub (близько 150 МБ) і перевіряє їхні SHA-256."
+  },
+  "author": "WindowCraft Dev Team",
+  "license": "MIT",
+  "min_app": "1.6.0",
+  "homepage": "https://github.com/windowcraftdev/WindowCraftExtensions/tree/main/extensions/youtube-downloader",
+  "entry": "youtube-downloader.exe",
+  "ui": {
+    "title": {
+      "en": "Download from YouTube",
+      "pl": "Pobierz z YouTube",
+      "de": "Von YouTube herunterladen",
+      "fr": "Télécharger depuis YouTube",
+      "es": "Descargar de YouTube",
+      "it": "Scarica da YouTube",
+      "pt-BR": "Baixar do YouTube",
+      "uk": "Завантажити з YouTube"
+    },
+    "button": {
+      "en": "Download",
+      "pl": "Pobierz",
+      "de": "Herunterladen",
+      "fr": "Télécharger",
+      "es": "Descargar",
+      "it": "Scarica",
+      "pt-BR": "Baixar",
+      "uk": "Завантажити"
+    },
+    "note": {
+      "en": "No account, cookies, cache or history. The file is named after the video's title, and inside it there is no title, link or other metadata. The tools take about 300 MB on disk and are deleted with the extension.",
+      "pl": "Bez konta, cookies, pamięci podręcznej i historii. Plik dostaje nazwę od tytułu filmu, a w środku nie ma tytułu, linku ani innych metadanych. Narzędzia zajmują około 300 MB na dysku i znikają razem z rozszerzeniem.",
+      "de": "Kein Konto, keine Cookies, kein Cache, kein Verlauf. Die Datei heißt wie das Video, enthält aber weder Titel noch Link noch andere Metadaten. Die Werkzeuge belegen etwa 300 MB und werden mit der Erweiterung gelöscht.",
+      "fr": "Sans compte, cookies, cache ni historique. Le fichier porte le titre de la vidéo, mais il ne contient ni titre, ni lien, ni autres métadonnées. Les outils occupent environ 300 Mo et sont supprimés avec l'extension.",
+      "es": "Sin cuenta, cookies, caché ni historial. El archivo lleva el título del vídeo, pero dentro no hay título, enlace ni otros metadatos. Las herramientas ocupan unos 300 MB y se borran con la extensión.",
+      "it": "Nessun account, cookie, cache o cronologia. Il file prende il nome dal titolo del video, ma al suo interno non ci sono titolo, link o altri metadati. Gli strumenti occupano circa 300 MB e vengono eliminati con l'estensione.",
+      "pt-BR": "Sem conta, cookies, cache ou histórico. O arquivo recebe o título do vídeo, mas dentro dele não há título, link nem outros metadados. As ferramentas ocupam cerca de 300 MB e são apagadas com a extensão.",
+      "uk": "Без облікового запису, cookies, кешу та історії. Файл отримує назву відео, але всередині немає назви, посилання чи інших метаданих. Інструменти займають близько 300 МБ і видаляються разом із розширенням."
+    },
+    "link": {
+      "placeholder": {
+        "en": "Paste a YouTube link",
+        "pl": "Wklej link do YouTube",
+        "de": "YouTube-Link einfügen",
+        "fr": "Collez un lien YouTube",
+        "es": "Pega un enlace de YouTube",
+        "it": "Incolla un link di YouTube",
+        "pt-BR": "Cole um link do YouTube",
+        "uk": "Вставте посилання на YouTube"
+      },
+      "hosts": [
+        "youtube.com",
+        "youtu.be",
+        "youtube-nocookie.com"
+      ]
+    },
+    "choices": {
+      "label": {
+        "en": "Save as",
+        "pl": "Zapisz jako",
+        "de": "Speichern als",
+        "fr": "Enregistrer en",
+        "es": "Guardar como",
+        "it": "Salva come",
+        "pt-BR": "Salvar como",
+        "uk": "Зберегти як"
+      },
+      "options": [
+        {
+          "value": "mp4",
+          "label": {
+            "en": "MP4 video",
+            "pl": "Wideo MP4",
+            "de": "MP4-Video",
+            "fr": "Vidéo MP4",
+            "es": "Vídeo MP4",
+            "it": "Video MP4",
+            "pt-BR": "Vídeo MP4",
+            "uk": "Відео MP4"
+          }
+        },
+        {
+          "value": "mp3",
+          "label": {
+            "en": "MP3 sound only",
+            "pl": "Sam dźwięk MP3",
+            "de": "Nur Ton als MP3",
+            "fr": "Son seul en MP3",
+            "es": "Solo sonido MP3",
+            "it": "Solo audio MP3",
+            "pt-BR": "Só o som em MP3",
+            "uk": "Лише звук MP3"
+          }
+        }
+      ]
+    }
+  }
+}

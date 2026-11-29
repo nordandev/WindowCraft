@@ -1133,6 +1133,74 @@ fn listing_row<'a>(app: &'a App, p: Palette, listing: &'a Listing) -> El<'a> {
     container(row![lines, install].spacing(16).align_y(Alignment::Center)).width(Length::Fill).padding([10.0, ROW_INSET]).into()
 }
 
+/// The list of an installed extension, when it has one.
+fn choice_list<'a>(app: &'a App, p: Palette, installed: &'a Installed, ui: &'a extensions::Ui) -> Option<El<'a>> {
+    let tag = app.language.tag();
+    let choices = ui.choices.as_ref()?;
+    let options: Vec<Choice> = choices
+        .options
+        .iter()
+        .map(|option| Choice { value: option.value.clone(), label: extensions::localized(&option.label, tag).to_owned() })
+        .collect();
+    let current = chosen(&options, app.extension_choice(installed).as_deref());
+    let id = installed.listing.id.clone();
+    let list = select(p, options, current, move |choice: Choice| Message::ExtensionChoice(id.clone(), choice.value));
+    Some(row![caption(extensions::localized(&choices.label, tag), p.ink_secondary), list].spacing(8).align_y(Alignment::Center).into())
+}
+
+/// Rows of an extension that takes a link: what it does with its list, the
+/// link field with its button, the folder it saves into, and its note.
+fn link_rows<'a>(app: &'a App, p: Palette, installed: &'a Installed, ui: &'a extensions::Ui) -> Vec<El<'a>> {
+    let lang = app.language;
+    let tag = lang.tag();
+    let listing = &installed.listing;
+    let Some(link) = ui.link.as_ref() else {
+        return Vec::new();
+    };
+    let text = app.extension_link(&listing.id);
+    let accepted = link.accepts(text);
+    let id = listing.id.clone();
+    let field = text_input(extensions::localized(&link.placeholder, tag), text)
+        .on_input(move |value| Message::ExtensionLink(id.clone(), value))
+        .on_submit_maybe((app.job.is_none() && accepted).then(|| Message::RunExtension(listing.id.clone())))
+        .size(12)
+        .font(MONO)
+        .padding([6.0, 10.0])
+        .width(Length::Fill)
+        .style(move |_, _| text_input::Style {
+            background: p.elevated.into(),
+            border: Border { color: p.border, width: 1.0, radius: CONTROL_RADIUS.into() },
+            icon: p.ink_secondary,
+            placeholder: p.ink_tertiary,
+            value: p.ink,
+            selection: Color { a: 0.35, ..p.accent },
+        });
+    let run = (app.job.is_none() && accepted).then(|| Message::RunExtension(listing.id.clone()));
+    let start = button(p, extensions::localized(&ui.button, tag), Some(Icon::Download), Tone::Primary, run);
+    let mut entry = column![row![field, start].spacing(8).align_y(Alignment::Center)].spacing(6);
+    if !text.trim().is_empty() && !accepted {
+        entry = entry.push(caption(t(lang, Msg::ExtLinkRefused), p.amber));
+    }
+    let browse = button(p, t(lang, Msg::Browse), Some(Icon::Folder), Tone::Secondary, app.job.is_none().then_some(Message::ExtensionBrowseFolder));
+    let folder = row![
+        caption(t(lang, Msg::ExtSaveTo), p.ink_secondary),
+        mono(app.save_folder().display().to_string(), p.ink).width(Length::Fill),
+        browse,
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let trailing = choice_list(app, p, installed, ui).unwrap_or_else(|| space().width(0).into());
+    let mut rows = vec![
+        setting_row(p, extensions::localized(&ui.title, tag), listing.summary(tag), trailing),
+        container(entry).width(Length::Fill).padding([10.0, ROW_INSET]).into(),
+        container(folder).width(Length::Fill).padding([10.0, ROW_INSET]).into(),
+    ];
+    if let Some(note) = &ui.note {
+        rows.push(note_row(extensions::localized(note, tag), p.ink_tertiary));
+    }
+    rows
+}
+
 /// Rows of an installed extension: its button, its note, and what is
 /// installed with Update and Uninstall.
 fn installed_rows<'a>(app: &'a App, p: Palette, installed: &'a Installed) -> Vec<El<'a>> {
@@ -1142,6 +1210,7 @@ fn installed_rows<'a>(app: &'a App, p: Palette, installed: &'a Installed) -> Vec
     let idle = app.job.is_none();
     let mut rows = Vec::new();
     match &listing.ui {
+        Some(ui) if ui.link.is_some() => rows.extend(link_rows(app, p, installed, ui)),
         Some(ui) => {
             let run = idle.then(|| Message::RunExtension(listing.id.clone()));
             let start = button(p, extensions::localized(&ui.button, tag), Some(Icon::Folder), Tone::Primary, run);

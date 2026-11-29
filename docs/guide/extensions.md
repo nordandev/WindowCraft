@@ -22,15 +22,15 @@ Note: Running an extension while elevated requires its folder and executable ACL
 
 ### Update
 
-Shown on an installed extension when the fetched list contains a newer version compatible with the running WindowCraft version and processor architecture. Downloads the new executable into a `.download` staging folder, verifies SHA-256, and replaces the previous folder only after the download completes.
+Shown on an installed extension when the fetched list contains a newer version compatible with the running WindowCraft version and processor architecture. Downloads the new executable into a `.download` staging folder, verifies SHA-256, and replaces the previous folder only after the download completes. The extension's `data` folder, where the YouTube downloader keeps its tools, moves into the new folder.
 
-Changes: Replaces `%LocalAppData%\WindowCraft\extensions\<id>`.
+Changes: Replaces `%LocalAppData%\WindowCraft\extensions\<id>` except its `data` folder.
 
 Undo: Click `Uninstall`.
 
 ### Uninstall
 
-Deletes the extension's folder under `%LocalAppData%\WindowCraft\extensions\<id>`.
+Deletes the extension's folder under `%LocalAppData%\WindowCraft\extensions\<id>`, with its `data` folder.
 
 Changes: Removes `%LocalAppData%\WindowCraft\extensions\<id>`.
 
@@ -132,3 +132,19 @@ Inputs: `*.md;*.markdown`
 | Convert to | `--to` | What it does |
 | --- | --- | --- |
 | HTML page from Markdown | `html` | Renders Markdown files to a standalone HTML document, escaping raw HTML inside the Markdown so it displays as text instead of executing. |
+
+## YouTube downloader
+
+Manifest id `youtube-downloader` (version `1.0.0`, MIT license, requires WindowCraft `1.6.0` or newer). Runs `youtube-downloader.exe --json --lang <tag> --to <mp4|mp3> --out <folder> -- <link>`.
+
+### Download from YouTube
+
+Paste a link into the field, pick `MP4 video` or `MP3 sound only` in `Save as`, and click `Download`. The button stays off until the link is an `http` or `https` link to `youtube.com`, `youtu.be` or `youtube-nocookie.com` (or a subdomain of one) with something after the host; another link shows "This extension does not take this link." `Save to` is the Downloads folder until you pick another with `Browse`. The link, the list value and the folder are kept until WindowCraft closes and are not written anywhere.
+
+The first download fetches yt-dlp, ffmpeg (`yt-dlp/FFmpeg-Builds`, GPL shared build: `ffmpeg.exe`, `ffprobe.exe` and their DLLs) and Deno from their GitHub releases, about 150 MB, and checks each against the SHA-256 GitHub lists for the release file, or against the checksum file of the release. A new yt-dlp release is looked for once a day; when GitHub cannot be reached, the yt-dlp already there is used. The file is named after the video's title, without the video id, and cleaned with the metadata stripper code before it is moved into the folder. A name that is taken gets ` (2)`.
+
+Changes: Creates `<title>.mp4` or `<title>.mp3` in the chosen folder. The first download creates `%LocalAppData%\WindowCraft\extensions\youtube-downloader\data\tools` (about 300 MB). Parts, yt-dlp's temporary files and Deno's cache go to `data\staging`, which is emptied after every download. A cancelled download leaves its parts there until the next download empties the folder first.
+
+Undo: Delete the saved file. `Uninstall` deletes the tools.
+
+Note: yt-dlp runs with `--ignore-config`, `--no-cache-dir`, `--no-cookies` and `--no-playlist`, and writes or embeds no info JSON, description, thumbnail, subtitles, comments, chapters or metadata. Downloads go through the `curl.exe` and unpacking through the `tar.exe` of Windows. Cancel ends yt-dlp, ffmpeg, Deno and curl together with the extension.

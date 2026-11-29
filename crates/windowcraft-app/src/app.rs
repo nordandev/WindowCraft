@@ -375,6 +375,11 @@ pub enum Message {
     ExtensionFilesPicked(String, Option<String>, Vec<PathBuf>),
     /// A value picked in the list of an installed extension.
     ExtensionChoice(String, String),
+    /// The text in the link field of an installed extension.
+    ExtensionLink(String, String),
+    /// Opens the folder picker for the folder link extensions save into.
+    ExtensionBrowseFolder,
+    ExtensionFolderPicked(Option<PathBuf>),
     // Time Machine
     /// None keeps what is shown, because the read failed.
     Refreshed(Option<Vec<Session>>, Option<Vec<Drift>>),
@@ -547,6 +552,12 @@ pub struct App {
     /// The value picked in the list of each installed extension, by id. It is
     /// kept until WindowCraft closes.
     pub extension_choices: BTreeMap<String, String>,
+    /// The link typed into each link extension, by id, kept until
+    /// WindowCraft closes and never written anywhere.
+    pub extension_links: BTreeMap<String, String>,
+    /// Where link extensions save; the Downloads folder until the user picks
+    /// another.
+    pub save_folder: Option<PathBuf>,
     // Time Machine
     pub sessions: Vec<Session>,
     pub drift: Vec<Drift>,
@@ -630,6 +641,15 @@ fn extension_list_error(lang: Language, error: EngineError) -> String {
     }
 }
 
+/// An extension whose files could have been changed gets a sentence the
+/// user can act on.
+fn extension_error(lang: Language, error: EngineError) -> EngineError {
+    match error {
+        EngineError::Invalid(kind) if kind == extensions::UNTRUSTED => EngineError::Message(t(lang, Msg::ExtUntrusted).to_owned()),
+        other => other,
+    }
+}
+
 /// Input box id for `Ctrl+K`.
 pub fn search_id() -> widget::Id {
     widget::Id::new("global-search")
@@ -709,6 +729,8 @@ impl App {
             extensions: ExtensionList::NotFetched,
             installed_extensions: Vec::new(),
             extension_choices: BTreeMap::new(),
+            extension_links: BTreeMap::new(),
+            save_folder: None,
             sessions: Vec::new(),
             drift: Vec::new(),
             open_session: None,
@@ -933,6 +955,14 @@ impl App {
         let picked = self.extension_choices.get(&installed.listing.id);
         let option = picked.and_then(|value| choices.options.iter().find(|option| &option.value == value)).or(choices.options.first())?;
         Some(option.value.clone())
+    }
+
+    pub fn extension_link(&self, id: &str) -> &str {
+        self.extension_links.get(id).map_or("", String::as_str)
+    }
+
+    pub fn save_folder(&self) -> PathBuf {
+        self.save_folder.clone().unwrap_or_else(windowcraft_engine::win::downloads_dir)
     }
 
     fn queued_count(&self) -> usize {
@@ -1865,6 +1895,21 @@ impl App {
                     return Task::none();
                 };
                 let choice = self.extension_choice(installed);
+                if let Some(link) = &ui.link {
+                    let text = self.extension_link(&id).trim().to_owned();
+                    if !link.accepts(&text) {
+                        return Task::none();
+                    }
+                    let installed = installed.clone();
+                    let folder = self.save_folder();
+                    let lang = self.language;
+                    let label = installed.listing.name(lang.tag()).to_owned();
+                    return self.start_job_of_kind(&label, JobKind::ExtensionRun, move |context| {
+                        let target = extensions::Target::Link(&text, &folder);
+                        extensions::run(&installed, lang.tag(), choice.as_deref(), target, &context.cancel, |share, step| context.progress(share, step))
+                            .map_err(|error| extension_error(lang, error))
+                    });
+                }
                 let tag = self.language.tag();
                 let (title, label) = (extensions::localized(&ui.dialog, tag).to_owned(), extensions::localized(&ui.files, tag).to_owned());
                 let patterns = ui.patterns_for(choice.as_deref()).to_owned();
@@ -1874,6 +1919,17 @@ impl App {
             }
             Message::ExtensionChoice(id, value) => {
                 self.extension_choices.insert(id, value);
+            }
+            Message::ExtensionLink(id, text) => {
+                self.extension_links.insert(id, text);
+            }
+            Message::ExtensionBrowseFolder => {
+                return Task::perform(platform::pick_folder(t(self.language, Msg::ExtChooseFolder)), Message::ExtensionFolderPicked);
+            }
+            Message::ExtensionFolderPicked(folder) => {
+                if let Some(folder) = folder {
+                    self.save_folder = Some(folder);
+                }
             }
             Message::ExtensionFilesPicked(id, choice, files) => {
                 let Some(installed) = self.installed_extension(&id).cloned() else {
@@ -1885,13 +1941,9 @@ impl App {
                 let lang = self.language;
                 let label = installed.listing.name(lang.tag()).to_owned();
                 return self.start_job_of_kind(&label, JobKind::ExtensionRun, move |context| {
-                    extensions::run(&installed, lang.tag(), choice.as_deref(), &files, &context.cancel, |share, step| context.progress(share, step))
-                        .map_err(|error| match error {
-                            EngineError::Invalid(kind) if kind == extensions::UNTRUSTED => {
-                                EngineError::Message(t(lang, Msg::ExtUntrusted).to_owned())
-                            }
-                            other => other,
-                        })
+                    let target = extensions::Target::Files(&files);
+                    extensions::run(&installed, lang.tag(), choice.as_deref(), target, &context.cancel, |share, step| context.progress(share, step))
+                        .map_err(|error| extension_error(lang, error))
                 });
             }
             Message::Refreshed(sessions, drift) => {
@@ -3495,6 +3547,44 @@ mod tests {
         assert!(rig.app.job.is_none());
     }
 
+    /// The YouTube downloader's manifest, a copy of the one in WindowCraftExtensions.
+    fn listing_with_link() -> Listing {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/youtube-downloader.json");
+        let entry: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(manifest).unwrap()).unwrap();
+        let mut listings = extensions::parse_index(&serde_json::json!({ "schema": 1, "extensions": [entry] }).to_string()).unwrap();
+        assert_eq!(listings.len(), 1, "the downloader manifest breaks a rule of extensions.rs");
+        listings.remove(0)
+    }
+
+    #[test]
+    fn a_link_extension_starts_only_with_a_link_it_takes() {
+        let mut rig = rig("extlink");
+        send(&mut rig.app, Message::Navigate(Page::Extensions));
+        let downloader = Installed { listing: listing_with_link(), exe: PathBuf::from("youtube-downloader.exe") };
+        rig.app.installed_extensions = vec![downloader.clone()];
+        assert_eq!(rig.app.extension_choice(&downloader).as_deref(), Some("mp4"));
+        assert_eq!(rig.app.save_folder(), windowcraft_engine::win::downloads_dir());
+        drop(crate::views::view(&rig.app));
+        let id = "youtube-downloader".to_owned();
+        // No link, or a link to another site, starts nothing.
+        assert_eq!(rig.app.update(Message::RunExtension(id.clone())).units(), 0);
+        send(&mut rig.app, Message::ExtensionLink(id.clone(), "https://example.com/watch?v=a".to_owned()));
+        drop(crate::views::view(&rig.app));
+        assert_eq!(rig.app.update(Message::RunExtension(id.clone())).units(), 0);
+        assert!(rig.app.job.is_none());
+        send(&mut rig.app, Message::ExtensionLink(id.clone(), "https://youtu.be/jNQXAC9IVRw".to_owned()));
+        assert_eq!(rig.app.extension_link(&id), "https://youtu.be/jNQXAC9IVRw");
+        send(&mut rig.app, Message::ExtensionChoice(id.clone(), "mp3".to_owned()));
+        assert_eq!(rig.app.extension_choice(&downloader).as_deref(), Some("mp3"));
+        drop(crate::views::view(&rig.app));
+        // A cancelled folder picker keeps the folder.
+        let folder = PathBuf::from(r"D:\Videos");
+        send(&mut rig.app, Message::ExtensionFolderPicked(Some(folder.clone())));
+        send(&mut rig.app, Message::ExtensionFolderPicked(None));
+        assert_eq!(rig.app.save_folder(), folder);
+        drop(crate::views::view(&rig.app));
+    }
+
     #[test]
     fn installed_extensions_show_their_row_and_offer_an_update() {
         let (stripper, newer, others) = sample_listings();
@@ -4119,6 +4209,16 @@ mod tests {
             ] {
                 rig.app.extensions = state;
                 rig.app.installed_extensions = mine;
+                settle(&mut rig.app);
+                rig.app.tip = None;
+                render(&rig.app, size, &out.join(format!("{name}-{suffix}.png")));
+            }
+            rig.app.extensions = ExtensionList::NotFetched;
+            rig.app.installed_extensions = vec![Installed { listing: listing_with_link(), exe: PathBuf::from("youtube-downloader.exe") }];
+            // A made-up folder, so no path of this computer appears.
+            rig.app.save_folder = Some(PathBuf::from(r"C:\Users\User\Downloads"));
+            for (link, name) in [("", "9-link-empty"), ("https://example.com/watch?v=a", "10-link-refused"), ("https://youtu.be/jNQXAC9IVRw", "11-link")] {
+                send(&mut rig.app, Message::ExtensionLink("youtube-downloader".to_owned(), link.to_owned()));
                 settle(&mut rig.app);
                 rig.app.tip = None;
                 render(&rig.app, size, &out.join(format!("{name}-{suffix}.png")));

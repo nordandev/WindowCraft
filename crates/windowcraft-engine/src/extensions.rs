@@ -17,7 +17,13 @@
 //! WindowCraft runs an extension as `<entry> --json --lang <tag> -- <file>...`
 //! and reads one JSON object per line from its output: `progress` with
 //! `step`, then `summary` on success or `error` on failure. An extension
-//! with a `choices` list gets `--to <value>` before `--`.
+//! with a `choices` list gets `--to <value>` before `--`. An extension
+//! with a `link` field takes a web link instead of files and runs as
+//! `<entry> --json --lang <tag> [--to <value>] --out <folder> -- <link>`.
+//!
+//! An extension may keep what it fetches or writes for itself in a `data`
+//! folder next to its exe. An update keeps that folder; uninstalling the
+//! extension deletes it with everything else.
 
 use crate::download::{block_on, download, download_accepting, fetch_text, fetch_text_accepting};
 use crate::error::{EngineError, Result};
@@ -49,6 +55,12 @@ const MAX_LICENSE: usize = 64;
 const MAX_CHOICES: usize = 40;
 const MAX_CHOICE_VALUE: usize = 16;
 const MAX_CHOICE_LABEL: usize = 40;
+const MAX_HOSTS: usize = 8;
+const MAX_PLACEHOLDER: usize = 60;
+/// Longest link passed to an extension.
+const MAX_LINK: usize = 2048;
+/// The folder of an installed extension that an update keeps.
+const DATA: &str = "data";
 /// A real index is a few kilobytes; anything far bigger is not one.
 const MAX_INDEX_BYTES: usize = 1 << 20;
 /// Longest text taken from an extension's output.
@@ -62,18 +74,21 @@ const OCTET: Option<&str> = Some("application/octet-stream");
 pub type Texts = BTreeMap<String, String>;
 
 /// The row of an installed extension: a button that opens a file picker
-/// and runs the extension on the chosen files.
+/// and runs the extension on the chosen files, or, with `link`, a field for
+/// a web link and a folder to save into.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ui {
     pub title: Texts,
     pub button: Texts,
     pub note: Option<Texts>,
-    /// Title of the file picker.
+    /// Title of the file picker. Empty with `link`.
     pub dialog: Texts,
-    /// Name of the file type filter in the picker.
+    /// Name of the file type filter in the picker. Empty with `link`.
     pub files: Texts,
-    /// `*.jpg;*.png` and so on.
+    /// `*.jpg;*.png` and so on. Empty with `link`.
     pub patterns: String,
+    /// The extension takes a link instead of files.
+    pub link: Option<Link>,
     /// A list next to the button, for an extension that does one of several
     /// things, such as a converter and its target format.
     pub choices: Option<Choices>,
@@ -95,6 +110,40 @@ pub struct ChoiceOption {
     /// Files the picker shows for this option, else the `patterns` of the
     /// whole extension.
     pub patterns: Option<String>,
+}
+
+/// The link field of an extension that works on a web page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    /// Shown in the empty field.
+    pub placeholder: Texts,
+    /// Sites the extension accepts, such as `youtube.com`. A subdomain of
+    /// one counts too.
+    pub hosts: Vec<String>,
+}
+
+impl Link {
+    /// `text` is an http or https link to one of the hosts, with a path or
+    /// query after the host.
+    pub fn accepts(&self, text: &str) -> bool {
+        let text = text.trim();
+        if text.is_empty() || text.len() > MAX_LINK || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return false;
+        }
+        let Some(rest) = text.strip_prefix("https://").or_else(|| text.strip_prefix("http://")) else {
+            return false;
+        };
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let authority = &rest[..end];
+        if authority.contains('@') {
+            return false;
+        }
+        let host = authority.split(':').next().unwrap_or_default().to_ascii_lowercase();
+        let known = self.hosts.iter().any(|allowed| {
+            host == *allowed || host.strip_suffix(allowed.as_str()).is_some_and(|sub| sub.len() > 1 && sub.ends_with('.'))
+        });
+        known && rest.len() - end > 1
+    }
 }
 
 impl Ui {
@@ -201,11 +250,22 @@ struct RawUi {
     button: Texts,
     #[serde(default)]
     note: Option<Texts>,
-    dialog: Texts,
-    files: Texts,
-    patterns: String,
+    #[serde(default)]
+    dialog: Option<Texts>,
+    #[serde(default)]
+    files: Option<Texts>,
+    #[serde(default)]
+    patterns: Option<String>,
     #[serde(default)]
     choices: Option<RawChoices>,
+    #[serde(default)]
+    link: Option<RawLink>,
+}
+
+#[derive(Deserialize)]
+struct RawLink {
+    placeholder: Texts,
+    hosts: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -314,9 +374,24 @@ fn check(raw: RawListing, raw_text: String) -> Option<Listing> {
     let ui = match raw.ui {
         None => None,
         Some(ui) => {
-            if !valid_patterns(&ui.patterns) {
-                return None;
-            }
+            let choices = match ui.choices {
+                Some(raw) => Some(choices(raw)?),
+                None => None,
+            };
+            // A link row has no file picker, so nothing of one may be there,
+            // and a file row needs all of it.
+            let (dialog, files, patterns, link) = match (ui.link, ui.dialog, ui.files, ui.patterns) {
+                (Some(raw), None, None, None) => {
+                    if choices.as_ref().is_some_and(|choices| choices.options.iter().any(|option| option.patterns.is_some())) {
+                        return None;
+                    }
+                    (Texts::new(), Texts::new(), String::new(), Some(link(raw)?))
+                }
+                (None, Some(dialog), Some(files), Some(patterns)) if valid_patterns(&patterns) => {
+                    (texts(dialog, 80)?, texts(files, 60)?, patterns, None)
+                }
+                _ => return None,
+            };
             Some(Ui {
                 title: texts(ui.title, 80)?,
                 button: texts(ui.button, 32)?,
@@ -324,13 +399,11 @@ fn check(raw: RawListing, raw_text: String) -> Option<Listing> {
                     Some(note) => Some(texts(note, 280)?),
                     None => None,
                 },
-                dialog: texts(ui.dialog, 80)?,
-                files: texts(ui.files, 60)?,
-                patterns: ui.patterns,
-                choices: match ui.choices {
-                    Some(raw) => Some(choices(raw)?),
-                    None => None,
-                },
+                dialog,
+                files,
+                patterns,
+                link,
+                choices,
             })
         }
     };
@@ -383,6 +456,24 @@ fn choices(raw: RawChoices) -> Option<Choices> {
         options.push(ChoiceOption { value: option.value, label: texts(option.label, MAX_CHOICE_LABEL)?, patterns: option.patterns });
     }
     Some(Choices { label: texts(raw.label, MAX_CHOICE_LABEL)?, options })
+}
+
+/// A plain lowercase domain name with at least one dot.
+fn valid_host(host: &str) -> bool {
+    (4..=253).contains(&host.len())
+        && host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+        && host.contains('.')
+        && host.split('.').all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-'))
+}
+
+fn link(raw: RawLink) -> Option<Link> {
+    if !(1..=MAX_HOSTS).contains(&raw.hosts.len()) || !raw.hosts.iter().all(|host| valid_host(host)) {
+        return None;
+    }
+    let mut hosts = raw.hosts;
+    hosts.sort();
+    hosts.dedup();
+    Some(Link { placeholder: texts(raw.placeholder, MAX_PLACEHOLDER)?, hosts })
 }
 
 /// Language map with only known tags, each text valid, and "en" present.
@@ -487,6 +578,11 @@ fn install_in(
         std::fs::write(&manifest, &listing.raw).map_err(io_error(&manifest))?;
         cancel.check()?;
         let target = root.join(&listing.id);
+        let kept = target.join(DATA);
+        if kept.is_dir() && !is_link(&kept) {
+            let moved = staging.join(DATA);
+            std::fs::rename(&kept, &moved).map_err(io_error(&moved))?;
+        }
         remove_dir(&target)?;
         std::fs::rename(&staging, &target).map_err(io_error(&target))
     })();
@@ -682,34 +778,45 @@ fn clean_output(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).take(MAX_OUTPUT_TEXT).collect::<String>().trim().to_owned()
 }
 
-/// The arguments before the files. A choice the extension's list does not
-/// have is left out.
-fn leading_args<'a>(installed: &Installed, lang: &'a str, choice: Option<&'a str>) -> Vec<&'a str> {
+/// What an extension works on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target<'a> {
+    Files(&'a [PathBuf]),
+    /// A link and the folder to save into.
+    Link(&'a str, &'a Path),
+}
+
+/// The arguments before the files or the link. A choice the extension's
+/// list does not have is left out.
+fn leading_args<'a>(installed: &Installed, lang: &'a str, choice: Option<&'a str>, folder: Option<&'a str>) -> Vec<&'a str> {
     let mut args = vec!["--json", "--lang", lang];
     if let Some(value) = choice.filter(|value| installed.listing.ui.as_ref().is_some_and(|ui| ui.choice(value).is_some())) {
         args.extend(["--to", value]);
+    }
+    if let Some(folder) = folder {
+        args.extend(["--out", folder]);
     }
     args.push("--");
     args
 }
 
-/// Runs an installed extension on `files` and returns its summary. `choice`
-/// is the value picked in the extension's list. A sentence from the
-/// extension comes back as `EngineError::Message`.
+/// Runs an installed extension on `target` and returns its summary.
+/// `choice` is the value picked in the extension's list. A sentence from
+/// the extension comes back as `EngineError::Message`.
 pub fn run(
     installed: &Installed,
     lang: &str,
     choice: Option<&str>,
-    files: &[PathBuf],
+    target: Target<'_>,
     cancel: &CancelToken,
     mut progress: impl FnMut(f32, String),
 ) -> Result<String> {
     if !trusted(installed) {
         return Err(EngineError::Invalid(UNTRUSTED.to_owned()));
     }
-    let paths: Vec<String> = files.iter().map(|file| file.display().to_string()).collect();
-    let mut args = leading_args(installed, lang, choice);
-    args.extend(paths.iter().map(String::as_str));
+    let (inputs, folder) = inputs(installed, target)?;
+    let mut args = leading_args(installed, lang, choice, folder.as_deref());
+    args.extend(inputs.iter().map(String::as_str));
     let (mut summary, mut error, mut last) = (None, None, String::new());
     let output = crate::process::run(&installed.exe, &args, cancel, RUN_TIMEOUT, |line| match parse_line(line) {
         Line::Progress(share, step) => progress(share, step),
@@ -725,6 +832,20 @@ pub fn run(
         (0, Some(summary), _) => Ok(summary),
         (_, _, Some(error)) => Err(EngineError::Message(error)),
         (code, _, None) => Err(EngineError::Process { program: installed.listing.id.clone(), code, detail: last }),
+    }
+}
+
+/// The values after `--`, and the folder for `--out`. A link goes only to
+/// an extension with a link field that accepts it, and files only to one
+/// without.
+fn inputs(installed: &Installed, target: Target<'_>) -> Result<(Vec<String>, Option<String>)> {
+    let link = installed.listing.ui.as_ref().and_then(|ui| ui.link.as_ref());
+    match (target, link) {
+        (Target::Files(files), None) => Ok((files.iter().map(|file| file.display().to_string()).collect(), None)),
+        (Target::Link(text, folder), Some(link)) if link.accepts(text) => {
+            Ok((vec![text.trim().to_owned()], Some(folder.display().to_string())))
+        }
+        _ => Err(EngineError::Invalid(format!("input for {}", installed.listing.id))),
     }
 }
 
@@ -918,11 +1039,146 @@ mod tests {
     #[test]
     fn only_a_listed_choice_reaches_the_command_line() {
         let installed = Installed { listing: converter(), exe: PathBuf::from("convert.exe") };
-        assert_eq!(leading_args(&installed, "pl", Some("mp3")), ["--json", "--lang", "pl", "--to", "mp3", "--"]);
-        assert_eq!(leading_args(&installed, "pl", Some("--help")), ["--json", "--lang", "pl", "--"]);
-        assert_eq!(leading_args(&installed, "en", None), ["--json", "--lang", "en", "--"]);
+        assert_eq!(leading_args(&installed, "pl", Some("mp3"), None), ["--json", "--lang", "pl", "--to", "mp3", "--"]);
+        assert_eq!(leading_args(&installed, "pl", Some("--help"), None), ["--json", "--lang", "pl", "--"]);
+        assert_eq!(leading_args(&installed, "en", None, None), ["--json", "--lang", "en", "--"]);
         let plain = Installed { listing: hello(), exe: PathBuf::from("hello.exe") };
-        assert_eq!(leading_args(&plain, "en", Some("mp3")), ["--json", "--lang", "en", "--"]);
+        assert_eq!(leading_args(&plain, "en", Some("mp3"), None), ["--json", "--lang", "en", "--"]);
+    }
+
+    fn with_link(link: serde_json::Value) -> serde_json::Value {
+        let mut listing = entry("youtube-downloader");
+        let ui = listing["ui"].as_object_mut().unwrap();
+        for key in ["dialog", "files", "patterns"] {
+            ui.remove(key);
+        }
+        ui.insert("link".to_owned(), link);
+        ui.insert(
+            "choices".to_owned(),
+            serde_json::json!({ "label": { "en": "Save as" }, "options": [
+                { "value": "mp4", "label": { "en": "MP4 video" } },
+                { "value": "mp3", "label": { "en": "MP3 sound" } }
+            ] }),
+        );
+        listing
+    }
+
+    fn downloader() -> Listing {
+        let link = serde_json::json!({ "placeholder": { "en": "Paste a YouTube link", "pl": "Wklej link do YouTube" }, "hosts": ["youtu.be", "youtube.com"] });
+        parse_index(&index(vec![with_link(link)])).unwrap().remove(0)
+    }
+
+    #[test]
+    fn a_link_row_reads_its_hosts_and_has_no_file_picker() {
+        let ui = downloader().ui.unwrap();
+        let link = ui.link.as_ref().unwrap();
+        assert_eq!(localized(&link.placeholder, "pl"), "Wklej link do YouTube");
+        assert_eq!(link.hosts, ["youtu.be", "youtube.com"]);
+        assert!(ui.patterns.is_empty() && ui.dialog.is_empty() && ui.files.is_empty());
+        assert!(hello().ui.unwrap().link.is_none());
+    }
+
+    #[test]
+    fn a_link_row_that_breaks_a_rule_drops_the_entry() {
+        let placeholder = serde_json::json!({ "en": "Paste a link" });
+        for hosts in [
+            serde_json::json!([]),
+            serde_json::json!(["YouTube.com"]),
+            serde_json::json!(["localhost"]),
+            serde_json::json!(["youtube.com/watch"]),
+            serde_json::json!([".youtube.com"]),
+            serde_json::json!(["-a.com"]),
+            serde_json::json!(["a.com", "b.com", "c.com", "d.com", "e.com", "f.com", "g.com", "h.com", "i.com"]),
+        ] {
+            let listing = with_link(serde_json::json!({ "placeholder": placeholder, "hosts": hosts }));
+            assert!(parse_index(&index(vec![listing])).unwrap().is_empty(), "{hosts}");
+        }
+        let mut no_placeholder = with_link(serde_json::json!({ "hosts": ["youtube.com"] }));
+        assert!(parse_index(&index(vec![no_placeholder.clone()])).unwrap().is_empty());
+        no_placeholder["ui"]["link"]["placeholder"] = placeholder.clone();
+        assert_eq!(parse_index(&index(vec![no_placeholder.clone()])).unwrap().len(), 1);
+        // A link row with file picker fields, or a choice with patterns, is
+        // neither kind of row.
+        let mut both = no_placeholder.clone();
+        both["ui"]["patterns"] = serde_json::json!("*.txt");
+        assert!(parse_index(&index(vec![both])).unwrap().is_empty());
+        let mut patterned = no_placeholder.clone();
+        patterned["ui"]["choices"]["options"][0]["patterns"] = serde_json::json!("*.mp4");
+        assert!(parse_index(&index(vec![patterned])).unwrap().is_empty());
+        let mut half = entry("hello");
+        half["ui"].as_object_mut().unwrap().remove("files");
+        assert!(parse_index(&index(vec![half])).unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_links_to_the_listed_hosts_are_accepted() {
+        let ui = downloader().ui.unwrap();
+        let link = ui.link.as_ref().unwrap();
+        for good in [
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            "https://youtu.be/jNQXAC9IVRw",
+            "http://m.youtube.com/watch?v=a",
+            "  https://music.youtube.com/watch?v=a  ",
+            "https://WWW.YOUTUBE.COM:443/shorts/a",
+            "https://youtube.com/?v=a",
+        ] {
+            assert!(link.accepts(good), "{good}");
+        }
+        for bad in [
+            "",
+            "youtube.com/watch?v=a",
+            "https://youtube.com",
+            "https://youtube.com/",
+            "https://notyoutube.com/watch?v=a",
+            "https://youtube.com.evil.example/watch?v=a",
+            "https://evil.example/youtube.com/watch",
+            "https://user@youtube.com/watch?v=a",
+            "https://.youtube.com/watch?v=a",
+            "https://youtu.be/a b",
+            "--exec calc",
+            "file:///C:/Windows/win.ini",
+            "ftp://youtube.com/watch",
+        ] {
+            assert!(!link.accepts(bad), "{bad}");
+        }
+        assert!(!link.accepts(&format!("https://youtu.be/{}", "a".repeat(MAX_LINK))));
+    }
+
+    #[test]
+    fn a_link_goes_after_the_folder_and_only_to_a_link_extension() {
+        let installed = Installed { listing: downloader(), exe: PathBuf::from("youtube-downloader.exe") };
+        let folder = Path::new(r"C:UsersaDownloads");
+        let (values, out) = inputs(&installed, Target::Link(" https://youtu.be/a ", folder)).unwrap();
+        assert_eq!((values, out.as_deref()), (vec!["https://youtu.be/a".to_owned()], Some(r"C:UsersaDownloads")));
+        assert_eq!(
+            leading_args(&installed, "pl", Some("mp3"), Some(r"C:UsersaDownloads")),
+            ["--json", "--lang", "pl", "--to", "mp3", "--out", r"C:UsersaDownloads", "--"]
+        );
+        assert!(inputs(&installed, Target::Link("https://example.com/a", folder)).is_err());
+        assert!(inputs(&installed, Target::Files(&[PathBuf::from("a.mp4")])).is_err());
+        let plain = Installed { listing: hello(), exe: PathBuf::from("hello.exe") };
+        assert!(inputs(&plain, Target::Link("https://youtu.be/a", folder)).is_err());
+        assert_eq!(inputs(&plain, Target::Files(&[PathBuf::from("a.txt")])).unwrap(), (vec!["a.txt".to_owned()], None));
+    }
+
+    #[test]
+    fn an_update_keeps_the_data_folder_and_uninstall_removes_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("extensions");
+        let listing = hello();
+        install_in(&root, &listing, &CancelToken::new(), |_, file| std::fs::write(file, b"old").map_err(io_error(file))).unwrap();
+        let data = root.join("hello").join(DATA);
+        std::fs::create_dir_all(data.join("tools")).unwrap();
+        std::fs::write(data.join("tools").join("yt-dlp.exe"), b"tool").unwrap();
+        std::fs::write(root.join("hello").join("left.txt"), b"x").unwrap();
+        let mut newer = hello();
+        newer.version = "2.0.0".to_owned();
+        install_in(&root, &newer, &CancelToken::new(), |_, file| std::fs::write(file, b"new").map_err(io_error(file))).unwrap();
+        assert_eq!(std::fs::read(data.join("tools").join("yt-dlp.exe")).unwrap(), b"tool");
+        assert_eq!(std::fs::read(root.join("hello").join("hello.exe")).unwrap(), b"new");
+        assert!(!root.join("hello").join("left.txt").exists());
+        uninstall_in(&root, "hello").unwrap();
+        assert!(!root.join("hello").exists());
     }
 
     #[test]
@@ -1071,13 +1327,13 @@ mod tests {
         let photo = temp.path().join("photo.jpg");
         std::fs::write(&photo, [0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x0A, b'E', b'x', b'i', b'f', 0, 0, 1, 2, 0xFF, 0xD9]).unwrap();
         let mut steps = Vec::new();
-        let summary = run(&installed, "pl", None, std::slice::from_ref(&photo), &CancelToken::new(), |share, step| steps.push((share, step))).unwrap();
+        let summary = run(&installed, "pl", None, Target::Files(std::slice::from_ref(&photo)), &CancelToken::new(), |share, step| steps.push((share, step))).unwrap();
         println!("steps {steps:?}\nsummary {summary}");
         assert_eq!(steps, [(0.0, "1 / 1: photo.jpg".to_owned())]);
         assert!(summary.contains("photo-clean.jpg"), "{summary}");
         assert!(temp.path().join("photo-clean.jpg").is_file());
 
-        let error = run(&installed, "en", None, &[temp.path().join("clip.flv")], &CancelToken::new(), |_, _| {}).unwrap_err();
+        let error = run(&installed, "en", None, Target::Files(&[temp.path().join("clip.flv")]), &CancelToken::new(), |_, _| {}).unwrap_err();
         println!("error {error}");
         assert!(matches!(error, EngineError::Message(_)), "{error:?}");
     }
@@ -1103,13 +1359,13 @@ mod tests {
 
         let data = temp.path().join("data.json");
         std::fs::write(&data, r#"{"name": "WindowCraft", "list": [1, 2]}"#).unwrap();
-        let summary = run(&installed, "pl", Some("toml"), std::slice::from_ref(&data), &CancelToken::new(), |_, _| {}).unwrap();
+        let summary = run(&installed, "pl", Some("toml"), Target::Files(std::slice::from_ref(&data)), &CancelToken::new(), |_, _| {}).unwrap();
         println!("summary {summary}");
         assert!(summary.contains("data.toml"), "{summary}");
         assert!(std::fs::read_to_string(temp.path().join("data.toml")).unwrap().contains("name = \"WindowCraft\""));
 
         // Without a value the converter has nothing to do and says so.
-        let error = run(&installed, "en", None, std::slice::from_ref(&data), &CancelToken::new(), |_, _| {}).unwrap_err();
+        let error = run(&installed, "en", None, Target::Files(std::slice::from_ref(&data)), &CancelToken::new(), |_, _| {}).unwrap_err();
         println!("error {error}");
         assert!(matches!(error, EngineError::Message(_)), "{error:?}");
     }
@@ -1133,7 +1389,7 @@ mod tests {
         let stripper = installed_in(&root).into_iter().find(|installed| installed.listing.id == "metadata-stripper").unwrap();
         let photo = temp.path().join("photo.jpg");
         std::fs::write(&photo, [0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x0A, b'E', b'x', b'i', b'f', 0, 0, 1, 2, 0xFF, 0xD9]).unwrap();
-        let summary = run(&stripper, "pl", None, std::slice::from_ref(&photo), &cancel, |_, _| {}).unwrap();
+        let summary = run(&stripper, "pl", None, Target::Files(std::slice::from_ref(&photo)), &cancel, |_, _| {}).unwrap();
         println!("{summary}");
         assert!(temp.path().join("photo-clean.jpg").is_file());
 
@@ -1148,7 +1404,7 @@ mod tests {
                 .output()
                 .unwrap();
             assert!(grant.status.success());
-            let refused = run(&stripper, "en", None, std::slice::from_ref(&photo), &cancel, |_, _| {});
+            let refused = run(&stripper, "en", None, Target::Files(std::slice::from_ref(&photo)), &cancel, |_, _| {});
             println!("after icacls: {refused:?}");
             assert!(matches!(refused, Err(EngineError::Invalid(kind)) if kind == UNTRUSTED));
             println!("elevated: folder locked, changed exe refused");

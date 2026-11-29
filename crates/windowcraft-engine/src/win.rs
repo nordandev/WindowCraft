@@ -164,6 +164,29 @@ pub fn local_app_dir() -> PathBuf {
     base.join("WindowCraft")
 }
 
+/// The user's Downloads folder, or `Downloads` in the profile when Windows
+/// cannot name it.
+pub fn downloads_dir() -> PathBuf {
+    use windows::Win32::UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    // SAFETY: The GUID is a static and no token is passed. The returned string
+    // is CoTaskMem-allocated and freed below.
+    let text = match unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None) } {
+        Ok(path) => {
+            // SAFETY: On success `path` is a valid null-terminated string.
+            let text = unsafe { path.to_string() }.unwrap_or_default();
+            // SAFETY: Frees the allocation made by SHGetKnownFolderPath, exactly once.
+            unsafe { windows::Win32::System::Com::CoTaskMemFree(Some(path.0.cast())) };
+            text
+        }
+        Err(_) => String::new(),
+    };
+    if text.is_empty() {
+        std::env::var_os("USERPROFILE").map_or_else(std::env::temp_dir, |profile| PathBuf::from(profile).join("Downloads"))
+    } else {
+        PathBuf::from(text)
+    }
+}
+
 /// Wildcard match supporting `*` and `?`, case-insensitively.
 pub fn wildcard_match(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
