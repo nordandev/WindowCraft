@@ -6,19 +6,19 @@ Tweaks & Privacy configures Windows registry policies, services, power plans, DN
 
 ## Page controls and presets
 
-### Minimal
+### Minimal preset
 
 Clears the current tweak checkboxes and queues the 6 `Minimal` preset tweaks from `preset.json`: `Create a restore point`, `Turn off Windows telemetry`, `Turn off activity history`, `Turn off location tracking`, `Stop automatic installs of promoted apps`, and `Block device metadata downloads`.
 
 Undo: Click `Clear` or uncheck individual tweaks.
 
-### Standard
+### Standard preset
 
 Clears the current tweak checkboxes and queues the 13 `Standard` preset tweaks from `preset.json`: all 6 `Minimal` tweaks plus `Turn off Delivery Optimization peer sharing`, `Block Microsoft Store suggestions in Start search`, `Turn off folder type discovery in File Explorer`, `Turn off Windows Platform Binary Table execution`, `Set services to manual start`, `Show End task in the taskbar menu`, and `Delete temporary files`.
 
 Undo: Click `Clear` or uncheck individual tweaks.
 
-### Advanced
+### Advanced preset
 
 Clears the current tweak checkboxes and queues the 21 `Advanced` preset tweaks from `preset.json`: all 13 `Standard` tweaks plus `Remove Widgets`, `Remove Windows AI components`, `Turn off Microsoft Edge promotions and diagnostic data`, `Stop packaged apps from running in the background`, `Restore the classic right-click menu`, `Hide Home and Gallery in File Explorer`, `Block automatic Razer software installation`, and `Block Logitech Download Assistant`.
 
@@ -64,7 +64,7 @@ Undo: Time Machine snapshot for reversible items.
 
 ### Install
 
-Available in the bottom action bar on the `AppX Packages` tab. Runs `winget install` for every ticked AppX package that has a Microsoft Store ID, leaving packages without a Store ID ticked.
+Available in the bottom action bar on the `AppX Packages` tab. Runs `winget install` for every ticked AppX package that has a Microsoft Store ID. Packages without a Store ID stay ticked.
 
 Changes: Installs selected Microsoft Store packages via `winget`.
 
@@ -312,7 +312,7 @@ Note: Requires administrator rights. `Run Tweaks` asks for confirmation first.
 
 ### Use UTC for the hardware clock
 
-Configures Windows to treat the motherboard real-time clock as Coordinated Universal Time (UTC) instead of local time, preventing clock jumps when dual-booting Linux or macOS.
+Configures Windows to treat the motherboard real-time clock as Coordinated Universal Time (UTC) instead of local time. The clock then no longer jumps when you dual-boot Linux or macOS.
 
 Changes: `HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation\RealTimeIsUniversal = 1` (`QWord`).
 

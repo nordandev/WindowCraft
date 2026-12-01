@@ -42,7 +42,7 @@ Manifest id `metadata-stripper` (version `1.0.1`, MIT license, requires WindowCr
 
 ### Remove metadata from files
 
-Opens the `Choose files to clean` picker (`Photos, audio and video`) and writes a clean copy beside each input file with `-clean` added to the file stem (or `-clean-2` if that name exists), stripping GPS location, camera tags, dates, author, comments, editing history, thumbnails, and embedded cover art. JPEG files preserve their color profile, Adobe color transform, and EXIF orientation tag.
+Opens the `Choose files to clean` picker (`Photos, audio and video`) and writes a clean copy beside each input file with `-clean` added to the file stem (or `-clean-2` if that name exists). The copy has no GPS location, camera tags, dates, author, comments, editing history, thumbnails, or embedded cover art. JPEG files preserve their color profile, Adobe color transform, and EXIF orientation tag.
 
 Accepted input patterns: `*.jpg;*.jpeg;*.jfif;*.png;*.webp;*.gif;*.mp3;*.aac;*.flac;*.mp4;*.m4a;*.m4v;*.m4b;*.mov;*.3gp;*.mkv;*.mka;*.webm;*.avi;*.wav;*.aif;*.aiff;*.ogg;*.oga;*.opus;*.wma;*.wmv;*.asf`.
 
@@ -58,7 +58,7 @@ Manifest id `file-converter` (version `1.0.0`, `MIT AND LGPL-2.0-or-later` licen
 
 ### Convert files
 
-Opens the `Choose files to convert` picker filtered to the selected `Convert to` target format and saves the converted output next to the original as `<name>.<ext>` (or `<name> (2).<ext>` if taken), skipping files already in the target format.
+Opens the `Choose files to convert` picker filtered to the selected `Convert to` target format and saves the converted output next to the original as `<name>.<ext>` (or `<name> (2).<ext>` if taken). Files already in the target format are skipped.
 
 Changes: Creates the converted file beside each input file; leaves the original file unchanged.
 
@@ -69,21 +69,21 @@ Inputs: `*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.tga;*
 | Convert to | `--to` | What it does |
 | --- | --- | --- |
 | PNG image | `png` | Converts raster images to PNG. Animated GIF inputs use their first frame. |
-| JPG image | `jpg` | Converts raster images to JPEG, compositing transparent pixels onto a white background. Animated GIF inputs use their first frame. |
+| JPG image | `jpg` | Converts raster images to JPEG. Transparent pixels become white. Animated GIF inputs use their first frame. |
 | WebP image (lossless) | `webp` | Converts raster images to lossless WebP. Refuses animated GIF inputs so frames are not lost. |
 | AVIF image | `avif` | Encodes raster images as AVIF at quality 80. Animated GIF inputs use their first frame. |
 | BMP image | `bmp` | Converts raster images to uncompressed BMP. Animated GIF inputs use their first frame. |
 | TIFF image | `tiff` | Converts raster images to TIFF (saved with `.tif` extension). Animated GIF inputs use their first frame. |
 | GIF image | `gif` | Converts still raster images to GIF. Refuses animated GIF inputs. |
-| ICO icon | `ico` | Converts raster images to Windows ICO icons, scaling dimensions down to at most 256 px. Animated GIF inputs use their first frame. |
+| ICO icon | `ico` | Converts raster images to Windows ICO icons of at most 256 px per side. Animated GIF inputs use their first frame. |
 | QOI image | `qoi` | Converts raster images to Quite OK Image (QOI) format. Animated GIF inputs use their first frame. |
 
 Inputs: `*.mp3;*.flac;*.wav;*.aif;*.aiff;*.m4a;*.aac;*.ogg;*.oga;*.caf;*.mka;*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.3gp`
 
 | Convert to | `--to` | What it does |
 | --- | --- | --- |
-| MP3 audio | `mp3` | Decodes audio tracks from audio or video files and encodes MP3 with LAME at VBR V0, folding surround sound to stereo and writing a seekable VBR header. |
-| FLAC audio | `flac` | Decodes audio tracks from audio or video files and encodes lossless FLAC, preserving 24-bit depth when present in the source. |
+| MP3 audio | `mp3` | Decodes audio tracks from audio or video files and encodes MP3 with LAME at VBR V0. Surround sound is folded to stereo, and the file gets a seekable VBR header. |
+| FLAC audio | `flac` | Decodes audio tracks from audio or video files and encodes lossless FLAC. A 24-bit source stays 24-bit. |
 | WAV audio | `wav` | Decodes audio tracks from audio or video files into uncompressed WAV. |
 | AIFF audio | `aiff` | Decodes audio tracks from audio or video files into uncompressed AIFF. |
 
@@ -106,7 +106,7 @@ Inputs: `*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.3gp`
 | MP4 video | `mp4` | Remuxes video and audio streams into an MP4 container without re-encoding. Refuses inputs with incompatible codecs (like Vorbis audio). |
 | MOV video | `mov` | Remuxes video and audio streams into a MOV container without re-encoding. Refuses inputs with incompatible codecs (like VP9 video). |
 | MKV video | `mkv` | Remuxes video, audio, and subtitle streams into a Matroska MKV container without re-encoding. |
-| WebM video | `webm` | Remuxes compatible video and audio streams (VP8/VP9/AV1 and Vorbis/Opus) into a WebM container without re-encoding, omitting subtitles because WebM cannot store them. |
+| WebM video | `webm` | Remuxes compatible video and audio streams (VP8/VP9/AV1 and Vorbis/Opus) into a WebM container without re-encoding. Subtitles are left out because WebM cannot store them. |
 
 Inputs: `*.json;*.yaml;*.yml;*.toml;*.csv`
 
@@ -131,7 +131,7 @@ Inputs: `*.md;*.markdown`
 
 | Convert to | `--to` | What it does |
 | --- | --- | --- |
-| HTML page from Markdown | `html` | Renders Markdown files to a standalone HTML document, escaping raw HTML inside the Markdown so it displays as text instead of executing. |
+| HTML page from Markdown | `html` | Renders Markdown files to a standalone HTML document. Raw HTML inside the Markdown is escaped, so it shows as text and does not run. |
 
 ## YouTube downloader
 

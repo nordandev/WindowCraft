@@ -8,7 +8,7 @@ Time Machine tracks tweak, feature, update-mode, autorun, and PCIe interrupt ses
 
 ### Re-apply
 
-Re-writes expected registry values and service startup types for every tweak listed under `Configuration Drift`, recording the repair in a new session while preserving the original pre-tweak baseline session for future rollbacks.
+Re-writes expected registry values and service startup types for every tweak listed under `Configuration Drift`. The repair is recorded in a new session, and the original pre-tweak baseline session stays for later rollbacks.
 
 Changes: Re-applies drifted registry keys and service startup types from `APPLIED` state records in `%LocalAppData%\WindowCraft\snapshots.redb`.
 

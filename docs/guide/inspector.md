@@ -72,7 +72,7 @@ Scans the 12 built-in cache targets and `%AppData%` / `%LocalAppData%` for poten
 
 ### Clean Selected
 
-Deletes files inside the checked targets and reviewed orphan folders, leaving root cache directories intact and skipping locked files. Reparse points (junctions or symlinks) are removed as links without touching their targets.
+Deletes files inside the checked targets and reviewed orphan folders. The root cache directories stay, and locked files are skipped. Reparse points (junctions or symlinks) are removed as links without touching their targets.
 
 Changes: Deletes files inside the selected directories listed below.
 

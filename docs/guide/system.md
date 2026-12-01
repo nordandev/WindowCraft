@@ -172,7 +172,7 @@ Undo: Not reversible automatically.
 
 Writes a built-in PowerShell 7 profile with PSReadLine history search (filtering out lines matching password/secret/token/apikey words), a prompt showing the git branch from `.git\HEAD` and `[admin]` status, and helpers (`which`, `ll`, `touch`, `mkcd`, `grep`, `df`, `uptime`, `flushdns`, `admin`, `reload`). Makes no network requests and saves any existing user profile as `.bak` once.
 
-Changes: Writes `PowerShell\Microsoft.PowerShell_profile.ps1` inside the user's Documents folder (`FOLDERID_Documents`), moving a prior user profile to `Microsoft.PowerShell_profile.ps1.bak`.
+Changes: Writes `PowerShell\Microsoft.PowerShell_profile.ps1` inside the user's Documents folder (`FOLDERID_Documents`). A prior user profile is moved to `Microsoft.PowerShell_profile.ps1.bak`.
 
 Undo: Run `Remove the WindowCraft PowerShell profile`.
 

@@ -2,7 +2,7 @@
 
 # Settings
 
-Settings configures interface language, theme, scheduled drift checks, first-start guidance, and support links, saving preferences in `%LocalAppData%\WindowCraft\settings.json`.
+Settings configures interface language, theme, scheduled drift checks, first-start guidance, and support links. Preferences are saved in `%LocalAppData%\WindowCraft\settings.json`.
 
 ## General
 
