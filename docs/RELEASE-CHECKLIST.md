@@ -1,7 +1,8 @@
 <!-- Made by Nordan -->
 # Release Checklist
 
-Status as of 2026-11-29: 1.6.0 is the current release. It adds link extensions (`ui.link`, run with
+Status as of 2026-12-02: 1.7.0 is the current release. It checks GitHub for new versions (Settings, New versions: Off, Notify, Install) and can install them, see `docs/RELEASE-NOTES-1.7.0.md`. An actual update to a newer release and the Install mode have not run yet and need the VM.
+1.6.0 adds link extensions (`ui.link`, run with
 `--out <folder> -- <link>`), keeps an extension's `data` folder on update, and goes with YouTube
 downloader 1.0.0 in WindowCraftExtensions, see `docs/RELEASE-NOTES-1.6.0.md`. The extension ran
 outside the app; the flow in the app has not been clicked by hand and no VM pass ran yet.
@@ -12,12 +13,12 @@ ran for 1.5.2. 1.5.1 adds a drop-down list for extensions
 (`ui.choices`, passed as `--to <value>`) and lists the file converter as the second extension, see
 `docs/RELEASE-NOTES-1.5.1.md`. The list was not clicked by hand and no VM pass ran for 1.5.1.
 1.5.0 installs extensions
-from github.com/windowcraftdev/WindowCraftExtensions, the first one is the metadata stripper,
+from github.com/nordandev/WindowCraftExtensions, the first one is the metadata stripper,
 and the four built-in extensions of 1.2 to 1.4 are gone, see `docs/RELEASE-NOTES-1.5.0.md`. A
 short VM pass (upgrade from 1.4.1, the Extensions page by mouse clicks, the folder lock, the
 installers) passed; it found that metadata stripper 1.0.0 needed `VCRUNTIME140.dll`, fixed in
 1.0.1. 1.4.1 was published from
-github.com/windowcraftdev/WindowCraft with x64 and ARM64 files matching `SHA256SUMS.txt`. It
+github.com/nordandev/WindowCraft with x64 and ARM64 files matching `SHA256SUMS.txt`. It
 fixes the option lists in the translated languages and seven bugs from a code review of 1.4.0,
 and moves the credit to WindowCraft Dev Team, see `docs/RELEASE-NOTES-1.4.1.md`. A short VM
 pass (upgrade, uninstall, WCLANGUAGE, the fixes in Polish) passed 76 of 76. 1.4.0 was
@@ -46,7 +47,7 @@ language. German, Ukrainian and Polish were captured at 980 by 600 on the develo
 - [x] Add `.mcp.json` and `tools/` to `.gitignore`. They are local development tooling, and
       `.mcp.json` contains a local path.
 - [x] Use the GitHub `noreply` commit email, which keeps a personal one private.
-- [x] Create the repository at <https://github.com/windowcraftdev/WindowCraft>.
+- [x] Create the repository at <https://github.com/nordandev/WindowCraft>.
 - [x] Run `git init` on branch `main` and make the first commit. CI only triggers on `main`.
 - [x] Push `main` to GitHub.
 - [x] Check that the name WindowCraft is free on GitHub, winget and in the Microsoft Store.

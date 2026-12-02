@@ -13,13 +13,13 @@
   <img alt="Rust" src="https://img.shields.io/badge/Rust-b7410e?style=flat-square&logo=rust&logoColor=white">
   <img alt="Windows 11 x64 | ARM64" src="https://img.shields.io/badge/Windows%2011-x64%20%7C%20ARM64-2f7bf5?style=flat-square">
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square">
-  <a href="https://github.com/windowcraftdev/WindowCraft/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/windowcraftdev/WindowCraft?style=flat-square"></a>
+  <a href="https://github.com/nordandev/WindowCraft/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/nordandev/WindowCraft?style=flat-square"></a>
 </p>
 
 <p align="center">
   <a href="https://windowcraft.dev"><b>windowcraft.dev</b></a> ·
-  <a href="https://github.com/windowcraftdev/WindowCraft/releases/latest">Download</a> ·
-  <a href="docs/RELEASE-NOTES-1.6.0.md">Release notes</a> ·
+  <a href="https://github.com/nordandev/WindowCraft/releases/latest">Download</a> ·
+  <a href="docs/RELEASE-NOTES-1.7.0.md">Release notes</a> ·
   <a href="#what-it-does">What it does</a> ·
   <a href="#install">Install</a> ·
   <a href="#privacy">Privacy</a> ·
@@ -107,7 +107,7 @@ WindowCraft has nine pages in one window, plus `windowcraft-cli.exe` for automat
 
 ## Install
 
-The current release is 1.6.0 on Windows 11 (build 22000 or later). Downloads are on the [Releases page](https://github.com/windowcraftdev/WindowCraft/releases/latest), and [docs/RELEASE-NOTES-1.6.0.md](docs/RELEASE-NOTES-1.6.0.md) lists what changed.
+The current release is 1.7.0 on Windows 11 (build 22000 or later). Downloads are on the [Releases page](https://github.com/nordandev/WindowCraft/releases/latest), and [docs/RELEASE-NOTES-1.7.0.md](docs/RELEASE-NOTES-1.7.0.md) lists what changed.
 
 | File | Use it when |
 | :--- | :--- |
@@ -120,12 +120,14 @@ Checksums are in `SHA256SUMS.txt`. The builds are not code-signed, so SmartScree
 An administrator can preset the interface language for every user with `WCLANGUAGE` (`en`, `pl`, `de`, `fr`, `es`, `it`, `pt-BR` or `uk`). A user's own choice in the app wins.
 
 ```powershell
-msiexec /i WindowCraft-1.6.0-x64.msi WCLANGUAGE=pl /qn
+msiexec /i WindowCraft-1.7.0-x64.msi WCLANGUAGE=pl /qn
 ```
 
 ## Privacy
 
-This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. The actions that connect are the ones a user starts: WinGet or Chocolatey packages, Windows ISO and tool downloads, the extension list and extensions from GitHub, and the DNS benchmark. Those services have their own privacy policies.
+WindowCraft has no telemetry. By default it asks GitHub for its newest release at each start, and the installed copy also asks once a day from Task Scheduler. The request carries the app version and nothing about the computer. Settings, New versions, turns the check off (Off), leaves it at a notice (Notify) or lets the installed copy download, verify and run the new setup by itself (Install).
+
+Everything else connects only when a user starts it: WinGet or Chocolatey packages, Windows ISO and tool downloads, the extension list and extensions from GitHub, and the DNS benchmark. Those services have their own privacy policies.
 
 ## Build and test
 
@@ -141,7 +143,7 @@ cargo test --workspace
 
 ## Support
 
-Write to <support@windowcraft.dev> or open an issue on [GitHub Issues](https://github.com/windowcraftdev/WindowCraft/issues). Security reports go through [SECURITY.md](SECURITY.md).
+Write to <support@windowcraft.dev> or open an issue on [GitHub Issues](https://github.com/nordandev/WindowCraft/issues). Security reports go through [SECURITY.md](SECURITY.md).
 
 ## License
 

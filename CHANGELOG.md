@@ -1,6 +1,14 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 1.7.0 - 2026-12-02
+
+WindowCraft checks GitHub for its own new versions and can install them.
+
+- Settings, New versions: Off, Notify (the default) or Install. Notify asks GitHub at each start and, in the installed copy, once a day from the scheduled task, with a banner and a Windows notification once per version. Install also downloads the setup of the new release, checks it against SHA256SUMS.txt, runs it with `/passive` and starts WindowCraft again; it tries each version once. A portable copy only offers the release page and creates no task. Pre-releases are never offered.
+- The project moved to the GitHub account nordandev. The extension list keeps its download links on the old address while 1.6.0 is in use; 1.7.0 accepts both.
+- Page tips lost the "Tip" line above the title. Secondary text is a little darker, and Cascadia Mono text uses the Medium weight.
+
 ## 1.6.0 - 2026-11-29
 
 Extensions can take a web link instead of files, and the YouTube downloader is back as an extension.
@@ -31,7 +39,7 @@ The Extensions page installs extensions from a separate repository instead of sh
 
 - The four built-in extensions of 1.2 to 1.4 (metadata stripper, file converter, Additional formats with ffmpeg and YouTube downloader), the "Made by WindowCraft" badge and their code (the metadata, converter, container, remux, YouTube and tool download modules) are removed from the app, together with the libraries that only they used: `image` in the engine, Symphonia, flacenc and LAME (`mp3lame-encoder`, `mp3lame-sys`). The portable x64 exe is 15.7 MB instead of 18.9 MB. The file converter and the YouTube downloader are not available as extensions yet.
 - On every start until it succeeds, 1.5.0 deletes `%LOCALAPPDATA%\WindowCraft\tools` and `youtube-staging`, where 1.2 to 1.4 kept yt-dlp, ffmpeg and Deno. 1.4 locked the tools folder to Administrators, so without elevation the delete fails and the next elevated start tries again. Videos and files the user saved stay.
-- Extensions now come from <https://github.com/windowcraftdev/WindowCraftExtensions> (MIT). Each extension is a separate Windows program written in Rust, published as a GitHub release of that repository for x64 and ARM64.
+- Extensions now come from <https://github.com/nordandev/WindowCraftExtensions> (MIT). Each extension is a separate Windows program written in Rust, published as a GitHub release of that repository for x64 and ARM64.
 - At the top of the Extensions page, the "Available extensions" group has one line and a "Get list" button ("Refresh" once fetched). It downloads `index.json` from the repository through the GitHub REST API first, with the raw file as fallback, only when the user asks. Entries that break a rule are left out and the rest stay. A list in a newer format says to update WindowCraft. An extension that needs a newer WindowCraft (`min_app`) shows that and cannot be installed; one with no build for the processor says so.
 - Installing an extension downloads the exe for the processor from the extension's release, checks it against the SHA-256 in the list, retries up to 4 times when GitHub fails, and keeps it with a copy of its list entry in `%LOCALAPPDATA%\WindowCraft\extensions\<id>`. That folder is locked to Administrators and SYSTEM, and users may read and run. Before an extension runs, WindowCraft checks that the folder, the extension's folder and its exe are owned by Administrators or SYSTEM and that no one else can write to them; otherwise it refuses and asks to uninstall and install again. An "Update" button appears when the list has a newer version; a failed update keeps the installed one. "Uninstall" deletes the extension's folder. Uninstalling WindowCraft deletes the whole data folder as before.
 - Each installed extension has its own group under the list, with the button its list entry defines. For the metadata stripper that is "Choose files", which opens the file picker. WindowCraft runs `<exe> --json --lang <tag> -- <files>`, shows the progress the extension prints and shows its summary at the end. These runs are not written to `windowcraft.log`, because they name the user's files.
@@ -54,7 +62,7 @@ Fixes for option lists in the translated interface, and the credit moved to Wind
 - In the X-Ray Inspector the scroll bar covered the last letters of a description line and the right border of the cards. The drawer content keeps 12 px clear for it.
 - The credit is "Made by WindowCraft Dev Team" in all eight languages. It moved from the sidebar to the end of every page, in small type on the right under the last group. Settings has a new About group with the support address, support@windowcraft.dev, and a button that opens windowcraft.dev.
 - The copyright holder in `LICENSE`, the installers, the exe version data and `Cargo.toml` is WindowCraft Dev Team, and every source file starts with that credit.
-- The README is rewritten: shorter, with new screenshots of 1.4.1 drawn in the dark theme, and with windowcraft.dev at the top for the full description. The repository moved with the account to <https://github.com/windowcraftdev/WindowCraft>, and every link points there.
+- The README is rewritten: shorter, with new screenshots of 1.4.1 drawn in the dark theme, and with windowcraft.dev at the top for the full description. The repository moved with the account to <https://github.com/nordandev/WindowCraft>, and every link points there.
 
 ## 1.4.0 - 2026-11-11
 

@@ -11,12 +11,12 @@ members = [
 ]
 
 [workspace.package]
-version = "1.6.0"
+version = "1.7.0"
 edition = "2024"
 license = "MIT"
 authors = ["Nordan"]
 description = "Windows 11 administration, debloating, optimization and ISO mastering tool in Rust."
-repository = "https://github.com/windowcraftdev/WindowCraft"
+repository = "https://github.com/nordandev/WindowCraft"
 rust-version = "1.99"
 
 [workspace.dependencies]
