@@ -3,10 +3,12 @@
 
 use iced::{Color, Font};
 
+// Segoe UI Variable stays at Regular: at Medium the text renderer draws
+// wrong glyphs for it. Cascadia Mono takes Medium fine.
 pub const SANS: Font = Font::with_name("Segoe UI Variable Text");
 pub const SANS_STRONG: Font =
     Font { weight: iced::font::Weight::Semibold, ..Font::with_name("Segoe UI Variable Text") };
-pub const MONO: Font = Font::with_name("Cascadia Mono");
+pub const MONO: Font = Font { weight: iced::font::Weight::Medium, ..Font::with_name("Cascadia Mono") };
 
 pub const SIDEBAR_WIDTH: f32 = 220.0;
 pub const INSPECTOR_WIDTH: f32 = 340.0;
@@ -62,8 +64,8 @@ impl Palette {
         border: white(0.07),
         specular: white(0.10),
         ink: hex(0xE8EAED),
-        ink_secondary: hex(0x9BA1AA),
-        ink_tertiary: hex(0x6B7280),
+        ink_secondary: hex(0xAEB4BD),
+        ink_tertiary: hex(0x7E8592),
         accent: hex(0x0A84FF),
         on_accent: hex(0xFFFFFF),
         green: hex(0x30D158),
@@ -83,8 +85,8 @@ impl Palette {
         border: black(0.08),
         specular: white(0.70),
         ink: hex(0x1C1C1E),
-        ink_secondary: hex(0x5C5F66),
-        ink_tertiary: hex(0x8A8D93),
+        ink_secondary: hex(0x4A4D54),
+        ink_tertiary: hex(0x74777E),
         accent: hex(0x007AFF),
         on_accent: hex(0xFFFFFF),
         green: hex(0x248A3D),

@@ -45,7 +45,7 @@ The VM has no GPU, so every frame is painted on a virtual CPU. In it, the frame 
 
 ## Known bugs and limitations
 
-Nothing changed here since 1.0.1; see the [1.0.1 release notes](https://github.com/windowcraftdev/WindowCraft/releases/tag/v1.0.1). SEC-3 and KB-9 are still open, and the builds are still not code-signed.
+Nothing changed here since 1.0.1; see the [1.0.1 release notes](https://github.com/nordandev/WindowCraft/releases/tag/v1.0.1). SEC-3 and KB-9 are still open, and the builds are still not code-signed.
 
 ## Downloads
 

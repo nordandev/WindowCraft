@@ -1,6 +1,7 @@
 ﻿// Made by Nordan
 //! Native Windows engine behind WindowCraft.
 
+pub mod app_update;
 pub mod appx;
 pub mod atomicfs;
 pub mod authenticode;

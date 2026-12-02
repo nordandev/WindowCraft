@@ -16,7 +16,7 @@
 param(
     [ValidateSet('x64', 'arm64')]
     [string] $Architecture = 'x64',
-    [string] $ProjectUrl = 'https://github.com/windowcraftdev/WindowCraft',
+    [string] $ProjectUrl = 'https://github.com/nordandev/WindowCraft',
     [switch] $SkipBuild
 )
 

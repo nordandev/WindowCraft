@@ -1,11 +1,16 @@
 // Made by Nordan
-//! The scheduled drift check and its notification.
+//! The scheduled drift and update checks and their notifications.
 //!
 //! The task runs `windowcraft.exe --scheduled-check` as the signed-in user.
-//! It checks only when the interval chosen in Settings has passed or the
-//! Windows build changed, and stays silent when nothing was reverted. When
-//! something was, a notification offers to open Time Machine. When Windows
-//! shows no notifications at all, a message box asks instead.
+//! The drift check runs only when the interval chosen in Settings has passed
+//! or the Windows build changed, and stays silent when nothing was reverted.
+//! When something was, a notification offers to open Time Machine. When
+//! Windows shows no notifications at all, a message box asks instead.
+//!
+//! The update check asks GitHub at most once a day and tells about each new
+//! version once. A click opens WindowCraft, which offers or, in Install mode,
+//! runs the update. Without notifications it stays silent; the app shows its
+//! own banner at the next start.
 
 use crate::i18n::{self, Msg, format_1, t};
 use crate::settings;
@@ -52,10 +57,40 @@ fn app_running() -> bool {
 }
 
 pub fn run() -> Result<(), String> {
-    let mut chosen = settings::load();
-    if !chosen.wants_schedule() || app_running() {
+    if app_running() {
         return Ok(());
     }
+    let drift = check_drift();
+    let update = check_update();
+    drift.and(update)
+}
+
+fn check_update() -> Result<(), String> {
+    let mut chosen = settings::load();
+    let now = unix_now();
+    if !chosen.update_due(now) {
+        return Ok(());
+    }
+    let found = windowcraft_engine::app_update::fetch_newer();
+    chosen.update_last_run = now;
+    let release = match found {
+        Ok(Some(release)) if release.version != chosen.update_notified => release,
+        _ => return settings::save(&chosen),
+    };
+    chosen.update_notified = release.version.clone();
+    settings::save(&chosen)?;
+    let lang = i18n::detect_language();
+    let body = format_1(t(lang, Msg::NotifyUpdateBody), &release.version);
+    if notify(t(lang, Msg::NotifyUpdateTitle), &body) == Outcome::Clicked
+        && let Ok(program) = std::env::current_exe()
+    {
+        let _ = std::process::Command::new(program).args(["--open", "settings"]).spawn();
+    }
+    Ok(())
+}
+
+fn check_drift() -> Result<(), String> {
+    let mut chosen = settings::load();
     let build = windowcraft_engine::sysinfo::query().map_err(|e| e.to_string())?.full_build();
     let now = unix_now();
     if !chosen.check_due(now, &build) {

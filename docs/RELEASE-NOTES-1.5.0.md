@@ -5,7 +5,7 @@ The Extensions page now installs extensions from a separate repository instead o
 
 ## The Extensions page
 
-Extensions now come from <https://github.com/windowcraftdev/WindowCraftExtensions>, which is under the MIT License. Each extension is a separate Windows program written in Rust and published as a GitHub release of that repository for x64 and ARM64. The "Made by WindowCraft" badge of the old page is gone.
+Extensions now come from <https://github.com/nordandev/WindowCraftExtensions>, which is under the MIT License. Each extension is a separate Windows program written in Rust and published as a GitHub release of that repository for x64 and ARM64. The "Made by WindowCraft" badge of the old page is gone.
 
 At the top of the page, the "Available extensions" group has one line and a "Get list" button, which reads "Refresh" once the list is fetched. WindowCraft fetches the list only when you ask. It downloads `index.json` from the repository through the GitHub REST API first, with the raw file as fallback. Entries that break a rule are left out and the rest stay. A list in a newer format says to update WindowCraft. An extension that needs a newer WindowCraft (`min_app`) shows that and cannot be installed, and one with no build for the processor says so.
 
@@ -31,7 +31,7 @@ On every start until it succeeds, 1.5.0 deletes `%LOCALAPPDATA%\WindowCraft\tool
 
 ## Making extensions
 
-Extensions are separate Windows programs written in Rust, published as x64 and ARM64 releases in <https://github.com/windowcraftdev/WindowCraftExtensions> (MIT) and listed in `index.json`. WindowCraft runs an installed extension as `<exe> --json --lang <tag> -- <files>` and shows the progress and summary it prints. The README in <https://github.com/windowcraftdev/WindowCraftExtensions> has the details.
+Extensions are separate Windows programs written in Rust, published as x64 and ARM64 releases in <https://github.com/nordandev/WindowCraftExtensions> (MIT) and listed in `index.json`. WindowCraft runs an installed extension as `<exe> --json --lang <tag> -- <files>` and shows the progress and summary it prints. The README in <https://github.com/nordandev/WindowCraftExtensions> has the details.
 
 ## Tested
 

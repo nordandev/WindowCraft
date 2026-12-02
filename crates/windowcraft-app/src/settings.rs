@@ -54,6 +54,45 @@ pub struct Settings {
     pub last_build: String,
     /// First-start questions and page tips, under the `onboarding` key.
     pub onboarding: Onboarding,
+    /// What WindowCraft does about its own new versions, under `app_update`.
+    pub update_mode: UpdateMode,
+    /// Unix time of the last scheduled update check, 0 before the first.
+    pub update_last_run: u64,
+    /// The version the last notification was about, so each one is shown once.
+    pub update_notified: String,
+    /// The version Install mode last started the setup for by itself.
+    pub update_attempted: String,
+}
+
+/// What WindowCraft does when GitHub has a newer release of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UpdateMode {
+    /// No automatic check. "Check now" in Settings still asks.
+    Off,
+    /// Checks at each start and once a day, and tells the user.
+    Notify,
+    /// As `Notify`, and the installed copy also downloads and runs the setup.
+    Install,
+}
+
+impl UpdateMode {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Notify, Self::Install];
+
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Notify => "notify",
+            Self::Install => "install",
+        }
+    }
+
+    fn from_tag(tag: Option<&str>) -> Self {
+        match tag {
+            Some("off") => Self::Off,
+            Some("install") => Self::Install,
+            _ => Self::Notify,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -65,6 +104,10 @@ impl Default for Settings {
             last_check: 0,
             last_build: String::new(),
             onboarding: Onboarding::new(),
+            update_mode: UpdateMode::Notify,
+            update_last_run: 0,
+            update_notified: String::new(),
+            update_attempted: String::new(),
         }
     }
 }
@@ -86,9 +129,23 @@ fn appearance_from(tag: &str) -> Appearance {
 }
 
 impl Settings {
-    /// True when the scheduled task should exist.
+    /// True when the scheduled task should exist. The update check adds it
+    /// only for the installed copy; a portable copy leaves nothing behind.
     pub fn wants_schedule(&self) -> bool {
-        self.interval != CheckInterval::Off || self.after_updates
+        self.interval != CheckInterval::Off
+            || self.after_updates
+            || (self.update_mode != UpdateMode::Off && windowcraft_engine::app_update::is_installed_copy())
+    }
+
+    /// True when Install mode should start the setup of `version` by itself:
+    /// only in the installed copy and only once per version.
+    pub fn auto_install_due(&self, version: &str, installed_copy: bool) -> bool {
+        self.update_mode == UpdateMode::Install && installed_copy && self.update_attempted != version
+    }
+
+    /// True when a scheduled run at `now` should ask GitHub, at most once a day.
+    pub fn update_due(&self, now: u64) -> bool {
+        self.update_mode != UpdateMode::Off && now.saturating_sub(self.update_last_run) >= SECONDS_PER_DAY - 3600
     }
 
     /// True when a scheduled run at `now` on Windows build `build` should check.
@@ -110,6 +167,10 @@ impl Settings {
             last_check: state["last_run"].as_u64().unwrap_or(0),
             last_build: state["build"].as_str().unwrap_or_default().to_owned(),
             onboarding: onboarding_from(&value["onboarding"]),
+            update_mode: UpdateMode::from_tag(value["app_update"]["mode"].as_str()),
+            update_last_run: value["app_update"]["last_run"].as_u64().unwrap_or(0),
+            update_notified: value["app_update"]["notified"].as_str().unwrap_or_default().to_owned(),
+            update_attempted: value["app_update"]["attempted"].as_str().unwrap_or_default().to_owned(),
         }
     }
 
@@ -119,6 +180,12 @@ impl Settings {
         value["drift_check"] = json!({ "interval_days": self.interval.days(), "after_updates": self.after_updates });
         value["drift_check_state"] = json!({ "last_run": self.last_check, "build": self.last_build });
         value["onboarding"] = self.onboarding.to_value();
+        value["app_update"] = json!({
+            "mode": self.update_mode.tag(),
+            "last_run": self.update_last_run,
+            "notified": self.update_notified,
+            "attempted": self.update_attempted,
+        });
     }
 }
 
@@ -226,6 +293,10 @@ mod tests {
             last_check: 1_700_000_000,
             last_build: "26300.7171".into(),
             onboarding: Onboarding::quiet(),
+            update_mode: UpdateMode::Install,
+            update_last_run: 1_700_000_100,
+            update_notified: "1.7.0".into(),
+            update_attempted: "1.7.0".into(),
         };
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
@@ -241,6 +312,43 @@ mod tests {
         assert_eq!(load(), settings);
         assert!(!file.with_extension("json.bad").exists());
         use_test_file(None);
+    }
+
+    #[test]
+    fn updates_notify_until_the_user_picks_another_mode() {
+        assert_eq!(Settings::default().update_mode, UpdateMode::Notify);
+        assert_eq!(Settings::parse(r#"{"appearance":"dark"}"#).update_mode, UpdateMode::Notify);
+        assert_eq!(Settings::parse(r#"{"app_update":{"mode":"off"}}"#).update_mode, UpdateMode::Off);
+        assert_eq!(Settings::parse(r#"{"app_update":{"mode":"install"}}"#).update_mode, UpdateMode::Install);
+        assert_eq!(Settings::parse(r#"{"app_update":{"mode":"later"}}"#).update_mode, UpdateMode::Notify);
+    }
+
+    #[test]
+    fn install_mode_tries_each_version_once_and_only_when_installed() {
+        let mut settings = Settings { update_mode: UpdateMode::Install, ..Settings::default() };
+        assert!(settings.auto_install_due("1.7.0", true));
+        assert!(!settings.auto_install_due("1.7.0", false), "a portable copy never installs");
+        settings.update_attempted = "1.7.0".into();
+        assert!(!settings.auto_install_due("1.7.0", true), "a failed or declined setup is not retried");
+        assert!(settings.auto_install_due("1.7.1", true));
+        settings.update_mode = UpdateMode::Notify;
+        assert!(!settings.auto_install_due("1.7.1", true));
+        let text = {
+            let mut value = json!({});
+            Settings { update_attempted: "1.7.0".into(), ..Settings::default() }.merge_into(&mut value);
+            value.to_string()
+        };
+        assert_eq!(Settings::parse(&text).update_attempted, "1.7.0");
+    }
+
+    #[test]
+    fn the_scheduled_update_check_runs_at_most_once_a_day() {
+        let day = SECONDS_PER_DAY;
+        let settings = Settings { update_last_run: 10 * day, ..Settings::default() };
+        assert!(!settings.update_due(10 * day + 3600));
+        assert!(settings.update_due(11 * day));
+        let off = Settings { update_mode: UpdateMode::Off, ..Settings::default() };
+        assert!(!off.update_due(400 * day));
     }
 
     #[test]

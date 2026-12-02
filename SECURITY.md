@@ -6,7 +6,7 @@ WindowCraft runs elevated and changes Windows system settings, so a vulnerabilit
 ## Reporting a vulnerability
 
 Submit reports privately through the GitHub Security Advisory form:
-<https://github.com/windowcraftdev/WindowCraft/security/advisories/new>
+<https://github.com/nordandev/WindowCraft/security/advisories/new>
 
 Include the following facts in the report:
 - The affected WindowCraft version and build architecture.

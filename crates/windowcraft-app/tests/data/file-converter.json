@@ -25,7 +25,7 @@
   "author": "WindowCraft Dev Team",
   "license": "MIT AND LGPL-2.0-or-later",
   "min_app": "1.5.1",
-  "homepage": "https://github.com/windowcraftdev/WindowCraftExtensions/tree/main/extensions/file-converter",
+  "homepage": "https://github.com/nordandev/WindowCraftExtensions/tree/main/extensions/file-converter",
   "entry": "file-converter.exe",
   "ui": {
     "title": {

@@ -4,7 +4,7 @@
 use crate::actions::{self, detect_all, detect_options};
 use crate::i18n::{self, Language, Msg, format_1, format_2, t};
 use crate::platform::{self, Accessibility};
-use crate::settings::{self, CheckInterval, Settings};
+use crate::settings::{self, CheckInterval, Settings, UpdateMode};
 use crate::theme::{INSPECTOR_WIDTH, NAV_ROW_HEIGHT, Palette};
 use iced::futures::stream;
 use iced::keyboard::{self, Key, Modifiers, key};
@@ -17,6 +17,7 @@ use windowcraft_config::{
     Answers, Area, Catalog, CleanScope, Depth, Feature, Goal, NativeOp, PresetName, Profile, SearchHit, SearchKind, StartPlan, Tweak,
     TweakKind,
 };
+use windowcraft_engine::app_update::{self, Release};
 use windowcraft_engine::autoruns::{self, AutorunEntry};
 use windowcraft_engine::cleaner::{self, CleanTarget, OrphanCandidate, ScanResult};
 use windowcraft_engine::dns_bench::{self, BenchResult, Target};
@@ -283,6 +284,18 @@ pub struct ChangeView {
     pub live: String,
 }
 
+/// Where the check for a newer WindowCraft stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppUpdate {
+    NotChecked,
+    Checking,
+    Newest,
+    Available(Release),
+    /// The setup of this release is being downloaded.
+    Downloading(Release),
+    Failed(String),
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Frame(Instant),
@@ -421,6 +434,14 @@ pub enum Message {
     ScheduleApplied(Result<(), String>, bool),
     CheckDriftNow,
     DriftChecked(Result<Vec<Drift>, String>, String),
+    SetUpdateMode(UpdateMode),
+    CheckAppUpdate,
+    /// A newer release, or `None` when this build is the newest.
+    AppUpdateChecked(Result<Option<Release>, String>),
+    DismissAppUpdate,
+    InstallAppUpdate,
+    /// The checked setup, ready to run.
+    AppUpdateDownloaded(Result<PathBuf, String>),
     // Onboarding and page tips
     Onboarding(Onboard),
     /// "Next" on a tip: this page's tip is seen, and the next page with an
@@ -518,6 +539,9 @@ pub struct App {
     pub notice: Option<String>,
     /// The notice text when it reports a failed job, so it gets a warning icon.
     pub notice_failed: Option<String>,
+    pub app_update: AppUpdate,
+    /// The banner about a newer release shows until it is dismissed.
+    pub app_update_banner: bool,
     pub modifiers: Modifiers,
     pub timeline: Timeline,
     epoch: Instant,
@@ -695,6 +719,8 @@ impl App {
             hits: Vec::new(),
             notice: None,
             notice_failed: None,
+            app_update: AppUpdate::NotChecked,
+            app_update_banner: false,
             modifiers: Modifiers::default(),
             timeline,
             epoch: Instant::now(),
@@ -772,6 +798,14 @@ impl App {
         }
         let navigation = app.navigate(page);
         let mut startup = vec![app.refresh_detection(), app.refresh_time_machine(), app.refresh_update_mode(), navigation];
+        if app.settings.update_mode != UpdateMode::Off {
+            startup.push(app.check_app_update());
+        }
+        // Keeps the scheduled task in line with the choice, also for settings
+        // saved by a version that had no update check.
+        if app_update::is_installed_copy() {
+            startup.push(app.sync_schedule());
+        }
         if let Some(id) = inspect {
             if app.find_tweak(&id).is_some() {
                 startup.push(app.open_inspector(Inspected::Tweak(id)));
@@ -847,6 +881,19 @@ impl App {
         self.blocking(
             |engine| (engine.store.sessions().ok(), engine.detect_drift().ok()),
             |(sessions, drift)| Message::Refreshed(sessions, drift),
+        )
+    }
+
+    /// Asks GitHub for a newer release. A second request while one runs is dropped.
+    fn check_app_update(&mut self) -> Task<Message> {
+        if matches!(self.app_update, AppUpdate::Checking | AppUpdate::Downloading(_)) {
+            return Task::none();
+        }
+        self.app_update = AppUpdate::Checking;
+        let lang = self.language;
+        self.blocking(
+            move |_| app_update::fetch_newer().map_err(|error| i18n::error_text(lang, &error)),
+            Message::AppUpdateChecked,
         )
     }
 
@@ -1411,6 +1458,71 @@ impl App {
             Message::DismissNotice => {
                 self.notice = None;
                 self.needs_elevation = false;
+            }
+            Message::SetUpdateMode(mode) => {
+                let was_off = self.settings.update_mode == UpdateMode::Off;
+                self.settings.update_mode = mode;
+                if mode == UpdateMode::Off {
+                    self.app_update_banner = false;
+                    return self.save_schedule();
+                }
+                let schedule = self.save_schedule();
+                if was_off || self.app_update == AppUpdate::NotChecked {
+                    return Task::batch([schedule, self.check_app_update()]);
+                }
+                return schedule;
+            }
+            Message::CheckAppUpdate => return self.check_app_update(),
+            Message::AppUpdateChecked(result) => {
+                self.app_update = match result {
+                    Ok(Some(release)) => {
+                        self.app_update_banner = true;
+                        AppUpdate::Available(release)
+                    }
+                    Ok(None) => AppUpdate::Newest,
+                    Err(error) => AppUpdate::Failed(error),
+                };
+                // Install mode updates the installed copy unasked, but never
+                // in the middle of a job.
+                // It tries each version once: when the setup fails or the user
+                // declines it, the next start only shows the banner.
+                if let AppUpdate::Available(release) = &self.app_update
+                    && self.job.is_none()
+                    && self.settings.auto_install_due(&release.version, app_update::is_installed_copy())
+                {
+                    self.settings.update_attempted = release.version.clone();
+                    self.save_settings();
+                    return self.update(Message::InstallAppUpdate);
+                }
+            }
+            Message::DismissAppUpdate => self.app_update_banner = false,
+            Message::InstallAppUpdate => {
+                let AppUpdate::Available(release) = &self.app_update else { return Task::none() };
+                if self.job.is_some() {
+                    self.notice = Some(t(self.language, Msg::AppUpdateAfterJob).to_owned());
+                    return Task::none();
+                }
+                let release = release.clone();
+                self.app_update = AppUpdate::Downloading(release.clone());
+                self.app_update_banner = true;
+                let lang = self.language;
+                return self.blocking(
+                    move |_| {
+                        app_update::download_setup(&release, &CancelToken::new())
+                            .map_err(|error| i18n::error_text(lang, &error))
+                    },
+                    Message::AppUpdateDownloaded,
+                );
+            }
+            Message::AppUpdateDownloaded(result) => {
+                let started = result.and_then(|setup| {
+                    app_update::start_install(&setup).map_err(|error| i18n::error_text(self.language, &error))
+                });
+                match started {
+                    // The setup replaces windowcraft.exe, so this copy closes now.
+                    Ok(()) => return iced::exit(),
+                    Err(error) => self.app_update = AppUpdate::Failed(error),
+                }
             }
             Message::GripEnter => {
                 self.grip_hover = true;
@@ -2224,6 +2336,23 @@ impl App {
         let wanted = chosen.wants_schedule();
         let description = t(self.language, Msg::SettingsTaskDescription).to_owned();
         self.blocking(move |_| settings::apply_schedule(&chosen, &description), move |result| Message::ScheduleApplied(result, wanted))
+    }
+
+    /// `save_schedule` for the start of the app: it writes no settings, and a
+    /// Task Scheduler that refuses shows nothing, so a computer where tasks
+    /// are locked does not get a warning at every start.
+    fn sync_schedule(&mut self) -> Task<Message> {
+        if self.schedule_busy {
+            return Task::none();
+        }
+        self.schedule_busy = true;
+        let chosen = self.settings.clone();
+        let wanted = chosen.wants_schedule();
+        let description = t(self.language, Msg::SettingsTaskDescription).to_owned();
+        self.blocking(
+            move |_| settings::apply_schedule(&chosen, &description),
+            move |result| Message::ScheduleApplied(result.or(Ok(())), wanted),
+        )
     }
 
     fn seconds(&self) -> f64 {
@@ -3495,7 +3624,7 @@ mod tests {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/metadata-stripper.json");
         let mut stripper: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(manifest).unwrap()).unwrap();
         let downloads = |version: &str| {
-            let url = |arch: &str| format!("https://github.com/windowcraftdev/WindowCraftExtensions/releases/download/metadata-stripper-v{version}/metadata-stripper-{arch}.exe");
+            let url = |arch: &str| format!("https://github.com/nordandev/WindowCraftExtensions/releases/download/metadata-stripper-v{version}/metadata-stripper-{arch}.exe");
             serde_json::json!({ "x64": { "url": url("x64"), "sha256": "0".repeat(64) }, "arm64": { "url": url("arm64"), "sha256": "0".repeat(64) } })
         };
         stripper["downloads"] = downloads("1.0.0");
@@ -4172,6 +4301,61 @@ mod tests {
             send(&mut rig.app, Message::Navigate(Page::Settings));
             settle(&mut rig.app);
             render(&rig.app, large, &out.join(format!("settings-guide-{suffix}.png")));
+        }
+    }
+
+    #[test]
+    fn a_found_update_shows_a_banner_until_dismissed_or_turned_off() {
+        let mut rig = rig("app-update");
+        let release = Release { version: "9.0.0".to_owned(), url: format!("{}/tag/v9.0.0", app_update::RELEASES_PAGE) };
+        send(&mut rig.app, Message::AppUpdateChecked(Ok(Some(release.clone()))));
+        assert_eq!(rig.app.app_update, AppUpdate::Available(release.clone()));
+        assert!(rig.app.app_update_banner);
+        // The test copy is not the installed one, so Install mode only shows the banner.
+        assert!(rig.app.settings.update_attempted.is_empty());
+        send(&mut rig.app, Message::DismissAppUpdate);
+        assert!(!rig.app.app_update_banner);
+
+        send(&mut rig.app, Message::AppUpdateChecked(Ok(Some(release.clone()))));
+        send(&mut rig.app, Message::SetUpdateMode(UpdateMode::Off));
+        assert!(!rig.app.app_update_banner);
+        assert_eq!(settings::load().update_mode, UpdateMode::Off);
+
+        send(&mut rig.app, Message::AppUpdateChecked(Ok(None)));
+        assert_eq!(rig.app.app_update, AppUpdate::Newest);
+        send(&mut rig.app, Message::AppUpdateChecked(Err("offline".to_owned())));
+        assert_eq!(rig.app.app_update, AppUpdate::Failed("offline".to_owned()));
+        assert_eq!(rig.app.notice, None, "a failed check shows only in Settings");
+
+        // A schedule write at startup that fails leaves no notice.
+        rig.app.schedule_busy = true;
+        send(&mut rig.app, Message::ScheduleApplied(Err::<(), String>("denied".to_owned()).or(Ok(())), false));
+        assert_eq!(rig.app.notice, None);
+    }
+
+    /// Writes the Settings page with a found update and a tip card to
+    /// target/screens/settings, Polish, light and dark, 1280x800.
+    /// `cargo test -p windowcraft-app render_settings_screens -- --ignored`.
+    #[test]
+    #[ignore = "writes PNG files into target/screens"]
+    fn render_settings_screens() {
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/screens/settings");
+        std::fs::create_dir_all(&out).unwrap();
+        let size = iced::Size::new(1280.0, 800.0);
+        for (appearance, name) in [(Appearance::Light, "light"), (Appearance::Dark, "dark")] {
+            let mut rig = toured("render-settings");
+            rig.app.language = Language::Pl;
+            rig.app.appearance = appearance;
+            send(&mut rig.app, Message::Navigate(Page::Settings));
+            let release = Release { version: "1.7.0".to_owned(), url: format!("{}/tag/v1.7.0", app_update::RELEASES_PAGE) };
+            send(&mut rig.app, Message::AppUpdateChecked(Ok(Some(release))));
+            settle(&mut rig.app);
+            rig.app.tip = None;
+            render(&rig.app, size, &out.join(format!("settings-{name}.png")));
+            send(&mut rig.app, Message::ShowTipsAgain);
+            send(&mut rig.app, Message::Navigate(Page::Updates));
+            settle(&mut rig.app);
+            render(&rig.app, size, &out.join(format!("tip-{name}.png")));
         }
     }
 

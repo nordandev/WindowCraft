@@ -2,7 +2,7 @@
 
 # Settings
 
-Settings configures interface language, theme, scheduled drift checks, first-start guidance, and support links. Preferences are saved in `%LocalAppData%\WindowCraft\settings.json`.
+Settings configures interface language, theme, scheduled drift checks, first-start guidance, update checks and support links. Preferences are saved in `%LocalAppData%\WindowCraft\settings.json`.
 
 ## General
 
@@ -67,6 +67,22 @@ Changes: `%LocalAppData%\WindowCraft\settings.json` (`onboarding.tips_seen` clea
 Undo: Click `Don't show again` on any page tip card.
 
 ## About
+
+### New versions
+
+Sets what WindowCraft does about its own new releases: `Off`, `Notify` (the default) or `Install`. With `Notify` or `Install`, WindowCraft asks `https://api.github.com/repos/nordandev/WindowCraft/releases/latest` at each start, and the scheduled task asks at most once a day and shows a Windows notification once per new version. A banner offers the new release: `Install now` in the copy installed in `%ProgramFiles%\WindowCraft`, `Download` (the release page) in a portable copy. With `Install`, the installed copy starts the update by itself when it finds a newer release at startup and no job is running. Pre-releases are never offered.
+
+An install downloads `WindowCraft-<version>-<arch>-setup.exe` and `SHA256SUMS.txt` of that release from GitHub into `%LocalAppData%\WindowCraft\updates` (locked to Administrators and SYSTEM when WindowCraft runs elevated), checks the SHA-256, runs the setup with `/passive /norestart`, closes WindowCraft and starts it again after the setup. The next start deletes the `updates` folder.
+
+Changes: `%LocalAppData%\WindowCraft\settings.json` (`app_update.mode`, `app_update.last_run`, `app_update.notified`). In the installed copy, registers `\WindowCraft drift check (<username>)` while the mode is not `Off`, and deletes it when the mode is `Off` and both drift options are off.
+
+Undo: Select `Off`. An installed update stays; to go back, install an older setup from GitHub Releases.
+
+### Check now (new versions)
+
+Asks GitHub for the newest release right away, in every mode, and shows the result in the row: the newest version, a newer one with `Install now` or `Download`, or the error.
+
+Changes: None.
 
 ### Support
 

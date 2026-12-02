@@ -137,6 +137,8 @@ fn run_gui(cli: cli::Cli) -> ExitCode {
     };
     // Tools of the extensions built into 1.2 to 1.4 are useless now.
     std::thread::spawn(windowcraft_engine::extensions::remove_legacy_tools);
+    // The setup an earlier update ran is no longer needed.
+    std::thread::spawn(windowcraft_engine::app_update::clear_downloads);
     let translucent = mica;
 
     let (size, min_size, position) = window_layout(platform::work_area());

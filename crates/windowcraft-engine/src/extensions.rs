@@ -33,13 +33,17 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub const REPOSITORY: &str = "https://github.com/windowcraftdev/WindowCraftExtensions";
+pub const REPOSITORY: &str = "https://github.com/nordandev/WindowCraftExtensions";
 /// The REST API first: the raw and release hosts of github.com answered 504
 /// for hours from some edges, while the API kept working.
-const INDEX_API: &str = "https://api.github.com/repos/windowcraftdev/WindowCraftExtensions/contents/index.json?ref=main";
-const INDEX_RAW: &str = "https://raw.githubusercontent.com/windowcraftdev/WindowCraftExtensions/main/index.json";
-const RELEASES_API: &str = "https://api.github.com/repos/windowcraftdev/WindowCraftExtensions/releases/tags/";
-const RELEASE_DOWNLOADS: &str = "https://github.com/windowcraftdev/WindowCraftExtensions/releases/download/";
+const INDEX_API: &str = "https://api.github.com/repos/nordandev/WindowCraftExtensions/contents/index.json?ref=main";
+const INDEX_RAW: &str = "https://raw.githubusercontent.com/nordandev/WindowCraftExtensions/main/index.json";
+const RELEASES_API: &str = "https://api.github.com/repos/nordandev/WindowCraftExtensions/releases/tags/";
+const RELEASE_DOWNLOADS: &str = "https://github.com/nordandev/WindowCraftExtensions/releases/download/";
+/// The account before the rename. The list keeps these links while
+/// WindowCraft 1.6.0, which accepts only them, is still in use; GitHub
+/// forwards them to the new account.
+const OLD_RELEASE_DOWNLOADS: &str = "https://github.com/windowcraftdev/WindowCraftExtensions/releases/download/";
 /// The newest index format this version reads.
 pub const SCHEMA: u32 = 1;
 /// The error text `run` gives when the files of an extension are not locked.
@@ -411,10 +415,13 @@ fn check(raw: RawListing, raw_text: String) -> Option<Listing> {
     for (arch, download) in raw.downloads.unwrap_or_default() {
         // The release workflow names every file this way, so any other URL
         // is not one of its builds.
-        let url = format!("{RELEASE_DOWNLOADS}{id}-v{version}/{id}-{arch}.exe", id = raw.id, version = raw.version);
+        let file = format!("{id}-v{version}/{id}-{arch}.exe", id = raw.id, version = raw.version);
+        let url_ok = [RELEASE_DOWNLOADS, OLD_RELEASE_DOWNLOADS]
+            .iter()
+            .any(|prefix| download.url.strip_prefix(prefix) == Some(file.as_str()));
         let hash_ok = download.sha256.len() == 64
             && download.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-        if !matches!(arch.as_str(), "x64" | "arm64") || download.url != url || !hash_ok {
+        if !matches!(arch.as_str(), "x64" | "arm64") || !url_ok || !hash_ok {
             return None;
         }
         downloads.insert(arch, Download { url: download.url, sha256: download.sha256 });
@@ -722,6 +729,7 @@ fn fetch_through_api(download: &Download, file: &Path, cancel: &CancelToken, pro
     let (tag, asset) = download
         .url
         .strip_prefix(RELEASE_DOWNLOADS)
+        .or_else(|| download.url.strip_prefix(OLD_RELEASE_DOWNLOADS))
         .and_then(|rest| rest.split_once('/'))
         .ok_or_else(|| EngineError::Invalid(download.url.clone()))?;
     let release = block_on(fetch_text_accepting(&format!("{RELEASES_API}{tag}"), Some("application/vnd.github+json")))??;
@@ -876,7 +884,7 @@ mod tests {
             "author": "Nordan",
             "license": "MIT",
             "min_app": "1.5.0",
-            "homepage": "https://github.com/windowcraftdev/WindowCraftExtensions/tree/main/extensions/hello",
+            "homepage": "https://github.com/nordandev/WindowCraftExtensions/tree/main/extensions/hello",
             "entry": "hello.exe",
             "ui": {
                 "title": { "en": "Say hello" },
@@ -924,6 +932,18 @@ mod tests {
     fn a_newer_schema_asks_for_a_newer_app() {
         let result = parse_index(r#"{"schema": 2, "extensions": []}"#);
         assert!(matches!(result, Err(EngineError::Unsupported(_))));
+    }
+
+    #[test]
+    fn links_from_before_the_account_rename_still_count() {
+        let mut old = entry("old-links");
+        old["downloads"] = serde_json::json!({
+            "x64": { "url": format!("{OLD_RELEASE_DOWNLOADS}old-links-v1.0.0/old-links-x64.exe"), "sha256": HASH }
+        });
+        let text = serde_json::json!({ "schema": 1, "extensions": [old] }).to_string();
+        let listings = parse_index(&text).unwrap();
+        assert_eq!(listings.len(), 1);
+        assert!(listings[0].downloads["x64"].url.starts_with(OLD_RELEASE_DOWNLOADS));
     }
 
     #[test]
@@ -1301,10 +1321,10 @@ mod tests {
     #[test]
     fn asset_urls_come_only_from_the_api() {
         let release = r#"{"assets": [
-            {"name": "hello-x64.exe", "url": "https://api.github.com/repos/windowcraftdev/WindowCraftExtensions/releases/assets/1"},
+            {"name": "hello-x64.exe", "url": "https://api.github.com/repos/nordandev/WindowCraftExtensions/releases/assets/1"},
             {"name": "evil-x64.exe", "url": "https://example.com/evil"}
         ]}"#;
-        assert_eq!(asset_url(release, "hello-x64.exe").as_deref(), Some("https://api.github.com/repos/windowcraftdev/WindowCraftExtensions/releases/assets/1"));
+        assert_eq!(asset_url(release, "hello-x64.exe").as_deref(), Some("https://api.github.com/repos/nordandev/WindowCraftExtensions/releases/assets/1"));
         assert_eq!(asset_url(release, "evil-x64.exe"), None);
         assert_eq!(asset_url(release, "missing.exe"), None);
     }

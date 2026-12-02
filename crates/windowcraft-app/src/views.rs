@@ -3,7 +3,7 @@
 
 use crate::app::*;
 use crate::i18n::{self, Language, Msg, format_1, format_2, format_3, t};
-use crate::settings::CheckInterval;
+use crate::settings::{CheckInterval, UpdateMode};
 use windowcraft_engine::extensions::{self, Installed, Listing};
 use crate::icons::Icon;
 use crate::press::press;
@@ -103,7 +103,6 @@ fn tip_card(app: &App, p: Palette, area: Area, drawer_width: f32) -> El<'_> {
     let next_label = if app.next_tip(area).is_some() { Msg::TipNext } else { Msg::TipDone };
     let card = container(
         column![
-            row![PAGE_ICONS[Page::of_area(area).index()].view(13.0, p.accent), caption(t(lang, Msg::TipLabel), p.accent)].spacing(6).align_y(Alignment::Center),
             strong(Page::of_area(area).title_in(lang), p.ink),
             body(tip_text(lang, area), p.ink_secondary),
             row![
@@ -458,7 +457,25 @@ fn center(app: &App, p: Palette) -> El<'_> {
             banner(p, Icon::Check, p.ink_secondary, notice.clone(), actions)
         }
     });
-    let mut main = Column::new().push(toolbar).push(banner_slot(drift)).push(banner_slot(notice));
+    let update = match &app.app_update {
+        AppUpdate::Available(release) if app.app_update_banner => Some(banner(
+            p,
+            Icon::Refresh,
+            p.accent,
+            format_2(t(app.language, Msg::AppUpdateAvailable), &release.version, APP_VERSION),
+            vec![update_action(app.language, release), (t(app.language, Msg::Dismiss), Message::DismissAppUpdate)],
+        )),
+        AppUpdate::Downloading(release) => Some(banner(
+            p,
+            Icon::Refresh,
+            p.accent,
+            format_1(t(app.language, Msg::AppUpdateDownloading), &release.version),
+            Vec::new(),
+        )),
+        _ => None,
+    };
+    let mut main =
+        Column::new().push(toolbar).push(banner_slot(drift)).push(banner_slot(notice)).push(banner_slot(update));
     // A new page or tab rises into place by a few pixels. The key changes only
     // when the visible module does, so typing or toggling never replays it.
     let module = match app.page {
@@ -1690,6 +1707,16 @@ fn chosen(options: &[Choice], value: Option<&str>) -> Option<Choice> {
 const SUPPORT_EMAIL: &str = "support@windowcraft.dev";
 const WEBSITE_URL: &str = "https://windowcraft.dev";
 
+/// The installed copy installs the new release itself; a portable copy opens
+/// the release page.
+fn update_action(lang: Language, release: &windowcraft_engine::app_update::Release) -> (&'static str, Message) {
+    if windowcraft_engine::app_update::is_installed_copy() {
+        (t(lang, Msg::AppUpdateInstall), Message::InstallAppUpdate)
+    } else {
+        (t(lang, Msg::AppUpdateDownload), Message::Launch(release.url.clone()))
+    }
+}
+
 fn interval_label(lang: Language, interval: CheckInterval) -> String {
     let msg = match interval {
         CheckInterval::Off => Msg::IntervalOff,
@@ -1767,8 +1794,38 @@ fn settings_page(app: &App, p: Palette) -> El<'_> {
         ),
     ];
 
+    let update_status = match &app.app_update {
+        AppUpdate::NotChecked => t(lang, Msg::AppUpdateNotChecked).to_owned(),
+        AppUpdate::Checking => t(lang, Msg::AppUpdateChecking).to_owned(),
+        AppUpdate::Newest => format_1(t(lang, Msg::AppUpdateNewest), APP_VERSION),
+        AppUpdate::Available(release) => format_2(t(lang, Msg::AppUpdateAvailable), &release.version, APP_VERSION),
+        AppUpdate::Downloading(release) => format_1(t(lang, Msg::AppUpdateDownloading), &release.version),
+        AppUpdate::Failed(error) => format_1(t(lang, Msg::AppUpdateFailed), error),
+    };
+    let mut update_row = row![body(update_status, p.ink_secondary).width(Length::Fill)].spacing(16).align_y(Alignment::Center);
+    if let AppUpdate::Available(release) = &app.app_update {
+        let (label, message) = update_action(lang, release);
+        update_row = update_row.push(button(p, label, None, Tone::Primary, Some(message)));
+    }
+    let busy = matches!(app.app_update, AppUpdate::Checking | AppUpdate::Downloading(_));
+    update_row = update_row.push(button(
+        p,
+        t(lang, Msg::SettingsCheckNow),
+        Some(Icon::Refresh),
+        Tone::Secondary,
+        (!busy).then_some(Message::CheckAppUpdate),
+    ));
+    let mut modes = Row::new().spacing(6);
+    for (mode, msg) in
+        [(UpdateMode::Off, Msg::UpdateModeOff), (UpdateMode::Notify, Msg::UpdateModeNotify), (UpdateMode::Install, Msg::UpdateModeInstall)]
+    {
+        modes = modes.push(chip(p, t(lang, msg).to_owned(), app.settings.update_mode == mode, Message::SetUpdateMode(mode)));
+    }
+
     // The addresses are not translated, so the buttons show them as they are.
     let about = vec![
+        setting_row(p, t(lang, Msg::SettingsAppUpdates), t(lang, Msg::SettingsAppUpdatesDetail), modes.into()),
+        container(update_row).padding([10.0, ROW_INSET]).into(),
         setting_row(
             p,
             t(lang, Msg::SettingsSupport),
