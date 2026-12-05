@@ -62,7 +62,7 @@ WindowCraft has nine pages in one window, plus `windowcraft-cli.exe` for automat
 | Page | What it covers |
 | :--- | :--- |
 | Applications | 239 apps across 10 categories through WinGet or Chocolatey |
-| Tweaks &amp; Privacy | 68 tweaks, 34 removable AppX packages and the presets Minimal (6), Standard (13) and Advanced (21) |
+| Tweaks &amp; Privacy | 76 tweaks, 34 removable AppX packages and the presets Minimal (6), Standard (14) and Advanced (22) |
 | System Config &amp; Fixes | 33 optional features and one-click repairs, Control Panel applets, a PowerShell profile and OpenSSH Server |
 | Windows Updates | Default, Security (recommended) and Disabled update modes |
 | ISO Studio | Offline image builder (Lite, Core, Custom), Microsoft download, updates, recipes, native ISO writer and USB export |
