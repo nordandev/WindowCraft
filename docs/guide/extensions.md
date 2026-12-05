@@ -2,51 +2,53 @@
 
 # Extensions
 
-Extensions installs and runs optional standalone tools from the WindowCraftExtensions GitHub repository under `%LocalAppData%\WindowCraft\extensions`.
+Extensions lets you install and run optional standalone tools from the WindowCraftExtensions GitHub repository. Installed tools live under `extensions` in `%LocalAppData%\WindowCraft`, and nothing is downloaded until you ask for it.
 
 ## Page controls
 
 ### Get list / Refresh
 
-Downloads `index.json` from the WindowCraftExtensions GitHub repository (`api.github.com` first, then `raw.githubusercontent.com`), checks schema version `1` and field limits, and lists extensions not yet installed. Nothing is fetched or installed until you click this button.
+Downloads `index.json` from the WindowCraftExtensions GitHub repository and lists every extension that is not installed yet. Click Get list to see what is available for the first time, or Refresh to check for new extensions and updates. WindowCraft tries `api.github.com` first and falls back to `raw.githubusercontent.com`. Nothing is fetched or installed until you click this button.
+
+Changes: None.
 
 ### Install
 
-Downloads the build matching this processor (`x64` or `arm64`) with up to 4 retry attempts, verifies its SHA-256 hash against the index, locks `%LocalAppData%\WindowCraft\extensions` to `Administrators` and `SYSTEM`, and writes the executable and its `extension.json` manifest into `%LocalAppData%\WindowCraft\extensions\<id>`.
+Installs an extension by downloading the build for your processor (x64 or arm64) and checking its SHA-256 hash against the index. Click Install next to an extension in the list to add it to WindowCraft. Failed downloads retry up to 4 times. When WindowCraft runs as administrator, it locks `extensions` to `Administrators` and `SYSTEM`. It then writes the executable and its `extension.json` manifest into `extensions\<id>` in the data folder.
 
-Changes: Creates `%LocalAppData%\WindowCraft\extensions\<id>\<entry>` and `extension.json`.
+Changes: Creates `extensions\<id>\<entry>` and `extension.json` in the data folder.
 
-Undo: Click `Uninstall`.
+Undo: Click Uninstall.
 
-Note: Running an extension while elevated requires its folder and executable ACLs to remain locked to `Administrators` and `SYSTEM`.
+Note: When WindowCraft runs elevated, an extension only runs if `extensions`, its folder, and its executable remain locked to `Administrators` and `SYSTEM`.
 
 ### Update
 
-Shown on an installed extension when the fetched list contains a newer version compatible with the running WindowCraft version and processor architecture. Downloads the new executable into a `.download` staging folder, verifies SHA-256, and replaces the previous folder only after the download completes. The extension's `data` folder, where the YouTube downloader keeps its tools, moves into the new folder.
+Replaces an installed extension with a newer version from the fetched list. This button appears when the list has a newer version that matches your WindowCraft version and processor architecture. WindowCraft downloads the new executable into a `.download` staging folder and verifies its SHA-256 hash. It replaces the previous folder only after the download finishes. The extension's `data` subfolder, where YouTube downloader keeps its tools, moves into the updated folder.
 
-Changes: Replaces `%LocalAppData%\WindowCraft\extensions\<id>` except its `data` folder.
+Changes: Replaces `extensions\<id>` in the data folder while keeping its `data` subfolder.
 
-Undo: Click `Uninstall`.
+Undo: Click Uninstall.
 
 ### Uninstall
 
-Deletes the extension's folder under `%LocalAppData%\WindowCraft\extensions\<id>`, with its `data` folder.
+Deletes an installed extension and any files stored in its folder. Click Uninstall when you no longer want an extension or want to reclaim disk space used by its `data` subfolder.
 
-Changes: Removes `%LocalAppData%\WindowCraft\extensions\<id>`.
+Changes: Removes `extensions\<id>` and its `data` subfolder from the data folder.
 
-Undo: Click `Get list` and `Install` again.
+Undo: Click Get list and Install again.
 
 ## Metadata stripper
 
-Manifest id `metadata-stripper` (version `1.0.1`, MIT license, requires WindowCraft `1.5.0` or newer). Runs `metadata-stripper.exe --json --lang <tag> -- <files...>` locally with no network access.
+Extension id `metadata-stripper` (version 1.0.1, MIT license, requires WindowCraft 1.5.0 or newer). Runs `metadata-stripper.exe --json --lang <tag> -- <files...>` locally with no network access.
 
 ### Remove metadata from files
 
-Opens the `Choose files to clean` picker (`Photos, audio and video`) and writes a clean copy beside each input file with `-clean` added to the file stem (or `-clean-2` if that name exists). The copy has no GPS location, camera tags, dates, author, comments, editing history, thumbnails, or embedded cover art. JPEG files preserve their color profile, Adobe color transform, and EXIF orientation tag.
+Creates clean copies of photos, audio, and video files with personal metadata removed. Use it before sharing files when you want to strip GPS coordinates, camera tags, dates, author details, comments, editing history, thumbnails, or embedded cover art. Clicking Choose files opens the Choose files to clean picker (Photos, audio and video). Each clean copy is saved beside the original with `-clean` added to the file stem, or `-clean-2` if that name is taken. JPEG files keep their color profile, Adobe color transform, and EXIF orientation tag.
 
 Accepted input patterns: `*.jpg;*.jpeg;*.jfif;*.png;*.webp;*.gif;*.mp3;*.aac;*.flac;*.mp4;*.m4a;*.m4v;*.m4b;*.mov;*.3gp;*.mkv;*.mka;*.webm;*.avi;*.wav;*.aif;*.aiff;*.ogg;*.oga;*.opus;*.wma;*.wmv;*.asf`.
 
-Changes: Creates `<name>-clean.<ext>` next to each chosen file; leaves the original file unchanged.
+Changes: Creates `<name>-clean.<ext>` next to each chosen file. The original file stays unchanged.
 
 Undo: Delete the `-clean` output file.
 
@@ -54,13 +56,13 @@ Note: FLV, OGV, TS, and HEIF files are not supported.
 
 ## File converter
 
-Manifest id `file-converter` (version `1.0.0`, `MIT AND LGPL-2.0-or-later` license, requires WindowCraft `1.5.1` or newer). Runs `file-converter.exe --json --lang <tag> --to <target> -- <files...>` locally with no network access and no bundled `ffmpeg`.
+Extension id `file-converter` (version 1.0.0, MIT AND LGPL-2.0-or-later license, requires WindowCraft 1.5.1 or newer). Runs `file-converter.exe --json --lang <tag> --to <target> -- <files...>` locally with no network access and no bundled `ffmpeg`.
 
 ### Convert files
 
-Opens the `Choose files to convert` picker filtered to the selected `Convert to` target format and saves the converted output next to the original as `<name>.<ext>` (or `<name> (2).<ext>` if taken). Files already in the target format are skipped.
+Converts images, audio, video containers, data files, or Markdown into the format chosen in Convert to. Pick a target format and click Choose files when you want to convert files on your own PC. The Choose files to convert picker filters to files accepted by the selected target format. Each output file is saved next to the original as `<name>.<ext>`, or `<name> (2).<ext>` if that name is taken. Files already in the target format are skipped.
 
-Changes: Creates the converted file beside each input file; leaves the original file unchanged.
+Changes: Creates the converted file beside each input file. The original file stays unchanged.
 
 Undo: Delete the converted output file.
 
@@ -135,16 +137,16 @@ Inputs: `*.md;*.markdown`
 
 ## YouTube downloader
 
-Manifest id `youtube-downloader` (version `1.0.0`, MIT license, requires WindowCraft `1.6.0` or newer). Runs `youtube-downloader.exe --json --lang <tag> --to <mp4|mp3> --out <folder> -- <link>`.
+Extension id `youtube-downloader` (version 1.0.0, MIT license, requires WindowCraft 1.6.0 or newer). Runs `youtube-downloader.exe --json --lang <tag> --to <mp4|mp3> --out <folder> -- <link>`.
 
 ### Download from YouTube
 
-Paste a link into the field, pick `MP4 video` or `MP3 sound only` in `Save as`, and click `Download`. The button stays off until the link is an `http` or `https` link to `youtube.com`, `youtu.be` or `youtube-nocookie.com` (or a subdomain of one) with something after the host; another link shows "This extension does not take this link." `Save to` is the Downloads folder until you pick another with `Browse`. The link, the list value and the folder are kept until WindowCraft closes and are not written anywhere.
+Saves a single YouTube video as MP4 video or its audio track as MP3 sound only, with metadata stripped from the saved file. Paste a link into the field, pick MP4 video or MP3 sound only in Save as, and click Download. The Download button stays disabled until the link is an `http` or `https` address on `youtube.com`, `youtu.be`, or `youtube-nocookie.com` (or a subdomain) with a path or query after the host. Any other link shows "This extension does not take this link." Save to defaults to the Downloads folder until you pick another folder with Browse. The link, Save as choice, and folder stay in memory until WindowCraft closes and are not written to disk.
 
-The first download fetches yt-dlp, ffmpeg (`yt-dlp/FFmpeg-Builds`, GPL shared build: `ffmpeg.exe`, `ffprobe.exe` and their DLLs) and Deno from their GitHub releases, about 150 MB, and checks each against the SHA-256 GitHub lists for the release file, or against the checksum file of the release. A new yt-dlp release is looked for once a day; when GitHub cannot be reached, the yt-dlp already there is used. The file is named after the video's title, without the video id, and cleaned with the metadata stripper code before it is moved into the folder. A name that is taken gets ` (2)`.
+The first download fetches yt-dlp, ffmpeg (`yt-dlp/FFmpeg-Builds`, GPL shared build: `ffmpeg.exe`, `ffprobe.exe`, and their DLLs), and Deno from their GitHub releases (about 150 MB). Each file is verified against the SHA-256 listed on GitHub or in the release checksum file. The extension checks for a new yt-dlp release once a day. When GitHub cannot be reached, it uses the yt-dlp copy already on disk. Each output file takes the video's title without the video ID, gets cleaned with the metadata stripper code, and moves into your chosen folder. If that name is taken, the new file gets ` (2)`.
 
-Changes: Creates `<title>.mp4` or `<title>.mp3` in the chosen folder. The first download creates `%LocalAppData%\WindowCraft\extensions\youtube-downloader\data\tools` (about 300 MB). Parts, yt-dlp's temporary files and Deno's cache go to `data\staging`, which is emptied after every download. A cancelled download leaves its parts there until the next download empties the folder first.
+Changes: Creates `<title>.mp4` or `<title>.mp3` in the chosen folder. The first download creates `extensions\youtube-downloader\data\tools` in the data folder (about 300 MB). Parts, yt-dlp's temporary files, and Deno's cache go to `data\staging`, which is emptied after every download. A cancelled download leaves its parts in `data\staging` until the next download empties that folder first.
 
-Undo: Delete the saved file. `Uninstall` deletes the tools.
+Undo: Delete the saved file. Click Uninstall to delete the tools.
 
-Note: yt-dlp runs with `--ignore-config`, `--no-cache-dir`, `--no-cookies` and `--no-playlist`, and writes or embeds no info JSON, description, thumbnail, subtitles, comments, chapters or metadata. Downloads go through the `curl.exe` and unpacking through the `tar.exe` of Windows. Cancel ends yt-dlp, ffmpeg, Deno and curl together with the extension.
+Note: yt-dlp runs with `--ignore-config`, `--no-cache-dir`, `--no-cookies`, and `--no-playlist`. It writes or embeds no info JSON, description, thumbnail, subtitles, comments, chapters, or metadata. Downloads use Windows `curl.exe` and unpacking uses Windows `tar.exe`. Clicking Cancel ends yt-dlp, ffmpeg, Deno, and curl together with the extension.

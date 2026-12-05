@@ -2,52 +2,52 @@
 
 # Windows Updates
 
-Windows Updates controls how Windows Update downloads and installs feature updates, quality updates, and hardware drivers.
+Windows Updates controls how Windows downloads and installs feature updates, quality updates, and hardware drivers. Choose one of three update modes to control restarts, update delays, and driver updates.
 
 ## Page controls
 
 ### Active
 
-Shows which update mode matches the current Windows Update policy values in the registry. Read-only status badge determined by `NoAutoUpdate` and `DeferFeatureUpdatesPeriodInDays`.
+This read-only badge appears next to the update mode that matches your current registry policies. Check it to see which policy is in effect before switching modes. WindowCraft reads `NoAutoUpdate` under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU` and `DeferFeatureUpdatesPeriodInDays` under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate` to determine the active mode.
 
 ### Apply
 
-Writes the selected update mode's registry values, service startup types, and scheduled task states inside a [Time Machine](time-machine.md) snapshot session.
+Writes the chosen update mode inside a [Time Machine](time-machine.md) snapshot session. Click Apply on any mode that is not active. WindowCraft applies that mode's registry values, service start types, and scheduled tasks together.
 
-Changes: See the individual update mode entries below.
+Changes: See the update mode entries below.
 
-Undo: See the individual update mode entries below.
+Undo: See the update mode entries below.
 
-Note: Requires administrator rights. If Windows Update Medic restores `BITS` or `wuauserv` immediately after the write, WindowCraft reverts the registry writes and reports an error.
+Note: Requires administrator rights. If Windows puts `BITS`, `wuauserv`, or `UsoSvc` back to another start type right after the change, WindowCraft reverts every registry, service, and task change from the session and reports an error.
 
 ## Update modes
 
 ### Default
 
-Removes update policies managed by WindowCraft, sets `BITS` and `wuauserv` to `Manual` and `UsoSvc` to `Automatic`, and re-enables Windows Update scheduled task folders. Windows returns to its standard update schedule.
+Returns Windows Update to its standard schedule. Use Default when you want Windows to manage updates normally again. It removes the update policies that WindowCraft manages, restores the update services, and turns Windows Update scheduled tasks back on.
 
-Changes: Removes 11 values under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate` (`ExcludeWUDriversInQualityUpdate`, `DeferFeatureUpdates`, `DeferFeatureUpdatesPeriodInDays`, `DeferQualityUpdates`, `DeferQualityUpdatesPeriodInDays`), `...\WindowsUpdate\AU` (`NoAutoUpdate`, `NoAutoRebootWithLoggedOnUsers`), `...\Device Metadata\PreventDeviceMetadataFromNetwork`, `...\DriverSearching\DontSearchWindowsUpdate`, and `HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings` (`DeferFeatureUpdatesPeriodInDays`, `DeferQualityUpdatesPeriodInDays`); sets `BITS`, `wuauserv`, and `UsoSvc`; enables tasks in `\Microsoft\Windows\InstallService`, `\Microsoft\Windows\UpdateOrchestrator`, `\Microsoft\Windows\UpdateAssistant`, `\Microsoft\Windows\WaaSMedic`, `\Microsoft\Windows\WindowsUpdate`, and `\Microsoft\WindowsUpdate`.
+Changes: Removes 11 registry values. Under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate`, removes `ExcludeWUDriversInQualityUpdate`, `DeferFeatureUpdates`, `DeferFeatureUpdatesPeriodInDays`, `DeferQualityUpdates`, and `DeferQualityUpdatesPeriodInDays`. Under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU`, removes `NoAutoUpdate` and `NoAutoRebootWithLoggedOnUsers`. Also removes `HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata\PreventDeviceMetadataFromNetwork`, `HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching\DontSearchWindowsUpdate`, and `DeferFeatureUpdatesPeriodInDays` and `DeferQualityUpdatesPeriodInDays` under `HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings`. Sets `BITS` and `wuauserv` to `Manual` and `UsoSvc` to `Automatic`. Enables scheduled tasks in `\Microsoft\Windows\InstallService`, `\Microsoft\Windows\UpdateOrchestrator`, `\Microsoft\Windows\UpdateAssistant`, `\Microsoft\Windows\WaaSMedic`, `\Microsoft\Windows\WindowsUpdate`, and `\Microsoft\WindowsUpdate`.
 
-Undo: Time Machine snapshot or applying another update mode.
+Undo: Roll back the session in [Time Machine](time-machine.md), or apply another update mode.
 
 Note: Requires administrator rights.
 
 ### Security / Recommended
 
-Excludes driver updates from Windows Update, defers feature updates by 365 days and quality updates by 4 days, and blocks automatic restarts while a user is signed in. It also turns automatic updates, the update services and the update tasks back on, so it works straight after `Disable ALL Updates`. Quality updates, security fixes included, are offered 4 days after release; feature updates wait a year.
+Keeps security updates arriving on a 4-day delay and holds feature updates back for 365 days. Pick this mode for everyday PCs when you want security fixes without Windows Update installing hardware drivers or restarting while you are signed in. It also turns automatic updates, the update services, and the update scheduled tasks back on, so you can apply it right after Disable ALL Updates.
 
-Changes: `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate` (`ExcludeWUDriversInQualityUpdate = 1`, `DeferFeatureUpdates = 1`, `DeferFeatureUpdatesPeriodInDays = 365`, `DeferQualityUpdates = 1`, `DeferQualityUpdatesPeriodInDays = 4`), `HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings` (`DeferFeatureUpdatesPeriodInDays = 365`, `DeferQualityUpdatesPeriodInDays = 4`), `HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata\PreventDeviceMetadataFromNetwork = 1`, `HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching\DontSearchWindowsUpdate = 1`, `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoRebootWithLoggedOnUsers = 1`; removes `...\AU\NoAutoUpdate`; sets `BITS` and `wuauserv` to `Manual` and `UsoSvc` to `Automatic`; enables the tasks in the six update task folders listed under `Default`.
+Changes: Under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate`, sets `ExcludeWUDriversInQualityUpdate = 1`, `DeferFeatureUpdates = 1`, `DeferFeatureUpdatesPeriodInDays = 365`, `DeferQualityUpdates = 1`, and `DeferQualityUpdatesPeriodInDays = 4`. Under `HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings`, sets `DeferFeatureUpdatesPeriodInDays = 365` and `DeferQualityUpdatesPeriodInDays = 4`. Sets `HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata\PreventDeviceMetadataFromNetwork = 1`, `HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching\DontSearchWindowsUpdate = 1`, and `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoRebootWithLoggedOnUsers = 1`. Removes `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoUpdate`. Sets `BITS` and `wuauserv` to `Manual` and `UsoSvc` to `Automatic`. Enables the scheduled tasks in the six folders listed under Default.
 
-Undo: Time Machine snapshot or applying `Default`.
+Undo: Roll back the session in [Time Machine](time-machine.md), or apply Default.
 
 Note: Requires administrator rights.
 
 ### Disable ALL Updates
 
-Turns off automatic updates, stops and disables the update services, disables all update scheduled tasks, and deletes files in `%SystemRoot%\SoftwareDistribution`. Confirmation is required before this runs.
+Stops Windows Update completely. Use this only when you want to stop all updates and accept the security risk. WindowCraft asks for confirmation first, then turns off automatic updates, stops and disables the update services, disables the update scheduled tasks, and deletes files inside `%SystemRoot%\SoftwareDistribution`.
 
-Changes: `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoUpdate = 1`, `BITS` (`Disabled`), `wuauserv` (`Disabled`), `UsoSvc` (`Disabled`), disables tasks in `\Microsoft\Windows\InstallService`, `\Microsoft\Windows\UpdateOrchestrator`, `\Microsoft\Windows\UpdateAssistant`, `\Microsoft\Windows\WaaSMedic`, `\Microsoft\Windows\WindowsUpdate`, `\Microsoft\WindowsUpdate`, and deletes `%SystemRoot%\SoftwareDistribution` contents.
+Changes: Sets `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoUpdate = 1`. Sets `BITS`, `wuauserv`, and `UsoSvc` to `Disabled` and stops them. Disables scheduled tasks in `\Microsoft\Windows\InstallService`, `\Microsoft\Windows\UpdateOrchestrator`, `\Microsoft\Windows\UpdateAssistant`, `\Microsoft\Windows\WaaSMedic`, `\Microsoft\Windows\WindowsUpdate`, and `\Microsoft\WindowsUpdate`. Deletes files inside `%SystemRoot%\SoftwareDistribution`.
 
-Undo: Time Machine snapshot or applying `Default` restores the registry policy, services, and scheduled tasks; deleted `%SystemRoot%\SoftwareDistribution` files are not restored.
+Undo: Roll back the session in [Time Machine](time-machine.md) or apply Default to restore the registry policy, services, and scheduled tasks. Deleted files from `%SystemRoot%\SoftwareDistribution` are not restored.
 
 Note: Requires administrator rights. The system stops receiving security fixes. Unattended CLI `--run` refuses this mode.

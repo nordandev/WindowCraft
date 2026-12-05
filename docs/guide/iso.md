@@ -6,107 +6,109 @@ ISO Studio opens a Windows 11 ISO, applies unattended setup and privacy options,
 
 ## 1. Source
 
+ISO Studio keeps its work files and downloaded ISO inside the `iso` folder of `%LocalAppData%\WindowCraft`.
+
 ### Browse
 
-Opens a file picker filtered to `*.iso` and puts the selected path into the source ISO box.
+Opens a file picker filtered to `*.iso` and puts the file path you choose into the source ISO box. Use Browse when you already have a Windows 11 ISO saved on your PC.
 
-Undo: Clear or replace the path text.
+Undo: Clear or replace the path in the text box.
 
 ### Open
 
-Mounts the selected ISO, copies the media tree into `%LocalAppData%\WindowCraft\iso\media`, and reads available Windows 11 editions from `sources\install.wim` or `sources\install.esd`. If an earlier session for the same source ISO was interrupted, WindowCraft resumes from the saved step.
+Mounts the source ISO, copies its files into `iso\media` in the data folder, and reads the available Windows 11 editions from `sources\install.wim` or `sources\install.esd`. Click Open after picking or downloading a source ISO. If an earlier session for the same source ISO stopped partway through, WindowCraft resumes from the saved step.
 
-Changes: `%LocalAppData%\WindowCraft\iso\media` and `%LocalAppData%\WindowCraft\iso\session.json`.
+Changes: Writes `iso\media` and `iso\session.json` in the data folder.
 
-Undo: Clean `ISO Studio work files` in the Cleaner tab of [System & Gaming Inspector](inspector.md). The Cleaner skips them while an ISO is open, so restart WindowCraft first. This also deletes an ISO downloaded into that folder.
+Undo: Clean ISO Studio work files in the Cleaner tab of [System & Gaming Inspector](inspector.md). The Cleaner skips them while an ISO is open, so restart WindowCraft first. Cleaning this folder also deletes an ISO downloaded into it.
 
 Note: Rejects media that has no Windows 11 image.
 
 ### Direct download URL from microsoft.com/software-download/windows11
 
-Accepts a direct ISO download URL and optional expected SHA-256 hash in the adjacent `Expected SHA-256 (optional)` box.
+Accepts a direct Windows 11 ISO download link. Paste a URL here when you want WindowCraft to download the ISO for you. You can also enter a hash in the adjacent Expected SHA-256 (optional) box so WindowCraft checks the file after downloading.
 
-Undo: Clear the text boxes.
+Undo: Clear both text boxes.
 
 ### Download
 
-Downloads the ISO from the URL to `%LocalAppData%\WindowCraft\iso\Win11.iso`, checks the SHA-256 hash when provided, and sets the source ISO path to that file.
+Fetches the ISO from the URL you entered, saves it to `iso\Win11.iso` in the data folder, and puts that path into the source ISO box. Click Download after pasting a direct download link. When you provide an expected SHA-256 hash, WindowCraft checks it before keeping the file.
 
-Changes: `%LocalAppData%\WindowCraft\iso\Win11.iso`.
+Changes: Writes `iso\Win11.iso` in the data folder.
 
-Undo: Delete `%LocalAppData%\WindowCraft\iso\Win11.iso` manually or via the Cleaner tab in [System & Gaming Inspector](inspector.md).
+Undo: Delete `iso\Win11.iso` from the data folder manually, or clean ISO Studio work files in the Cleaner tab of [System & Gaming Inspector](inspector.md).
 
 ## 2. Edition
 
 ### Edition selection
 
-Lists each edition inside the loaded install image with its index, architecture, and build number. Selecting an edition sets the `/IMAGE/INDEX` value in `autounattend.xml`, writes `sources\ei.cfg` with `Retail` channel and `VL = 0`, deletes `sources\PID.txt`, and sets the answer file architecture to `amd64` or `arm64`.
+Lists every edition inside the loaded install image with its index, architecture, and build number. Pick the Windows 11 edition you want the exported media to install. Your choice pins `/IMAGE/INDEX` in `autounattend.xml`, sets the answer file architecture to `amd64` or `arm64`, writes `sources\ei.cfg` with the `Retail` channel and `VL = 0`, and deletes `sources\PID.txt`.
 
-Changes: `autounattend.xml` and `sources\ei.cfg` inside `%LocalAppData%\WindowCraft\iso\media` when built or written.
+Changes: Writes `autounattend.xml` and `sources\ei.cfg`, and deletes `sources\PID.txt`, inside `iso\media` in the data folder when you build an ISO or write to USB.
 
 Undo: Select another edition before building or writing.
 
-Note: Defaults to `Professional` when present in the image, or the first listed edition otherwise.
+Note: Defaults to Windows 11 Pro (edition ID `Professional`) when present in the image, or the first listed edition otherwise.
 
 ## 3. Configuration
 
-Every staged image also runs `sources\$OEM$\$$\Setup\Scripts\SetupComplete.cmd` at first boot to remove default AppX packages from `preset.json` plus `MSTeams`, uninstall OneDrive, apply baseline privacy registry policies to `HKLM` and `Users\Default\NTUSER.DAT`, and disable 7 telemetry scheduled tasks.
+Every staged image runs `sources\$OEM$\$$\Setup\Scripts\SetupComplete.cmd` at first boot. That script removes the 14 default AppX packages plus `MSTeams`, uninstalls OneDrive, applies baseline privacy registry policies to `HKLM` and `Users\Default\NTUSER.DAT`, and disables 7 telemetry scheduled tasks.
 
 ### Bypass hardware checks
 
-Adds registry commands to the `windowsPE` pass so Windows Setup skips TPM 2.0, Secure Boot, CPU, RAM, and storage checks and accepts the EULA.
+Tells Windows Setup to skip TPM 2.0, Secure Boot, CPU, RAM, and storage checks and accept the EULA. Leave this on when installing Windows 11 on hardware that fails the standard requirement checks.
 
-Changes: `autounattend.xml` adds `BypassTPMCheck`, `BypassSecureBootCheck`, `BypassCPUCheck`, `BypassRAMCheck`, and `BypassStorageCheck` (`REG_DWORD = 1`) under `HKLM\SYSTEM\Setup\LabConfig`, plus `<AcceptEula>true</AcceptEula>`.
+Changes: Writes `BypassTPMCheck`, `BypassSecureBootCheck`, `BypassCPUCheck`, `BypassRAMCheck`, and `BypassStorageCheck` (`REG_DWORD = 1`) under `HKLM\SYSTEM\Setup\LabConfig`, plus `<AcceptEula>true</AcceptEula>`, in the `windowsPE` pass of `autounattend.xml`.
 
 Undo: Turn off the switch before building or writing.
 
 ### Local account setup
 
-Bypasses the online network requirement and hides Microsoft account sign-in screens during OOBE. You can create a local user account during Windows setup.
+Skips the online network requirement and hides Microsoft account sign-in screens during OOBE.
 
-Changes: `autounattend.xml` adds `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE\BypassNRO = 1` in `specialize` and `<HideOnlineAccountScreens>true</HideOnlineAccountScreens>` in `oobeSystem`.
+Changes: Adds `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE\BypassNRO = 1` in the `specialize` pass and `<HideOnlineAccountScreens>true</HideOnlineAccountScreens>` in the `oobeSystem` pass of `autounattend.xml`.
 
 Undo: Turn off the switch before building or writing.
 
 ### Dark mode by default
 
-Configures Windows OOBE and the Default user profile hive to use dark theme colors for apps and the Windows shell.
+Sets Windows OOBE and the Default user profile hive to use dark theme colors for apps and the Windows shell.
 
-Changes: `autounattend.xml` sets `<SystemUsesLightTheme>false</SystemUsesLightTheme>` and `<UWPAppsUseLightTheme>false</UWPAppsUseLightTheme>`; `SetupComplete.cmd` loads `Users\Default\NTUSER.DAT` and sets `AppsUseLightTheme = 0` and `SystemUsesLightTheme = 0` under `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`.
+Changes: Sets `<SystemUsesLightTheme>false</SystemUsesLightTheme>` and `<UWPAppsUseLightTheme>false</UWPAppsUseLightTheme>` in `autounattend.xml`. In `SetupComplete.cmd`, loads `Users\Default\NTUSER.DAT` and sets `AppsUseLightTheme = 0` and `SystemUsesLightTheme = 0` under `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`.
 
 Undo: Turn off the switch before building or writing.
 
 ### Disable device encryption
 
-Prevents automatic BitLocker device encryption during Windows setup.
+Stops Windows setup from turning on automatic BitLocker device encryption.
 
-Changes: `autounattend.xml` adds `HKLM\SYSTEM\CurrentControlSet\Control\BitLocker\PreventDeviceEncryption = 1` in `specialize`.
+Changes: Adds `HKLM\SYSTEM\CurrentControlSet\Control\BitLocker\PreventDeviceEncryption = 1` in the `specialize` pass of `autounattend.xml`.
 
 Undo: Turn off the switch before building or writing.
 
 ### Pause updates during OOBE
 
-Temporarily disables Windows Update during OOBE and removes the policy key at the end of `SetupComplete.cmd` on first boot. Setup finishes without downloading large updates mid-OOBE.
+Temporarily disables Windows Update during OOBE so setup finishes without downloading large updates mid-install. At first boot, `SetupComplete.cmd` removes the policy value so updates work again.
 
-Changes: `autounattend.xml` adds `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoUpdate = 1` in `specialize`; `SetupComplete.cmd` runs `reg delete` on that value at first boot.
+Changes: Adds `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoUpdate = 1` in the `specialize` pass of `autounattend.xml`. `SetupComplete.cmd` runs `reg delete` on that value at first boot.
 
 Undo: Turn off the switch before building or writing.
 
 ### Inject system drivers
 
-Exports third-party drivers from the running PC, keeps the newest driver per INF name, injects `SCSIAdapter` and `HDC` drivers into `sources\boot.wim` (index 2), and injects all other exported drivers into the selected edition of `sources\install.wim`.
+Exports third-party drivers from the running PC and adds them to the installation images. Turn this on when building install media for this PC or matching hardware, especially when Setup needs storage drivers to see the target disk. WindowCraft keeps the newest driver per INF name, injects `SCSIAdapter` and `HDC` drivers into `sources\boot.wim` (index 2), and injects all other exported drivers into the selected edition of `sources\install.wim`.
 
-Changes: `%LocalAppData%\WindowCraft\iso\drivers`, `sources\boot.wim`, and `sources\install.wim` inside `%LocalAppData%\WindowCraft\iso\media` (converts `sources\install.esd` to `sources\install.wim` first if needed).
+Changes: Writes exported drivers to `iso\drivers` in the data folder, and modifies `sources\boot.wim` and `sources\install.wim` inside `iso\media`. If the image has `sources\install.esd`, converts the selected edition to `sources\install.wim` first and removes `sources\install.esd`.
 
-Undo: Turn off the switch before building. Once the drivers are in the work tree, opening the same ISO again resumes the saved session with the changed images. To start over, restart WindowCraft, clean `ISO Studio work files` in the Cleaner, then open the source ISO again.
+Undo: Turn off the switch before building. Once drivers are in `iso\media`, opening the same ISO resumes the saved session with the changed images. To start over, restart WindowCraft, clean ISO Studio work files in the Cleaner tab of [System & Gaming Inspector](inspector.md), then open the source ISO again.
 
 Note: Requires administrator rights for DISM offline servicing.
 
 ### Bundle selected applications
 
-Copies the running `windowcraft.exe` and a `profile.json` containing the applications currently ticked on the Applications page into the media so they install on first user sign-in, then removes the bundled files and data folder.
+Packs the running `windowcraft.exe` and a `profile.json` holding the apps currently ticked on the Applications page into the media. Once installation finishes, Windows removes the bundled files and WindowCraft's data folder.
 
-Changes: Adds `sources\$OEM$\$$\Setup\Scripts\WindowCraft\windowcraft.exe` and `profile.json`, plus `FirstLogonCommands` in `autounattend.xml` running `--config ... --run`, `--purge-data`, and `rd /s /q`.
+Changes: Adds `sources\$OEM$\$$\Setup\Scripts\WindowCraft\windowcraft.exe` and `profile.json` inside `iso\media`. Adds `FirstLogonCommands` in `autounattend.xml` that run `windowcraft.exe --config ... --run`, `windowcraft.exe --purge-data`, and `rd /s /q` on that folder.
 
 Undo: Turn off the switch before building or writing.
 
@@ -114,26 +116,26 @@ Undo: Turn off the switch before building or writing.
 
 ### Build ISO
 
-Creates a dual BIOS/UEFI UDF ISO labeled `WIN11` at the chosen output path (`Browse` picks the save path, defaulting to `Windows11-WindowCraft.iso`). If `oscdimg.exe` is not found in the WinGet packages folder or Windows ADK, WindowCraft temporarily installs `Microsoft.OSCDIMG` via WinGet and uninstalls it when finished.
+Creates a dual BIOS and UEFI UDF ISO with volume label `WIN11` at the chosen output path. Use Build ISO when you want to save a bootable `.iso` file on disk. Click Browse to choose a save path, which defaults to `Windows11-WindowCraft.iso`. If `oscdimg.exe` is not found in the WinGet packages folder or Windows ADK, WindowCraft installs `Microsoft.OSCDIMG` with WinGet for the build and uninstalls it when finished.
 
-Changes: Writes the target `.iso` file; updates `%LocalAppData%\WindowCraft\iso\session.json`.
+Changes: Writes the target `.iso` file and updates `iso\session.json` in the data folder.
 
 Undo: Delete the created `.iso` file.
 
-Note: Requires an opened ISO (`Open` completed) and an output path.
+Note: Requires an opened ISO (Open completed) and an output path.
 
 ### Write to USB drive
 
-Controls `Find Drives` and `Erase and Write` for eligible USB drives. `Find Drives` lists only physical USB drives between 8 GB and 2048 GB with at most 8 partitions that do not host Windows or the system drive letter.
+Holds the Find Drives button and lists eligible USB drives with an Erase and Write button next to each one. Click Find Drives after plugging in the USB stick you want to use. Find Drives lists only physical USB drives between 8 GB and 2048 GB with at most 8 partitions that do not host Windows or the system drive letter.
 
-Changes: `Find Drives` only reads disk properties.
+Changes: Find Drives only reads disk properties.
 
 ### Erase and Write
 
-Prompts for confirmation (`Erase disk <number>?`), verifies the disk identity (`serial` or MBR/GPT `layout_id`), wipes the first 4 MB, creates a single GPT FAT32 partition labeled `WIN11` (up to 32 GB), converts an oversized `install.esd` to `install.wim`, splits `install.wim` larger than 3.8 GB into `install.swm` files, and copies the media to the USB drive.
+Wipes the selected USB drive, formats it as GPT FAT32, and copies the configured Windows 11 media onto it. Click Erase and Write on the USB drive you want to turn into an installer. WindowCraft asks for confirmation ("Erase disk <number>?") and checks the drive's model, size, and serial number or MBR/GPT disk ID right before wiping. It zeroes the first 4 MB of the drive and creates a single GPT FAT32 partition labeled `WIN11`, capped at 32 GB. Before copying the media, WindowCraft converts `sources\install.esd` above 3.8 GB to `sources\install.wim` and splits `sources\install.wim` above 3.8 GB into `install.swm` files.
 
-Changes: Destroys all partitions and data on the selected USB drive and writes Windows 11 installation media.
+Changes: Destroys all partitions and data on the selected USB drive, writes Windows 11 installation media to it, and updates `iso\session.json` in the data folder.
 
 Undo: Not reversible.
 
-Note: Requires administrator rights. Drives with no serial number and no partition table are rejected for safety.
+Note: Requires administrator rights and an opened ISO. Drives with no serial number and no partition table are rejected for safety.

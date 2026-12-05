@@ -2,17 +2,17 @@
 
 # System & Gaming Inspector
 
-System & Gaming Inspector inspects PCIe interrupt settings, GPU display flags, kernel timer resolution, startup entries, cache folders, and DNS latency, alongside the X-Ray Inspector side drawer.
+System & Gaming Inspector lets you check and adjust PCIe interrupt settings, GPU display flags, kernel timer resolution, startup entries, cache folders, and DNS latency. You can also inspect individual items from anywhere in the app with the X-Ray Inspector drawer.
 
 ## MSI Mode
 
 ### PCIe device interrupt priority and MSI mode
 
-Lists PCIe devices in the GPU, NVMe (`stornvme` or NVM controller), Network, and USB controller classes from `HKLM\SYSTEM\CurrentControlSet\Enum\PCI`. Each device has an interrupt priority dropdown (`Undefined`, `Low`, `Normal`, `High`) and an MSI mode switch (`0` or `1`) that apply immediately inside individual [Time Machine](time-machine.md) snapshot sessions.
+Lists PCIe devices in the GPU, NVMe (`stornvme` or NVM controller), Network, and USB controller classes from `HKLM\SYSTEM\CurrentControlSet\Enum\PCI`. Each row has an interrupt priority dropdown (Undefined, Low, Normal, High) and an MSI mode switch. Every change applies immediately inside its own [Time Machine](time-machine.md) session.
 
-Changes: `HKLM\SYSTEM\CurrentControlSet\Enum\PCI\<instance>\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties\MSISupported` (`DWord`) and `...\Affinity Policy\DevicePriority` (`DWord`: `0` = Undefined, `1` = Low, `2` = Normal, `3` = High).
+Changes: Sets `HKLM\SYSTEM\CurrentControlSet\Enum\PCI\<instance>\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties\MSISupported` (`DWord`: `1` on, `0` off) and `...\Affinity Policy\DevicePriority` (`DWord`: `0` = Undefined, `1` = Low, `2` = Normal, `3` = High).
 
-Undo: Toggle the switch, pick the previous priority, or roll back the session in [Time Machine](time-machine.md).
+Undo: Toggle the switch back, pick the previous priority, or roll back the session in [Time Machine](time-machine.md).
 
 Note: Requires administrator rights. Changes take effect after a restart.
 
@@ -20,45 +20,48 @@ Note: Requires administrator rights. Changes take effect after a restart.
 
 ### Hardware-accelerated GPU scheduling
 
-Controls Windows Hardware-accelerated GPU scheduling (`HwSchMode`) in the graphics driver configuration.
+Turns Windows Hardware-accelerated GPU scheduling (`HwSchMode`) on or off in the graphics driver configuration.
 
-Changes: `HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\HwSchMode = 2` (on) or `1` (off).
+Changes: Sets `HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\HwSchMode` to `2` (on) or `1` (off).
 
-Undo: Turn off the switch or roll back in Time Machine.
+Undo: Flip the switch back or roll back the session in Time Machine.
 
 Note: Requires administrator rights and a restart to take effect.
 
 ### Variable refresh rate
 
-Controls per-user DirectX variable refresh rate optimization for games.
+This switch turns per-user DirectX variable refresh rate optimization for games on or off.
 
-Changes: `HKCU\Software\Microsoft\DirectX\UserGpuPreferences\DirectXUserGlobalSettings = "VRROptimizeEnable=1;"` (on) or `"VRROptimizeEnable=0;"` (off).
+Changes: Sets `HKCU\Software\Microsoft\DirectX\UserGpuPreferences\DirectXUserGlobalSettings` to `"VRROptimizeEnable=1;"` (on) or `"VRROptimizeEnable=0;"` (off).
 
-Undo: Turn off the switch or roll back in Time Machine.
+Undo: Flip the switch back or roll back the session in Time Machine.
 
 ### Fullscreen optimizations
 
-Controls GameConfigStore fullscreen optimization behavior flags for the current user.
+Controls GameConfigStore fullscreen optimization flags for the current user.
 
-Changes: `HKCU\System\GameConfigStore\GameDVR_FSEBehaviorMode = 0` (on) or `2` (off), and `GameDVR_HonorUserFSEBehaviorMode` (`<RemoveEntry>` when on, `1` when off).
+Changes: Sets `HKCU\System\GameConfigStore\GameDVR_FSEBehaviorMode` to `0` (on) or `2` (off). Also removes `HKCU\System\GameConfigStore\GameDVR_HonorUserFSEBehaviorMode` when on, or sets it to `1` when off.
 
-Undo: Turn off the switch or roll back in Time Machine.
+Undo: Flip the switch back or roll back the session in Time Machine.
 
 ### Kernel Timer
 
-Displays read-only `Current`, `Finest` (`Maximum resolution`), and `Coarsest` (`Minimum resolution`) kernel timer periods in milliseconds queried from `NtQueryTimerResolution` in `ntdll.dll`.
+Shows the Current, Finest (Maximum resolution), and Coarsest (Minimum resolution) Windows kernel timer periods in milliseconds. Check this section to see the active timer resolution on your PC. WindowCraft reads the values from `NtQueryTimerResolution` in `ntdll.dll`.
+
+Changes: None (read-only).
 
 ## Autoruns
 
 ### Startup entries
 
-Scans four startup sources in parallel, checks Authenticode embedded and catalog signatures offline (showing a green or amber dot with the publisher name, `Unsigned`, or `COM handler`), and lets you turn entries on or off without deleting them. Every switch records a [Time Machine](time-machine.md) snapshot.
+Scans four startup locations in parallel so you can see what launches with Windows and turn entries on or off without deleting them. WindowCraft checks embedded and catalog Authenticode signatures offline. Each row shows a green dot for a trusted signature or an amber dot otherwise, next to the publisher name, Unsigned, or COM handler. Every switch change records a [Time Machine](time-machine.md) snapshot.
 
-Changes:
-- `Run key`: writes a 12-byte `StartupApproved\Run` flag (`0x02` on, `0x03` off) in `HKLM` or `HKCU` for entries from `Run` and `RunOnce`.
-- `Startup folder`: writes a 12-byte `StartupApproved\StartupFolder` flag in `HKLM` (for `ProgramData`) or `HKCU` (for user `AppData`).
-- `Task scheduler`: sets `Enabled` (`VARIANT_TRUE` or `VARIANT_FALSE`) on tasks in `\`.
-- `Services`: sets non-Microsoft services (`Automatic`, `Automatic (Delayed)`, or `Disabled`) to `Automatic` or `Disabled`. Services on the protected list (`RpcSs`, `DcomLaunch`, `LSM`, `BFE`, `mpssvc`, `WinDefend`, `ProfSvc`) show a `Protected` badge and cannot be disabled.
+Changes: Depends on the startup source of the entry you toggle:
+
+- Run key: writes a 12-byte binary flag (`0x02` on, `0x03` off) under `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run` in `HKLM` or `HKCU` for entries from `Run` and `RunOnce`.
+- Startup folder: writes a 12-byte binary flag under `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder` in `HKLM` (for `ProgramData`) or `HKCU` (for user `AppData`).
+- Task scheduler: enables or disables tasks in the root folder `\`.
+- Services: sets non-Microsoft services (Automatic, Automatic (Delayed), or Disabled) to Automatic or Disabled. Protected services (`RpcSs`, `DcomLaunch`, `LSM`, `BFE`, `mpssvc`, `WinDefend`, `ProfSvc`) show a Protected badge and cannot be disabled.
 
 Undo: Toggle the switch back or roll back the session in Time Machine.
 
@@ -68,17 +71,19 @@ Note: Requires administrator rights for machine-wide `HKLM` keys, system tasks, 
 
 ### Scan
 
-Scans the 12 built-in cache targets and `%AppData%` / `%LocalAppData%` for potentially orphaned folders in parallel without following junctions or symbolic links. Displays file counts and sizes without deleting anything.
+Checks the 12 built-in cache targets and searches `%AppData%` and `%LocalAppData%` for potentially orphaned folders in parallel. Run Scan first to inspect file counts and sizes before deleting anything. WindowCraft never follows junctions or symbolic links during a scan.
+
+Changes: None (read-only).
 
 ### Clean Selected
 
-Deletes files inside the checked targets and reviewed orphan folders. The root cache directories stay, and locked files are skipped. Reparse points (junctions or symlinks) are removed as links without touching their targets.
+Deletes files inside the built-in targets and reviewed orphan folders you checked. Root cache folders stay in place, and locked files are skipped. Reparse points (junctions or symbolic links) are removed as links only. Their targets stay untouched.
 
-Changes: Deletes files inside the selected directories listed below.
+Changes: Deletes files inside the checked directories from the table below, plus any checked folders under Possibly Orphaned Folders.
 
 Undo: Not reversible.
 
-Targets:
+The table below lists the 12 built-in targets.
 
 | Target | Folders | Note |
 | --- | --- | --- |
@@ -97,30 +102,31 @@ Targets:
 
 ### Possibly Orphaned Folders
 
-Lists direct non-link subdirectories in `%AppData%` and `%LocalAppData%` whose names do not match an installed program or the keep list (`microsoft`, `packages`, `temp`, `windowcraft`, `programs`, `nvidia`). Entries are never preselected.
+Lists direct subfolders in `%AppData%` and `%LocalAppData%` that are plain folders (not links) and do not match an installed program or the keep list (`microsoft`, `packages`, `temp`, `windowcraft`, `programs`, `nvidia`). Review this section after Scan if you want to clear leftover app folders. Entries are never preselected.
 
-Changes: Deletes checked folders (and any non-junction files inside them).
+Changes: Deletes checked folders and any non-junction files inside them.
 
 Undo: Not reversible.
 
-Note: Review every folder manually before cleaning, because folder names alone do not prove an application is uninstalled.
+Note: Review every folder manually before cleaning. A folder name alone does not prove an application is uninstalled.
 
 ## DNS Benchmark
 
 ### Run Benchmark
 
-Sends 6 rounds of DNS A-record queries across 5 domains (`example.com`, `www.microsoft.com`, `www.wikipedia.org`, `github.com`, `cloudflare.com`) concurrently to all 8 providers in `dns.json` over UDP port 53, TCP port 53, and DNS-over-HTTPS (with a 2-second per-query timeout). Displays min, average, and jitter in milliseconds per protocol, plus a combined score, fastest first.
+Measures DNS response speed across all 8 built-in DNS providers at the same time over UDP port 53, TCP port 53, and DNS-over-HTTPS. The result shows which resolver answers fastest on your network, which is worth knowing before you change the DNS setting. WindowCraft sends 6 rounds of DNS A-record queries across 5 domains (`example.com`, `www.microsoft.com`, `www.wikipedia.org`, `github.com`, `cloudflare.com`), with a 2-second timeout per query. Results show minimum latency, average latency, and jitter in milliseconds per protocol, plus a combined score, fastest first.
 
-Changes: None (read-only network queries; to apply a DNS provider, use `DNS server` in [Tweaks & Privacy](tweaks.md)).
+Changes: None. This test runs read-only network queries. To apply a DNS provider, use DNS server in [Tweaks & Privacy](tweaks.md).
 
 ## X-Ray Inspector
 
 ### X-Ray Inspector drawer
 
-Opens on the right side of the window when you click the eye icon on any tweak, feature, or AppX package, pick an item from global search (`Ctrl+K` or `Ctrl+F`), or pass `--inspect <tweak-id>` on the command line. Drag the left grip to resize or flick closed, or press `Escape` or the close button.
+Opens on the right side of the window to show the exact settings and details behind an item. Use it before running a tweak or feature to verify what it changes, or after applying a tweak to undo it. You can open the drawer by clicking the eye icon on any application, tweak, feature, or AppX package, by picking an item from global search (Ctrl+K or Ctrl+F), or by passing `--inspect <tweak-id>` on the command line. Close it with the close button, Escape, or by dragging and flicking the left grip to the right.
 
-- Tweaks: shows each registry key and service rule with its `Current` live value, `Target` desired value, `Undo` pre-tweak value (from the baseline snapshot when applied, or catalog `original`), value kind, `Native Operations`, and an `Undo This Tweak` button (or `This change cannot be undone automatically.` when marked irreversible).
+- Applications: shows the WinGet ID, Chocolatey ID, License (Open source or Proprietary), and homepage link.
+- Tweaks: shows each registry key and service rule with its Current live value, Target value, Undo value (from your baseline snapshot when applied, or the catalog default), value kind, and Native Operations. Applied tweaks include an Undo This Tweak button, or the notice "This change cannot be undone automatically." if the tweak is irreversible.
 - Features: lists `DismEnableFeature` components, registry entries, and native operations.
-- AppX packages: shows `Package` identifier, `Store ID` (or `none`), and any dependency warning.
+- AppX packages: shows the Package identifier, Store ID (or none), and any dependency warning.
 
-Undo: Re-apply the tweak if you clicked `Undo This Tweak`.
+Undo: Apply the tweak again if you clicked Undo This Tweak.

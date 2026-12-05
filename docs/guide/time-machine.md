@@ -2,55 +2,54 @@
 
 # Time Machine
 
-Time Machine tracks tweak, feature, update-mode, autorun, and PCIe interrupt sessions in `%LocalAppData%\WindowCraft` and detects when Windows reverts applied tweaks.
+Time Machine records changes from tweaks, Windows features, update modes, startup entries, and PCIe interrupt settings so you can undo them later. It also spots tweaks that Windows has reset, and stores its data in `%LocalAppData%\WindowCraft`.
 
 ## Configuration Drift
 
 ### Re-apply
 
-Re-writes expected registry values and service startup types for every tweak listed under `Configuration Drift`. The repair is recorded in a new session, and the original pre-tweak baseline session stays for later rollbacks.
+Writes back the expected registry values and service startup types for every tweak listed under Configuration Drift. Tweaks are listed there when a Windows update or another program has reset them. WindowCraft records the repair in a new session. Your original pre-tweak session stays unchanged, so a later rollback still restores the settings from before the first run.
 
-Changes: Re-applies drifted registry keys and service startup types from `APPLIED` state records in `%LocalAppData%\WindowCraft\snapshots.redb`.
+Changes: Re-applies drifted registry values and service startup types recorded in `snapshots.redb` in the data folder, and logs a new repair session.
 
-Undo: Time Machine `Roll Back` on the original baseline session, or X-Ray Inspector `Undo This Tweak`.
+Undo: Click Roll Back on the original pre-tweak session in Time Machine, or click Undo This Tweak in X-Ray Inspector.
 
-Note: Requires administrator rights for `HKLM` keys and services.
+Note: Administrator rights are required for `HKLM` keys and Windows services.
 
 ## Snapshot Timeline
 
 ### Roll Back
 
-Appears on `Committed`, `Open`, and `Failed` sessions. Prompts for confirmation (`Roll back session <id>?`), restores recorded registry values, service startup types, scheduled task states, and Windows optional features that were off beforehand in reverse order, and runs catalog `undo` operations for each tweak in the session.
+Reverts every change recorded in a session. The button appears on Committed, Open, and Failed sessions. WindowCraft asks for confirmation, then restores recorded registry values, service startup types, scheduled task states, and Windows optional features that were off beforehand, newest change first. It also runs any undo steps defined for each tweak or feature in the session.
 
-Changes: Reverts targets recorded in the selected session in `%LocalAppData%\WindowCraft\snapshots.redb` and sets the session state to `Rolled back` or `Partially rolled back`.
+Changes: Reverts the targets recorded for the selected session in `snapshots.redb` and sets the session status to Rolled back, or Partially rolled back when any step has no automatic undo.
 
-Undo: Re-apply the tweaks from Tweaks & Privacy or System Config & Fixes.
+Undo: Run the same tweaks or features again from Tweaks & Privacy or System Config & Fixes.
 
-Note: Requires administrator rights for system-wide keys, services, tasks, and features. Native steps without an automatic undo (for example, deleted temporary files or BitLocker decryption) are skipped and listed in the completion notice.
+Note: Administrator rights are required for machine-wide registry keys, services, scheduled tasks, and Windows features. Steps with no automatic undo (for example, deleted temporary files or BitLocker decryption) are skipped and named in the completion notice.
 
 ### Session expansion and per-change undo
 
-Clicking a session row expands its recorded changes (`<before> -> <after> -> live <live>`), with an undo icon button on each non-native registry, service, task, or feature step that has not been rolled back yet.
+Clicking a session row expands it to show every recorded change in that session. Registry and service rows display the value before, the value after, and the live value (before -> after -> live) so you can compare the recorded change with the current system. Each registry, service, or scheduled task row that has not been rolled back yet has an undo icon button. Use that button when you want to undo one setting without rolling back the whole session.
 
-Changes: Reverts the single selected registry value, service startup type, scheduled task state, or Windows feature in `%LocalAppData%\WindowCraft\snapshots.redb` and sets that record to `Rolled back`.
+Changes: Reverts the single selected registry value, service startup type, or scheduled task state from `snapshots.redb` and sets that row to Rolled back.
 
-Undo: Re-apply the tweak or feature.
+Undo: Apply the tweak or setting again.
 
-Note: Individual native action rows without a `FeatureStep` cannot be undone per row.
+Note: Native action rows, including Windows optional feature steps, cannot be undone per row. To turn off an optional feature that a session enabled, use Roll Back on the whole session.
 
 ## Reports and logs
 
 ### Export Environment Report
 
-Writes a JSON summary of OS product, display version, build, architecture, rounded RAM in GB, logical processor count, WinGet and Chocolatey presence, and boolean states of detectable tweaks to `%LocalAppData%\WindowCraft\environment-report.json`. User names, machine names, serial numbers, paths, and IP addresses are excluded by schema.
+Saves a JSON summary of your system and tweak states to `environment-report.json` in the data folder. It is meant for bug reports and leaves out personal data. The report includes the WindowCraft version, OS product, display version, build, architecture, RAM rounded to GB, logical processor count, whether WinGet and Chocolatey are installed, and true or false states for detectable tweaks. User names, machine names, serial numbers, file paths, and IP addresses are excluded.
 
-Changes: Writes `%LocalAppData%\WindowCraft\environment-report.json`.
+Changes: Writes `environment-report.json` in the data folder.
 
-Undo: Delete `%LocalAppData%\WindowCraft\environment-report.json`.
+Undo: Delete `environment-report.json` from the data folder.
 
 ### Last job log
 
-Displays up to the last 40 lines of the most recent job below the timeline. WindowCraft appends full job histories to `%LocalAppData%\WindowCraft\windowcraft.log` (excluding extension runs on user files) and rotates logs larger than 1 MB to `windowcraft.log.old`.
+Shows up to the last 40 lines from the most recent job in the current run, below the timeline. Check this log to see what a job did or why a step failed. WindowCraft appends full job histories to `windowcraft.log` in the data folder, excluding extension runs on user files. When `windowcraft.log` grows past 1 MB, WindowCraft renames it to `windowcraft.log.old` and starts a new log file.
 
-Changes: Read-only view of `%LocalAppData%\WindowCraft\windowcraft.log`.
-
+Changes: Read-only view of the latest job output. Full history is written to `windowcraft.log` in the data folder.
