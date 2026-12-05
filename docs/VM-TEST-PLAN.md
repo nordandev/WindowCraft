@@ -1,7 +1,7 @@
 <!-- Made by Nordan -->
 # WindowCraft VM Test Plan
 
-Checklist for the first live run of system-changing features inside a disposable Windows 11 virtual machine (VirtualBox or VMware Workstation/Player, since Windows 11 Home hosts do not include Hyper-V).
+Checklist for the first live run of system-changing features inside a disposable Windows 11 virtual machine. The project tests in a Hyper-V generation 2 VM with Secure Boot and a virtual TPM (Windows 11 Pro or Enterprise host). Hyper-V cannot give a guest a USB disk, so the USB write section needs VirtualBox, VMware or a physical test PC.
 
 > [!WARNING]
 > Run every step below inside the guest VM only. Several actions (AppX package removal, application uninstallation, BitLocker decryption, DISM feature enabling, and USB disk erasure) cannot be rolled back by Time Machine. Always take a clean hypervisor snapshot before starting.
@@ -19,7 +19,7 @@ Checklist for the first live run of system-changing features inside a disposable
 - [ ] Copy a stock Windows 11 `.iso` file into the VM (for example `C:\Test\Win11.iso`) so the ISO Studio and USB write sections have a source image.
 
 ### 2. Take a baseline VM snapshot
-- [ ] Boot the Windows 11 VM to the desktop, let initial background tasks settle, and take a hypervisor snapshot named **`Pre-WindowCraft-Clean`** in VirtualBox (`Machine -> Take Snapshot`) or VMware (`VM -> Snapshot -> Take Snapshot`).
+- [ ] Boot the Windows 11 VM to the desktop, let initial background tasks settle, and take a hypervisor snapshot named **`Pre-WindowCraft-Clean`**. In Hyper-V use a standard checkpoint (`Checkpoint-VM -Name <vm> -SnapshotName Pre-WindowCraft-Clean`); production checkpoints do not keep the running desktop.
 
 ### 3. Verify elevation paths
 - [ ] Launch `C:\Test\windowcraft.exe` as a standard (non-elevated) user.
@@ -371,6 +371,7 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
 > **Cannot be rolled back:** Writing to a USB drive wipes all partitions on the target disk, converts it to GPT, and formats a new FAT32 partition labeled `WIN11`. Attach only a throwaway virtual USB disk to the VM.
 
 ### Attach a throwaway virtual USB drive to the VM
+- [ ] Hyper-V has no USB controller for guests: a VHDX or a passed-through disk shows up on the `SCSI` bus, and WindowCraft writes only to `USB` disks. Run this section in VirtualBox, VMware or on a physical test PC.
 - [ ] Create a blank 16 GB virtual disk (`VDI` or `VMDK`) on the host and attach it to the VM's **USB controller** (in VirtualBox: attach via USB mass storage / `VBoxManage storageattach ... --type hdd` on a USB controller or pass through a throwaway 16 GB USB flash drive; in VMware: attach a virtual disk or loopback USB drive with bus type USB).
 - [ ] Inside the VM, verify Windows sees the disk on the `USB` bus:
   ```powershell
@@ -511,4 +512,4 @@ Include the following in your test report:
 - [ ] **Environment report:** Attach `C:\Test\environment-report.json`.
 - [ ] **Job log:** Attach `%LOCALAPPDATA%\WindowCraft\windowcraft.log` (and `windowcraft.log.old` if present).
 - [ ] **Command outputs:** Paste the exact output of any failed `reg query`, `sc qc`, `Get-AppxPackage`, `dism`, `manage-bde`, or `Get-Disk` verification command alongside the error message shown in the WindowCraft banner or CLI stderr.
-- [ ] **OS details:** Windows 11 edition, build number (`winver`), guest language/locale, and hypervisor used (VirtualBox or VMware version).
+- [ ] **OS details:** Windows 11 edition, build number (`winver`), guest language/locale, and hypervisor used (Hyper-V host build, or the VirtualBox or VMware version for the USB section).

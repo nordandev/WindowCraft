@@ -1,11 +1,11 @@
 // Made by Nordan
-//! Live tests for a disposable VirtualBox guest. They change the real system:
+//! Live tests for a disposable Hyper-V guest. They change the real system:
 //! registry, services, AppX packages, optional features, update policy, and
 //! with the ISO variables set, ISO builds and a USB disk.
 //!
 //! Every test is ignored and also returns at once unless
-//! `WINDOWCRAFT_LIVE_VM=1` is set, the process is elevated, and the BIOS
-//! reports VirtualBox, so neither `cargo test --ignored` on a workstation nor
+//! `WINDOWCRAFT_LIVE_VM=1` is set, the process is elevated, and the firmware
+//! reports a Hyper-V virtual machine, so neither `cargo test --ignored` on a workstation nor
 //! CI can reach them. Build with
 //! `cargo test --release -p windowcraft-app --test live_vm --no-run` and run
 //! the exe in the guest with `--ignored --test-threads=1 --nocapture`.
@@ -30,9 +30,12 @@ fn live() -> bool {
         println!("skipped: not elevated");
         return false;
     }
+    // Surface devices also report Microsoft Corporation, so the product name
+    // has to match as well.
     let maker = ps(r"(Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS').SystemManufacturer");
-    if !maker.contains("innotek") {
-        println!("skipped: BIOS manufacturer is '{maker}', not VirtualBox");
+    let product = ps(r"(Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS').SystemProductName");
+    if maker.trim() != "Microsoft Corporation" || product.trim() != "Virtual Machine" {
+        println!("skipped: firmware reports '{maker}' / '{product}', not a Hyper-V virtual machine");
         return false;
     }
     true
@@ -120,7 +123,7 @@ const ADVANCED: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer
 const DWM: &str = r"HKLM\SOFTWARE\Microsoft\Windows\Dwm";
 
 #[test]
-#[ignore = "changes the live system; VirtualBox guest only"]
+#[ignore = "changes the live system; Hyper-V guest only"]
 fn t01_tweaks_apply_and_roll_back() {
     if !live() {
         return;
@@ -167,7 +170,7 @@ fn t01_tweaks_apply_and_roll_back() {
 }
 
 #[test]
-#[ignore = "changes the live system; VirtualBox guest only"]
+#[ignore = "changes the live system; Hyper-V guest only"]
 fn t02_drift_is_found_repaired_and_baseline_kept() {
     if !live() {
         return;
@@ -196,7 +199,7 @@ fn t02_drift_is_found_repaired_and_baseline_kept() {
 }
 
 #[test]
-#[ignore = "changes the live system; VirtualBox guest only"]
+#[ignore = "changes the live system; Hyper-V guest only"]
 fn t03_services_apply_and_roll_back() {
     if !live() {
         return;
@@ -218,7 +221,7 @@ fn t03_services_apply_and_roll_back() {
 }
 
 #[test]
-#[ignore = "changes the live system; VirtualBox guest only"]
+#[ignore = "changes the live system; Hyper-V guest only"]
 fn t04_appx_removal_for_all_users() {
     if !live() {
         return;
@@ -240,7 +243,7 @@ fn t04_appx_removal_for_all_users() {
 }
 
 #[test]
-#[ignore = "changes the live system; VirtualBox guest only"]
+#[ignore = "changes the live system; Hyper-V guest only"]
 fn t05_features_roll_back_only_what_was_off() {
     if !live() {
         return;
@@ -285,7 +288,7 @@ fn t05_features_roll_back_only_what_was_off() {
 }
 
 #[test]
-#[ignore = "changes the live system; VirtualBox guest only"]
+#[ignore = "changes the live system; Hyper-V guest only"]
 fn t06_update_modes_apply_and_roll_back() {
     if !live() {
         return;
@@ -326,7 +329,7 @@ fn t06_update_modes_apply_and_roll_back() {
 }
 
 #[test]
-#[ignore = "changes the live system; VirtualBox guest only"]
+#[ignore = "changes the live system; Hyper-V guest only"]
 fn t07_bitlocker_decrypt_on_this_volume() {
     if !live() {
         return;
@@ -346,7 +349,7 @@ fn t07_bitlocker_decrypt_on_this_volume() {
 /// Needs `WINDOWCRAFT_LIVE_ISO` (a Windows 11 ISO) and `WINDOWCRAFT_LIVE_OUT`
 /// (where the built ISO goes). Network access for oscdimg through WinGet.
 #[test]
-#[ignore = "changes the live system; VirtualBox guest only"]
+#[ignore = "changes the live system; Hyper-V guest only"]
 fn t08_iso_studio_build() {
     if !live() {
         return;
@@ -408,7 +411,7 @@ fn t08_iso_studio_build() {
 /// Needs `WINDOWCRAFT_LIVE_USB_MODEL`: the model string of a throwaway disk on
 /// the USB bus. Runs after t08, from its staged media.
 #[test]
-#[ignore = "changes the live system; VirtualBox guest only"]
+#[ignore = "changes the live system; Hyper-V guest only"]
 fn t09_usb_guard_and_write() {
     if !live() {
         return;
@@ -445,7 +448,7 @@ fn t09_usb_guard_and_write() {
 /// The WindowCraft PowerShell profile from the System page: installed over a
 /// profile of the user's own, kept as a backup, removed again.
 #[test]
-#[ignore = "changes the live system; VirtualBox guest only"]
+#[ignore = "changes the live system; Hyper-V guest only"]
 fn t10_powershell_profile_install_and_remove() {
     if !live() {
         return;
@@ -482,7 +485,7 @@ fn t10_powershell_profile_install_and_remove() {
 /// The scheduled check as Settings creates it: registered for this user
 /// without elevation, run once by Task Scheduler, recorded, removed again.
 #[test]
-#[ignore = "changes the live system; VirtualBox guest only"]
+#[ignore = "changes the live system; Hyper-V guest only"]
 fn t11_scheduled_check_from_settings() {
     use windowcraft_app::settings::{self, CheckInterval, Settings};
     if !live() {
@@ -542,7 +545,7 @@ const SETTINGS_STORE: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Po
 
 /// The Standard preset, which also contains Minimal, applied and rolled back.
 #[test]
-#[ignore = "changes the live system; VirtualBox guest only"]
+#[ignore = "changes the live system; Hyper-V guest only"]
 fn t12_standard_preset_applies_and_rolls_back() {
     if !live() {
         return;
@@ -577,7 +580,7 @@ fn t12_standard_preset_applies_and_rolls_back() {
 /// The telemetry tweak alone: every value it writes is gone or back after a
 /// rollback, also 20 s later, and the Settings store is never touched.
 #[test]
-#[ignore = "changes the live system; VirtualBox guest only"]
+#[ignore = "changes the live system; Hyper-V guest only"]
 fn t13_telemetry_rolls_back_every_value() {
     if !live() {
         return;
@@ -623,7 +626,7 @@ fn value(path: &str, name: &str) -> Option<String> {
 /// after 10 s every registry value and service it touches is as before.
 /// Tweaks that remove apps, delete files or decrypt drives are left out.
 #[test]
-#[ignore = "changes the live system; VirtualBox guest only"]
+#[ignore = "changes the live system; Hyper-V guest only"]
 fn t14_every_reversible_tweak_rolls_back_cleanly() {
     use windowcraft_config::TweakKind;
     if !live() {
