@@ -20,14 +20,41 @@ type Progress = Option<unsafe extern "system" fn(u32, u32, *mut c_void)>;
 const ONLINE_IMAGE: &str = "DISM_{53BFAE52-B167-4E2F-A258-0A37B57FF845}";
 const LOG_ERRORS: i32 = 0;
 const PACKAGE_NONE: i32 = 0;
+const PACKAGE_NAME: i32 = 1;
 const IDENTIFIER_INDEX: i32 = 0;
 const MOUNT_READ_WRITE: u32 = 0;
+const MOUNT_READ_ONLY: u32 = 1;
 const COMMIT_IMAGE: u32 = 0;
 const DISCARD_IMAGE: u32 = 1;
 const RESERVED_DISABLED: u32 = 0;
 const RESERVED_ENABLED: u32 = 1;
 /// HRESULT for "a reboot is required", which counts as success here.
 const S_REBOOT_REQUIRED: i32 = 3010;
+/// `CBS_E_PENDING`: a pending servicing action blocks package removal.
+const CBS_E_PENDING: u32 = 0x800F_082F;
+
+/// `DismPackageFeatureState` numeric values from `DismApi.h`.
+pub mod state {
+    pub const STATE_NOT_PRESENT: i32 = 0;
+    pub const STATE_UNINSTALL_PENDING: i32 = 1;
+    pub const STATE_STAGED: i32 = 2;
+    pub const STATE_REMOVED: i32 = 3;
+    pub const STATE_RESOLVED: i32 = 3;
+    pub const STATE_INSTALLED: i32 = 4;
+    pub const STATE_INSTALL_PENDING: i32 = 5;
+    pub const STATE_SUPERSEDED: i32 = 6;
+    pub const STATE_PARTIALLY_INSTALLED: i32 = 7;
+
+    pub const NOT_PRESENT: i32 = STATE_NOT_PRESENT;
+    pub const UNINSTALL_PENDING: i32 = STATE_UNINSTALL_PENDING;
+    pub const STAGED: i32 = STATE_STAGED;
+    pub const REMOVED: i32 = STATE_REMOVED;
+    pub const RESOLVED: i32 = STATE_RESOLVED;
+    pub const INSTALLED: i32 = STATE_INSTALLED;
+    pub const INSTALL_PENDING: i32 = STATE_INSTALL_PENDING;
+    pub const SUPERSEDED: i32 = STATE_SUPERSEDED;
+    pub const PARTIALLY_INSTALLED: i32 = STATE_PARTIALLY_INSTALLED;
+}
 
 #[repr(C, packed)]
 struct DismString {
@@ -61,16 +88,95 @@ struct DismFeatureInfo {
     feature_state: i32,
 }
 
-/// `DismPackageFeatureState` values that mean the feature is on or turning on.
-const STATE_INSTALLED: i32 = 4;
-const STATE_INSTALL_PENDING: i32 = 5;
-const STATE_PARTIALLY_INSTALLED: i32 = 7;
+#[repr(C, packed)]
+struct DismAppxPackage {
+    package_name: PCWSTR,
+    display_name: PCWSTR,
+    publisher_id: PCWSTR,
+    major_version: u32,
+    minor_version: u32,
+    build: u32,
+    revision_number: u32,
+    architecture: u32,
+    resource_id: PCWSTR,
+    install_location: PCWSTR,
+    region: PCWSTR,
+}
+
+#[repr(C, packed)]
+struct DismPackage {
+    package_name: PCWSTR,
+    package_state: i32,
+    release_type: i32,
+    install_time: SYSTEMTIME,
+}
+
+/// Leading fields of `DismPackageInfo`. Only the state is read, and DISM
+/// allocates the whole structure, so the tail can be left out.
+#[repr(C, packed)]
+struct DismPackageInfoHeader {
+    package_name: PCWSTR,
+    package_state: i32,
+}
+
+#[repr(C, packed)]
+struct DismFeature {
+    feature_name: PCWSTR,
+    state: i32,
+}
+
+#[repr(C, packed)]
+struct DismCapability {
+    name: PCWSTR,
+    state: i32,
+}
 
 /// The parts of a driver package entry the driver export reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DriverInfo {
     pub inf_path: PathBuf,
     pub in_box: bool,
+}
+
+/// A provisioned AppX package in a Windows image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvisionedAppx {
+    pub display_name: String,
+    pub package_name: String,
+}
+
+/// A CBS package entry returned by `DismGetPackages`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageEntry {
+    pub name: String,
+    pub state: i32,
+    pub release_type: i32,
+}
+
+/// An optional feature entry returned by `DismGetFeatures`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeatureEntry {
+    pub name: String,
+    pub state: i32,
+}
+
+/// A Feature-on-Demand capability entry returned by `DismGetCapabilities`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapabilityEntry {
+    pub name: String,
+    pub state: i32,
+}
+
+/// Frees a DISM-allocated buffer on every exit path.
+struct DismAlloc<'a>(&'a Api, *const c_void);
+
+impl Drop for DismAlloc<'_> {
+    fn drop(&mut self) {
+        if !self.1.is_null() {
+            // SAFETY: The pointer came from DISM and is released once.
+            let _ = unsafe { (self.0.delete)(self.1) };
+        }
+    }
 }
 
 struct Api {
@@ -226,6 +332,15 @@ impl DismSession {
     }
 
     pub fn disable_feature(&self, name: &str) -> Result<()> {
+        self.disable_feature_inner(name, false)
+    }
+
+    /// Disables an optional feature and removes its payload from the image.
+    pub fn disable_feature_and_payload(&self, name: &str) -> Result<()> {
+        self.disable_feature_inner(name, true)
+    }
+
+    fn disable_feature_inner(&self, name: &str, remove_payload: bool) -> Result<()> {
         type Disable =
             unsafe extern "system" fn(Session, PCWSTR, PCWSTR, BOOL, HANDLE, Progress, *mut c_void) -> HRESULT;
         // SAFETY: The signature matches DismDisableFeature in DismApi.h.
@@ -237,7 +352,7 @@ impl DismSession {
                 self.session,
                 pcwstr(&wide_name),
                 PCWSTR::null(),
-                BOOL::from(false),
+                BOOL::from(remove_payload),
                 HANDLE::default(),
                 None,
                 core::ptr::null_mut(),
@@ -323,17 +438,11 @@ impl DismSession {
         let status = unsafe { get(self.session, BOOL::from(false), &mut packages, &mut count) };
         self.api.check(status, "DismGetDrivers", "image")?;
 
-        struct Array<'a>(&'a Api, *mut DismDriverPackage);
-        impl Drop for Array<'_> {
-            fn drop(&mut self) {
-                if !self.1.is_null() {
-                    // SAFETY: The array came from DISM and is released once.
-                    let _ = unsafe { (self.0.delete)(self.1.cast()) };
-                }
-            }
-        }
-        let _array = Array(&self.api, packages);
+        let _array = DismAlloc(&self.api, packages.cast());
 
+        if packages.is_null() {
+            return Ok(Vec::new());
+        }
         let mut drivers = Vec::with_capacity(count as usize);
         for index in 0..count as usize {
             // SAFETY: DISM wrote `count` packed entries. Fields are read by
@@ -350,10 +459,220 @@ impl DismSession {
         }
         Ok(drivers)
     }
+
+    /// Lists provisioned AppX packages in the image.
+    pub fn provisioned_appx(&self) -> Result<Vec<ProvisionedAppx>> {
+        type Get = unsafe extern "system" fn(Session, *mut *mut DismAppxPackage, *mut u32) -> HRESULT;
+        // SAFETY: The signature matches DismGetProvisionedAppxPackages in DismApi.h.
+        let get = unsafe { self.api.library.symbol::<Get>(c"DismGetProvisionedAppxPackages")? };
+        let mut packages: *mut DismAppxPackage = core::ptr::null_mut();
+        let mut count = 0u32;
+        // SAFETY: Both out pointers are valid.
+        let status = unsafe { get(self.session, &mut packages, &mut count) };
+        self.api.check(status, "DismGetProvisionedAppxPackages", "image")?;
+        let _guard = DismAlloc(&self.api, packages.cast());
+        if packages.is_null() {
+            return Ok(Vec::new());
+        }
+        let mut items = Vec::with_capacity(count as usize);
+        for index in 0..count as usize {
+            // SAFETY: DISM wrote `count` packed DismAppxPackage entries.
+            let item = unsafe {
+                let entry = packages.add(index);
+                ProvisionedAppx {
+                    display_name: from_pcwstr(core::ptr::read_unaligned(&raw const (*entry).display_name)),
+                    package_name: from_pcwstr(core::ptr::read_unaligned(&raw const (*entry).package_name)),
+                }
+            };
+            items.push(item);
+        }
+        Ok(items)
+    }
+
+    /// Removes a provisioned AppX package by its full package name.
+    pub fn remove_provisioned_appx(&self, package_name: &str) -> Result<()> {
+        type Remove = unsafe extern "system" fn(Session, PCWSTR) -> HRESULT;
+        // SAFETY: The signature matches DismRemoveProvisionedAppxPackage in DismApi.h.
+        let remove = unsafe { self.api.library.symbol::<Remove>(c"DismRemoveProvisionedAppxPackage")? };
+        let wide_name = wide(package_name);
+        // SAFETY: `wide_name` is null-terminated and outlives the call.
+        let status = unsafe { remove(self.session, pcwstr(&wide_name)) };
+        self.api.check(status, "DismRemoveProvisionedAppxPackage", package_name)
+    }
+
+    /// Lists CBS packages in the image.
+    pub fn packages(&self) -> Result<Vec<PackageEntry>> {
+        type Get = unsafe extern "system" fn(Session, *mut *mut DismPackage, *mut u32) -> HRESULT;
+        // SAFETY: The signature matches DismGetPackages in DismApi.h.
+        let get = unsafe { self.api.library.symbol::<Get>(c"DismGetPackages")? };
+        let mut packages: *mut DismPackage = core::ptr::null_mut();
+        let mut count = 0u32;
+        // SAFETY: Both out pointers are valid.
+        let status = unsafe { get(self.session, &mut packages, &mut count) };
+        self.api.check(status, "DismGetPackages", "image")?;
+        let _guard = DismAlloc(&self.api, packages.cast());
+        if packages.is_null() {
+            return Ok(Vec::new());
+        }
+        let mut items = Vec::with_capacity(count as usize);
+        for index in 0..count as usize {
+            // SAFETY: DISM wrote `count` packed DismPackage entries.
+            let item = unsafe {
+                let entry = packages.add(index);
+                PackageEntry {
+                    name: from_pcwstr(core::ptr::read_unaligned(&raw const (*entry).package_name)),
+                    state: core::ptr::read_unaligned(&raw const (*entry).package_state),
+                    release_type: core::ptr::read_unaligned(&raw const (*entry).release_type),
+                }
+            };
+            items.push(item);
+        }
+        Ok(items)
+    }
+
+    fn package_state(&self, name: &str) -> Option<i32> {
+        type Get = unsafe extern "system" fn(Session, PCWSTR, i32, *mut *mut DismPackageInfoHeader) -> HRESULT;
+        // SAFETY: The signature matches DismGetPackageInfo in DismApi.h.
+        let get = unsafe { self.api.library.symbol::<Get>(c"DismGetPackageInfo") }.ok()?;
+        let wide_name = wide(name);
+        let mut info: *mut DismPackageInfoHeader = core::ptr::null_mut();
+        // SAFETY: `wide_name` outlives the call and `info` is released by `_guard`.
+        let status = unsafe { get(self.session, pcwstr(&wide_name), PACKAGE_NAME, &mut info) };
+        let _guard = DismAlloc(&self.api, info.cast());
+        if !status.is_ok() || info.is_null() {
+            return None;
+        }
+        // SAFETY: On success `info` points to a packed DismPackageInfo.
+        Some(unsafe { core::ptr::read_unaligned(&raw const (*info).package_state) })
+    }
+
+    /// Removes a CBS package by name. Returns `EngineError::Invalid` prefixed
+    /// with `"pending:"` when DISM reports `CBS_E_PENDING` or the package is in
+    /// `STATE_UNINSTALL_PENDING`.
+    pub fn remove_package(&self, name: &str) -> Result<()> {
+        type Remove = unsafe extern "system" fn(Session, PCWSTR, i32, HANDLE, Progress, *mut c_void) -> HRESULT;
+        // SAFETY: The signature matches DismRemovePackage in DismApi.h.
+        let remove = unsafe { self.api.library.symbol::<Remove>(c"DismRemovePackage")? };
+        if self.package_state(name) == Some(state::STATE_UNINSTALL_PENDING) {
+            return Err(EngineError::Invalid(format!("pending: package {name} is in UninstallPending state")));
+        }
+        let wide_name = wide(name);
+        // SAFETY: `wide_name` outlives the call and optional arguments are null.
+        let status = unsafe {
+            remove(self.session, pcwstr(&wide_name), PACKAGE_NAME, HANDLE::default(), None, core::ptr::null_mut())
+        };
+        let after_state = if status.0 == S_REBOOT_REQUIRED || status == HRESULT::from_win32(3010) {
+            self.package_state(name)
+        } else {
+            None
+        };
+        check_package_removal(&self.api, status, name, after_state)
+    }
+
+    /// Adds a `.cab` or `.msu` package to the image.
+    pub fn add_package(&self, path: &Path, ignore_check: bool) -> Result<()> {
+        type Add = unsafe extern "system" fn(Session, PCWSTR, BOOL, BOOL, HANDLE, Progress, *mut c_void) -> HRESULT;
+        // SAFETY: The signature matches DismAddPackage in DismApi.h.
+        let add = unsafe { self.api.library.symbol::<Add>(c"DismAddPackage")? };
+        let wide_path = wide(path);
+        // SAFETY: `wide_path` outlives the call and optional arguments are null.
+        let status = unsafe {
+            add(
+                self.session,
+                pcwstr(&wide_path),
+                BOOL::from(ignore_check),
+                BOOL::from(false),
+                HANDLE::default(),
+                None,
+                core::ptr::null_mut(),
+            )
+        };
+        self.api.check(status, "DismAddPackage", &path.display().to_string())
+    }
+
+    /// Lists optional features in the image.
+    pub fn features(&self) -> Result<Vec<FeatureEntry>> {
+        type Get = unsafe extern "system" fn(Session, PCWSTR, i32, *mut *mut DismFeature, *mut u32) -> HRESULT;
+        // SAFETY: The signature matches DismGetFeatures in DismApi.h.
+        let get = unsafe { self.api.library.symbol::<Get>(c"DismGetFeatures")? };
+        let mut features: *mut DismFeature = core::ptr::null_mut();
+        let mut count = 0u32;
+        // SAFETY: Both out pointers are valid and the package identifier is unused.
+        let status = unsafe { get(self.session, PCWSTR::null(), PACKAGE_NONE, &mut features, &mut count) };
+        self.api.check(status, "DismGetFeatures", "image")?;
+        let _guard = DismAlloc(&self.api, features.cast());
+        if features.is_null() {
+            return Ok(Vec::new());
+        }
+        let mut items = Vec::with_capacity(count as usize);
+        for index in 0..count as usize {
+            // SAFETY: DISM wrote `count` packed DismFeature entries.
+            let item = unsafe {
+                let entry = features.add(index);
+                FeatureEntry {
+                    name: from_pcwstr(core::ptr::read_unaligned(&raw const (*entry).feature_name)),
+                    state: core::ptr::read_unaligned(&raw const (*entry).state),
+                }
+            };
+            items.push(item);
+        }
+        Ok(items)
+    }
+
+    /// Lists Feature-on-Demand capabilities in the image.
+    pub fn capabilities(&self) -> Result<Vec<CapabilityEntry>> {
+        type Get = unsafe extern "system" fn(Session, *mut *mut DismCapability, *mut u32) -> HRESULT;
+        // SAFETY: The signature matches DismGetCapabilities in DismApi.h.
+        let get = unsafe { self.api.library.symbol::<Get>(c"DismGetCapabilities")? };
+        let mut capabilities: *mut DismCapability = core::ptr::null_mut();
+        let mut count = 0u32;
+        // SAFETY: Both out pointers are valid.
+        let status = unsafe { get(self.session, &mut capabilities, &mut count) };
+        self.api.check(status, "DismGetCapabilities", "image")?;
+        let _guard = DismAlloc(&self.api, capabilities.cast());
+        if capabilities.is_null() {
+            return Ok(Vec::new());
+        }
+        let mut items = Vec::with_capacity(count as usize);
+        for index in 0..count as usize {
+            // SAFETY: DISM wrote `count` packed DismCapability entries.
+            let item = unsafe {
+                let entry = capabilities.add(index);
+                CapabilityEntry {
+                    name: from_pcwstr(core::ptr::read_unaligned(&raw const (*entry).name)),
+                    state: core::ptr::read_unaligned(&raw const (*entry).state),
+                }
+            };
+            items.push(item);
+        }
+        Ok(items)
+    }
+
+    /// Removes a Feature-on-Demand capability from the image.
+    pub fn remove_capability(&self, name: &str) -> Result<()> {
+        type Remove = unsafe extern "system" fn(Session, PCWSTR, HANDLE, Progress, *mut c_void) -> HRESULT;
+        // SAFETY: The signature matches DismRemoveCapability in DismApi.h.
+        let remove = unsafe { self.api.library.symbol::<Remove>(c"DismRemoveCapability")? };
+        let wide_name = wide(name);
+        // SAFETY: `wide_name` outlives the call and optional arguments are null.
+        let status =
+            unsafe { remove(self.session, pcwstr(&wide_name), HANDLE::default(), None, core::ptr::null_mut()) };
+        self.api.check(status, "DismRemoveCapability", name)
+    }
 }
 
-fn is_enabled_state(state: i32) -> bool {
-    matches!(state, STATE_INSTALLED | STATE_INSTALL_PENDING | STATE_PARTIALLY_INSTALLED)
+fn check_package_removal(api: &Api, status: HRESULT, name: &str, after_state: Option<i32>) -> Result<()> {
+    if status.0.cast_unsigned() == CBS_E_PENDING {
+        return Err(EngineError::Invalid(format!("pending: package {name} returned CBS_E_PENDING (0x800F082F)")));
+    }
+    if after_state == Some(state::STATE_UNINSTALL_PENDING) {
+        return Err(EngineError::Invalid(format!("pending: package {name} is in UninstallPending state")));
+    }
+    api.check(status, "DismRemovePackage", name)
+}
+
+fn is_enabled_state(value: i32) -> bool {
+    matches!(value, state::STATE_INSTALLED | state::STATE_INSTALL_PENDING | state::STATE_PARTIALLY_INSTALLED)
 }
 
 /// Enables an optional feature on the running system.
@@ -382,8 +701,54 @@ pub struct MountedImage {
 
 type Unmount = unsafe extern "system" fn(PCWSTR, u32, HANDLE, Progress, *mut c_void) -> HRESULT;
 
+struct ProgressContext<'a> {
+    callback: &'a mut dyn FnMut(u32, u32),
+    panicked: Option<Box<dyn std::any::Any + Send>>,
+}
+
+unsafe extern "system" fn progress_trampoline(current: u32, total: u32, user_data: *mut c_void) {
+    if user_data.is_null() {
+        return;
+    }
+    // SAFETY: `user_data` points to a live `ProgressContext` on the caller's
+    // stack while the synchronous DISM call runs.
+    let context = unsafe { &mut *user_data.cast::<ProgressContext<'_>>() };
+    if context.panicked.is_some() {
+        return;
+    }
+    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        (context.callback)(current, total);
+    })) {
+        context.panicked = Some(payload);
+    }
+}
+
 impl MountedImage {
     pub fn mount(image: &Path, index: u32, directory: &Path) -> Result<Self> {
+        Self::mount_inner(image, index, directory, false, None)
+    }
+
+    pub fn mount_read_only(image: &Path, index: u32, directory: &Path) -> Result<Self> {
+        Self::mount_inner(image, index, directory, true, None)
+    }
+
+    pub fn mount_with_progress(
+        image: &Path,
+        index: u32,
+        directory: &Path,
+        read_only: bool,
+        progress: &mut dyn FnMut(u32, u32),
+    ) -> Result<Self> {
+        Self::mount_inner(image, index, directory, read_only, Some(progress))
+    }
+
+    fn mount_inner(
+        image: &Path,
+        index: u32,
+        directory: &Path,
+        read_only: bool,
+        progress: Option<&mut dyn FnMut(u32, u32)>,
+    ) -> Result<Self> {
         type Mount = unsafe extern "system" fn(
             PCWSTR, PCWSTR, u32, PCWSTR, i32, u32, HANDLE, Progress, *mut c_void,
         ) -> HRESULT;
@@ -391,7 +756,15 @@ impl MountedImage {
         // SAFETY: The signature matches DismMountImage in DismApi.h.
         let mount = unsafe { api.library.symbol::<Mount>(c"DismMountImage")? };
         let (wide_image, wide_directory) = (wide(image), wide(directory));
-        // SAFETY: Paths outlive the call and optional arguments are null.
+        let flags = if read_only { MOUNT_READ_ONLY } else { MOUNT_READ_WRITE };
+
+        let mut context = progress.map(|callback| ProgressContext { callback, panicked: None });
+        let (callback, user_data): (Progress, *mut c_void) = match context.as_mut() {
+            Some(ctx) => (Some(progress_trampoline), (&raw mut *ctx).cast()),
+            None => (None, core::ptr::null_mut()),
+        };
+
+        // SAFETY: Paths and optional `ProgressContext` outlive this synchronous call.
         let status = unsafe {
             mount(
                 pcwstr(&wide_image),
@@ -399,28 +772,55 @@ impl MountedImage {
                 index,
                 PCWSTR::null(),
                 IDENTIFIER_INDEX,
-                MOUNT_READ_WRITE,
+                flags,
                 HANDLE::default(),
-                None,
-                core::ptr::null_mut(),
+                callback,
+                user_data,
             )
         };
+        let mounted = status.is_ok().then(|| Self { api: api.clone(), path: directory.to_path_buf(), active: true });
+        if let Some(payload) = context.and_then(|ctx| ctx.panicked) {
+            // `mounted` drops here if the mount succeeded, discarding it cleanly.
+            std::panic::resume_unwind(payload);
+        }
         api.check(status, "DismMountImage", &image.display().to_string())?;
-        Ok(Self { api, path: directory.to_path_buf(), active: true })
+        Ok(mounted.unwrap_or_else(|| Self { api, path: directory.to_path_buf(), active: true }))
     }
 
-    fn unmount(&mut self, flags: u32) -> Result<()> {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn unmount(&mut self, flags: u32, progress: Option<&mut dyn FnMut(u32, u32)>) -> Result<()> {
         // SAFETY: The signature matches DismUnmountImage in DismApi.h.
         let unmount = unsafe { self.api.library.symbol::<Unmount>(c"DismUnmountImage")? };
         let path = wide(&self.path);
-        // SAFETY: The path outlives the call and optional arguments are null.
-        let status = unsafe { unmount(pcwstr(&path), flags, HANDLE::default(), None, core::ptr::null_mut()) };
+
+        let mut context = progress.map(|callback| ProgressContext { callback, panicked: None });
+        let (callback, user_data): (Progress, *mut c_void) = match context.as_mut() {
+            Some(ctx) => (Some(progress_trampoline), (&raw mut *ctx).cast()),
+            None => (None, core::ptr::null_mut()),
+        };
+
+        // SAFETY: The path and optional `ProgressContext` outlive this synchronous call.
+        let status = unsafe { unmount(pcwstr(&path), flags, HANDLE::default(), callback, user_data) };
         self.active = false;
+        if let Some(payload) = context.and_then(|ctx| ctx.panicked) {
+            std::panic::resume_unwind(payload);
+        }
         self.api.check(status, "DismUnmountImage", &self.path.display().to_string())
     }
 
     pub fn commit(mut self) -> Result<()> {
-        self.unmount(COMMIT_IMAGE)
+        self.unmount(COMMIT_IMAGE, None)
+    }
+
+    pub fn commit_with_progress(mut self, progress: &mut dyn FnMut(u32, u32)) -> Result<()> {
+        self.unmount(COMMIT_IMAGE, Some(progress))
+    }
+
+    pub fn discard(mut self) -> Result<()> {
+        self.unmount(DISCARD_IMAGE, None)
     }
 }
 
@@ -428,7 +828,7 @@ impl Drop for MountedImage {
     fn drop(&mut self) {
         if self.active {
             // A failed discard is cleaned up by cleanup_mountpoints on next run.
-            let _ = self.unmount(DISCARD_IMAGE);
+            let _ = self.unmount(DISCARD_IMAGE, None);
         }
     }
 }
@@ -504,6 +904,37 @@ mod tests {
         assert_eq!(core::mem::offset_of!(DismDriverPackage, provider_name), 60);
         assert_eq!(core::mem::offset_of!(DismDriverPackage, major_version), 84);
         assert_eq!(core::mem::offset_of!(DismFeatureInfo, feature_state), 8);
+
+        assert_eq!(size_of::<DismAppxPackage>(), 8 * 6 + 4 * 5);
+        assert_eq!(align_of::<DismAppxPackage>(), 1);
+        assert_eq!(core::mem::offset_of!(DismAppxPackage, display_name), 8);
+        assert_eq!(core::mem::offset_of!(DismAppxPackage, resource_id), 44);
+        assert_eq!(core::mem::offset_of!(DismAppxPackage, region), 60);
+
+        assert_eq!(size_of::<DismPackage>(), 8 + 4 + 4 + 16);
+        assert_eq!(align_of::<DismPackage>(), 1);
+        assert_eq!(core::mem::offset_of!(DismPackage, package_state), 8);
+        assert_eq!(core::mem::offset_of!(DismPackage, release_type), 12);
+
+        assert_eq!(size_of::<DismPackageInfoHeader>(), 12);
+        assert_eq!(align_of::<DismPackageInfoHeader>(), 1);
+        assert_eq!(size_of::<DismFeature>(), 12);
+        assert_eq!(align_of::<DismFeature>(), 1);
+        assert_eq!(size_of::<DismCapability>(), 12);
+        assert_eq!(align_of::<DismCapability>(), 1);
+    }
+
+    #[test]
+    fn state_constants_match_dism_enum_values() {
+        assert_eq!(state::STATE_NOT_PRESENT, 0);
+        assert_eq!(state::STATE_UNINSTALL_PENDING, 1);
+        assert_eq!(state::STATE_STAGED, 2);
+        assert_eq!(state::STATE_REMOVED, 3);
+        assert_eq!(state::STATE_RESOLVED, 3);
+        assert_eq!(state::STATE_INSTALLED, 4);
+        assert_eq!(state::STATE_INSTALL_PENDING, 5);
+        assert_eq!(state::STATE_SUPERSEDED, 6);
+        assert_eq!(state::STATE_PARTIALLY_INSTALLED, 7);
     }
 
     /// Reads feature states from the running system. Read-only, and it runs
@@ -603,18 +1034,105 @@ mod tests {
 
         let err = session.drivers().unwrap_err();
         assert!(matches!(&err, EngineError::Unsupported(msg) if msg.contains("DismGetDrivers")));
+
+        let err = session.provisioned_appx().unwrap_err();
+        assert!(matches!(&err, EngineError::Unsupported(msg) if msg.contains("DismGetProvisionedAppxPackages")));
+
+        let err = session.remove_provisioned_appx("Microsoft.BingNews_1.0").unwrap_err();
+        assert!(matches!(&err, EngineError::Unsupported(msg) if msg.contains("DismRemoveProvisionedAppxPackage")));
+
+        let err = session.packages().unwrap_err();
+        assert!(matches!(&err, EngineError::Unsupported(msg) if msg.contains("DismGetPackages")));
+
+        let err = session.remove_package("Package_for_Test").unwrap_err();
+        assert!(matches!(&err, EngineError::Unsupported(msg) if msg.contains("DismRemovePackage")));
+
+        let err = session.add_package(Path::new(r"C:\update.cab"), false).unwrap_err();
+        assert!(matches!(&err, EngineError::Unsupported(msg) if msg.contains("DismAddPackage")));
+
+        let err = session.features().unwrap_err();
+        assert!(matches!(&err, EngineError::Unsupported(msg) if msg.contains("DismGetFeatures")));
+
+        let err = session.disable_feature_and_payload("NetFx3").unwrap_err();
+        assert!(matches!(&err, EngineError::Unsupported(msg) if msg.contains("DismDisableFeature")));
+
+        let err = session.capabilities().unwrap_err();
+        assert!(matches!(&err, EngineError::Unsupported(msg) if msg.contains("DismGetCapabilities")));
+
+        let err = session.remove_capability("Browser.InternetExplorer~~~~0.0.11.0").unwrap_err();
+        assert!(matches!(&err, EngineError::Unsupported(msg) if msg.contains("DismRemoveCapability")));
+    }
+
+    #[test]
+    fn package_removal_reports_pending_on_cbs_pending_or_uninstall_pending_state() {
+        let api = fake_api();
+        let pending_hr = HRESULT(CBS_E_PENDING.cast_signed());
+        let err = check_package_removal(&api, pending_hr, "PkgA", None).unwrap_err();
+        assert!(matches!(&err, EngineError::Invalid(msg) if msg.starts_with("pending:")), "{err}");
+
+        let err = check_package_removal(&api, HRESULT(S_REBOOT_REQUIRED), "PkgB", Some(state::STATE_UNINSTALL_PENDING))
+            .unwrap_err();
+        assert!(matches!(&err, EngineError::Invalid(msg) if msg.starts_with("pending:")), "{err}");
+
+        assert!(check_package_removal(&api, HRESULT(0), "PkgC", None).is_ok());
+        assert!(check_package_removal(&api, HRESULT(S_REBOOT_REQUIRED), "PkgD", Some(state::STATE_NOT_PRESENT)).is_ok());
+    }
+
+    #[test]
+    fn progress_trampoline_forwards_ticks_to_closure() {
+        let mut seen = Vec::new();
+        let mut callback = |current: u32, total: u32| seen.push((current, total));
+        let mut context = ProgressContext { callback: &mut callback, panicked: None };
+        // SAFETY: `context` is live for both trampoline calls.
+        unsafe {
+            progress_trampoline(25, 100, (&raw mut context).cast());
+            progress_trampoline(100, 100, (&raw mut context).cast());
+        }
+        assert!(context.panicked.is_none());
+        assert_eq!(seen, [(25, 100), (100, 100)]);
     }
 
     #[test]
     fn mounted_image_exposes_mount_path_and_attempts_unmount_on_commit_or_drop() {
         let mount_dir = PathBuf::from(r"C:\WindowCraft_MountTest");
         let mounted = MountedImage { api: fake_api(), path: mount_dir.clone(), active: true };
-        assert_eq!(mounted.path, mount_dir);
+        assert_eq!(mounted.path(), mount_dir.as_path());
 
         let err = mounted.commit().unwrap_err();
         assert!(matches!(
             &err,
             EngineError::Unsupported(msg) if msg.contains("DismUnmountImage")
         ));
+
+        let mounted = MountedImage { api: fake_api(), path: mount_dir.clone(), active: true };
+        let err = mounted.discard().unwrap_err();
+        assert!(matches!(
+            &err,
+            EngineError::Unsupported(msg) if msg.contains("DismUnmountImage")
+        ));
+
+        let mounted = MountedImage { api: fake_api(), path: mount_dir, active: true };
+        let mut progress = |_, _| {};
+        let err = mounted.commit_with_progress(&mut progress).unwrap_err();
+        assert!(matches!(
+            &err,
+            EngineError::Unsupported(msg) if msg.contains("DismUnmountImage")
+        ));
+    }
+
+    /// Runs only in the Hyper-V test VM. Mounts the WIM given by
+    /// `WINDOWCRAFT_TEST_WIM` read-only and lists provisioned AppX packages.
+    #[test]
+    #[ignore]
+    fn live_dism_lists_appx_in_mounted_image() {
+        let wim = std::env::var("WINDOWCRAFT_TEST_WIM")
+            .expect("set WINDOWCRAFT_TEST_WIM to a test install.wim path");
+        let mount_dir = tempfile::tempdir().unwrap();
+        let mounted = MountedImage::mount_read_only(Path::new(&wim), 1, mount_dir.path()).unwrap();
+        let session = DismSession::image(mounted.path()).unwrap();
+        let apps = session.provisioned_appx().unwrap();
+        assert!(!apps.is_empty(), "expected provisioned AppX packages in test image");
+        drop(session);
+        mounted.discard().unwrap();
     }
 }

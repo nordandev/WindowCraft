@@ -1,0 +1,232 @@
+{
+ "groups": {
+  "copilot": {
+   "name": "Copilot",
+   "description": "Usuwa aplikację Copilot i wyłącza zasadami Copilota oraz pasek boczny Edge."
+  },
+  "outlook-new": {
+   "name": "Nowy Outlook",
+   "description": "Usuwa nową aplikację Outlook i nie pozwala Windows Update zainstalować jej ponownie."
+  },
+  "teams": {
+   "name": "Microsoft Teams",
+   "description": "Usuwa Teams, blokuje jego cichą instalację i ukrywa ikonę Czatu."
+  },
+  "dev-home": {
+   "name": "Dev Home",
+   "description": "Usuwa Dev Home i nie pozwala Windows Update zainstalować go ponownie."
+  },
+  "cortana": {
+   "name": "Cortana",
+   "description": "Usuwa aplikację Cortana."
+  },
+  "clipchamp": {
+   "name": "Clipchamp",
+   "description": "Usuwa edytor wideo Clipchamp."
+  },
+  "bing-apps": {
+   "name": "Wiadomości, Pogoda i Wyszukiwanie Bing",
+   "description": "Usuwa aplikacje Wiadomości, Pogoda i Wyszukiwanie Bing."
+  },
+  "solitaire": {
+   "name": "Solitaire Collection",
+   "description": "Usuwa Microsoft Solitaire Collection."
+  },
+  "office-hub": {
+   "name": "Aplikacja Microsoft 365",
+   "description": "Usuwa aplikację Microsoft 365, która wcześniej nazywała się Office."
+  },
+  "onenote": {
+   "name": "OneNote",
+   "description": "Usuwa aplikację OneNote dołączoną do Windows."
+  },
+  "power-automate": {
+   "name": "Power Automate",
+   "description": "Usuwa Power Automate Desktop."
+  },
+  "todo": {
+   "name": "Microsoft To Do",
+   "description": "Usuwa aplikację To Do."
+  },
+  "people": {
+   "name": "Kontakty",
+   "description": "Usuwa aplikację Kontakty."
+  },
+  "alarms": {
+   "name": "Zegar",
+   "description": "Usuwa aplikację Zegar z alarmami i minutnikami."
+  },
+  "mail-calendar": {
+   "name": "Poczta i Kalendarz",
+   "description": "Usuwa stare aplikacje Poczta i Kalendarz."
+  },
+  "feedback-hub": {
+   "name": "Centrum opinii",
+   "description": "Usuwa Centrum opinii."
+  },
+  "maps": {
+   "name": "Mapy",
+   "description": "Usuwa aplikację Mapy."
+  },
+  "sound-recorder": {
+   "name": "Rejestrator dźwięku",
+   "description": "Usuwa Rejestrator dźwięku."
+  },
+  "phone-link": {
+   "name": "Połączenie z telefonem",
+   "description": "Usuwa Połączenie z telefonem i usługę, która łączy telefony z komputerem."
+  },
+  "media-apps": {
+   "name": "Odtwarzacz multimedialny i Filmy i TV",
+   "description": "Usuwa Odtwarzacz multimedialny oraz Filmy i TV. Filmy i muzykę otworzy wtedy zainstalowany przez Ciebie program."
+  },
+  "quick-assist": {
+   "name": "Pomoc zdalna",
+   "description": "Usuwa aplikację Pomoc zdalna."
+  },
+  "family": {
+   "name": "Microsoft Family",
+   "description": "Usuwa aplikację Family Safety."
+  },
+  "skype": {
+   "name": "Skype",
+   "description": "Usuwa Skype."
+  },
+  "sticky-notes": {
+   "name": "Karteczki samoprzylepne",
+   "description": "Usuwa Karteczki samoprzylepne."
+  },
+  "mixed-reality": {
+   "name": "Podgląd 3D i rzeczywistość mieszana",
+   "description": "Usuwa Podgląd 3D i Portal rzeczywistości mieszanej."
+  },
+  "wallet": {
+   "name": "Portfel",
+   "description": "Usuwa aplikację Portfel."
+  },
+  "get-help": {
+   "name": "Uzyskaj pomoc i Porady",
+   "description": "Usuwa aplikacje Uzyskaj pomoc i Porady oraz powitalną aplikację menu Start."
+  },
+  "oem-extras": {
+   "name": "Dodatki producentów",
+   "description": "Usuwa aplikacje Intel i Dolby, które są w niektórych obrazach."
+  },
+  "xbox": {
+   "name": "Aplikacje Xbox",
+   "description": "Usuwa aplikację Xbox i Game Bar. Logowanie Xbox zostaje, więc aplikacje można przywrócić ze Sklepu."
+  },
+  "terminal": {
+   "name": "Terminal Windows",
+   "description": "Usuwa Terminal Windows. Wiersz polecenia i PowerShell działają dalej."
+  },
+  "paint": {
+   "name": "Paint",
+   "description": "Usuwa Painta. Można go zainstalować ze Sklepu."
+  },
+  "camera": {
+   "name": "Aparat",
+   "description": "Usuwa aplikację Aparat."
+  },
+  "edge": {
+   "name": "Microsoft Edge",
+   "description": "Kasuje przeglądarkę Edge i Edge Update. Po instalacji systemu zainstaluj inną przeglądarkę przez winget lub Sklep."
+  },
+  "webview2": {
+   "name": "Edge WebView2",
+   "description": "Kasuje WebView2. Przestają działać widżety i aplikacje zbudowane na tym składniku."
+  },
+  "onedrive": {
+   "name": "Instalator OneDrive",
+   "description": "Kasuje instalator OneDrive i wyłącza zasadami synchronizację plików OneDrive."
+  },
+  "recall": {
+   "name": "Recall",
+   "description": "Wyłącza funkcję Recall i blokuje ją zasadami."
+  },
+  "telemetry": {
+   "name": "Telemetria",
+   "description": "Ogranicza dane diagnostyczne do minimum i wyłącza identyfikator reklamowy oraz zbieranie danych pisania."
+  },
+  "telemetry-tasks": {
+   "name": "Zadania telemetrii",
+   "description": "Kasuje zaplanowane zadania, które zbierają dane o zgodności i użyciu."
+  },
+  "ads-and-suggestions": {
+   "name": "Reklamy i sugestie",
+   "description": "Wyłącza proponowane aplikacje, porady i ciche instalacje aplikacji w menu Start i Ustawieniach."
+  },
+  "clean-start-pins": {
+   "name": "Puste menu Start",
+   "description": "Menu Start zaczyna bez przypiętych aplikacji."
+  },
+  "app-reinstall-block": {
+   "name": "Blokada ponownych instalacji",
+   "description": "Windows Update nie zainstaluje nowego Outlooka ani Dev Home po instalacji systemu."
+  },
+  "bypass-requirements": {
+   "name": "Pomiń sprawdzanie sprzętu",
+   "description": "Instalator pomija sprawdzanie TPM 2.0, Secure Boot, procesora, RAM i dysku. Procesor nadal musi mieć SSE4.2 i POPCNT."
+  },
+  "reserved-storage-off": {
+   "name": "Bez zarezerwowanego miejsca",
+   "description": "Windows nie odkłada około 7 GB na aktualizacje."
+  },
+  "no-device-encryption": {
+   "name": "Bez automatycznego szyfrowania",
+   "description": "Windows sam nie włącza szyfrowania urządzenia BitLocker."
+  },
+  "local-account": {
+   "name": "Konto lokalne",
+   "description": "Instalator pozwala założyć konto lokalne bez internetu."
+  },
+  "component-reset": {
+   "name": "Reset magazynu składników",
+   "description": "Czyści magazyn składników z /ResetBase. Zainstalowanych aktualizacji nie da się potem odinstalować."
+  },
+  "winre": {
+   "name": "Usuń środowisko odzyskiwania",
+   "description": "Opróżnia winre.wim. Resetowanie komputera i naprawa przy uruchamianiu przestają działać."
+  },
+  "windows-update": {
+   "name": "Wyłącz Windows Update",
+   "description": "Zatrzymuje usługi aktualizacji i kieruje Windows Update na localhost."
+  },
+  "defender": {
+   "name": "Wyłącz Microsoft Defender",
+   "description": "Zatrzymuje usługi Defendera i usuwa jego pakiet. System zostaje bez antywirusa."
+  },
+  "winsxs-trim": {
+   "name": "Przytnij WinSxS",
+   "description": "Zostawia w WinSxS tylko foldery potrzebne do uruchomienia. Systemu nie da się potem serwisować."
+  },
+  "core-packages": {
+   "name": "Pakiety opcjonalne",
+   "description": "Usuwa tryb Internet Explorer, Windows Media Player, WordPad, Rejestrator kroków oraz pakiety pisma ręcznego, mowy i OCR."
+  },
+  "remove-wow64": {
+   "name": "Programy 32-bitowe",
+   "description": "Kasuje SysWOW64. Programy 32-bitowe i wiele instalatorów przestaje działać."
+  },
+  "remove-desktop-netfx": {
+   "name": ".NET Framework",
+   "description": "Kasuje folder .NET Framework. Windows PowerShell 5.1 i programy .NET Framework przestają działać."
+  },
+  "remove-ime-files": {
+   "name": "Edytory metod wprowadzania",
+   "description": "Kasuje pliki IME. Pisanie po chińsku, japońsku i koreańsku przestaje działać."
+  },
+  "remove-speech-files": {
+   "name": "Mowa i OCR",
+   "description": "Kasuje pliki rozpoznawania mowy, głosów i tekstu. Głosy Narratora przestają działać."
+  },
+  "remove-print-drivers": {
+   "name": "Drukowanie",
+   "description": "Kasuje sterowniki drukarek i zatrzymuje bufor wydruku. Drukowanie, także do PDF, przestaje działać."
+  },
+  "remove-extra-media": {
+   "name": "Tapety, dźwięki i Pomoc",
+   "description": "Kasuje tapety, obrazy ekranu blokady, dźwięki systemowe i pliki Pomocy."
+  }
+ }
+}

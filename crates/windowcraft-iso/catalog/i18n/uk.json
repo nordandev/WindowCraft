@@ -1,0 +1,232 @@
+{
+ "groups": {
+  "copilot": {
+   "name": "Copilot",
+   "description": "Видаляє застосунок Copilot і вимикає політикою Copilot та бічну панель Edge."
+  },
+  "outlook-new": {
+   "name": "Новий Outlook",
+   "description": "Видаляє новий застосунок Outlook і не дає Windows Update встановити його знову."
+  },
+  "teams": {
+   "name": "Microsoft Teams",
+   "description": "Видаляє Teams, блокує його тихе встановлення і ховає значок Чату."
+  },
+  "dev-home": {
+   "name": "Dev Home",
+   "description": "Видаляє Dev Home і не дає Windows Update встановити його знову."
+  },
+  "cortana": {
+   "name": "Cortana",
+   "description": "Видаляє застосунок Cortana."
+  },
+  "clipchamp": {
+   "name": "Clipchamp",
+   "description": "Видаляє відеоредактор Clipchamp."
+  },
+  "bing-apps": {
+   "name": "Bing Новини, Погода і Пошук",
+   "description": "Видаляє застосунки Новини, Погода і Пошук Bing."
+  },
+  "solitaire": {
+   "name": "Solitaire Collection",
+   "description": "Видаляє Microsoft Solitaire Collection."
+  },
+  "office-hub": {
+   "name": "Застосунок Microsoft 365",
+   "description": "Видаляє застосунок Microsoft 365, який раніше називався Office."
+  },
+  "onenote": {
+   "name": "OneNote",
+   "description": "Видаляє застосунок OneNote, що постачається з Windows."
+  },
+  "power-automate": {
+   "name": "Power Automate",
+   "description": "Видаляє Power Automate Desktop."
+  },
+  "todo": {
+   "name": "Microsoft To Do",
+   "description": "Видаляє застосунок To Do."
+  },
+  "people": {
+   "name": "Люди",
+   "description": "Видаляє застосунок Люди."
+  },
+  "alarms": {
+   "name": "Годинник",
+   "description": "Видаляє застосунок Годинник із будильниками й таймерами."
+  },
+  "mail-calendar": {
+   "name": "Пошта й Календар",
+   "description": "Видаляє старі застосунки Пошта й Календар."
+  },
+  "feedback-hub": {
+   "name": "Центр відгуків",
+   "description": "Видаляє Центр відгуків."
+  },
+  "maps": {
+   "name": "Карти",
+   "description": "Видаляє застосунок Карти."
+  },
+  "sound-recorder": {
+   "name": "Звукозапис",
+   "description": "Видаляє Звукозапис."
+  },
+  "phone-link": {
+   "name": "Зв'язок із телефоном",
+   "description": "Видаляє Зв'язок із телефоном і службу, яка підключає телефони."
+  },
+  "media-apps": {
+   "name": "Програвач мультимедіа та Кіно й ТБ",
+   "description": "Видаляє Програвач мультимедіа та Кіно й ТБ. Відео й музику тоді відкриватиме програма, яку ви встановите."
+  },
+  "quick-assist": {
+   "name": "Швидка допомога",
+   "description": "Видаляє Швидку допомогу."
+  },
+  "family": {
+   "name": "Microsoft Family",
+   "description": "Видаляє застосунок Family Safety."
+  },
+  "skype": {
+   "name": "Skype",
+   "description": "Видаляє Skype."
+  },
+  "sticky-notes": {
+   "name": "Нотатки",
+   "description": "Видаляє Нотатки."
+  },
+  "mixed-reality": {
+   "name": "Переглядач 3D і змішана реальність",
+   "description": "Видаляє Переглядач 3D і Портал змішаної реальності."
+  },
+  "wallet": {
+   "name": "Гаманець",
+   "description": "Видаляє застосунок Гаманець."
+  },
+  "get-help": {
+   "name": "Довідка й Поради",
+   "description": "Видаляє Довідку, Поради та вітальний застосунок меню Пуск."
+  },
+  "oem-extras": {
+   "name": "Додатки виробників",
+   "description": "Видаляє застосунки Intel і Dolby, які є в деяких образах."
+  },
+  "xbox": {
+   "name": "Застосунки Xbox",
+   "description": "Видаляє застосунок Xbox і Game Bar. Вхід Xbox лишається, тому застосунки можна повернути з Store."
+  },
+  "terminal": {
+   "name": "Термінал Windows",
+   "description": "Видаляє Термінал Windows. Командний рядок і PowerShell працюють далі."
+  },
+  "paint": {
+   "name": "Paint",
+   "description": "Видаляє Paint. Його можна повернути з Store."
+  },
+  "camera": {
+   "name": "Камера",
+   "description": "Видаляє застосунок Камера."
+  },
+  "edge": {
+   "name": "Microsoft Edge",
+   "description": "Стирає браузер Edge і Edge Update. Після встановлення поставте інший браузер через winget або Store."
+  },
+  "webview2": {
+   "name": "Edge WebView2",
+   "description": "Стирає WebView2. Віджети й застосунки на його основі перестають працювати."
+  },
+  "onedrive": {
+   "name": "Інсталятор OneDrive",
+   "description": "Стирає інсталятор OneDrive і вимикає політикою синхронізацію OneDrive."
+  },
+  "recall": {
+   "name": "Recall",
+   "description": "Вимикає функцію Recall і блокує її політикою."
+  },
+  "telemetry": {
+   "name": "Телеметрія",
+   "description": "Зменшує діагностичні дані до мінімуму й вимикає рекламний ідентифікатор та дані введення."
+  },
+  "telemetry-tasks": {
+   "name": "Завдання телеметрії",
+   "description": "Стирає заплановані завдання, які збирають дані про сумісність і використання."
+  },
+  "ads-and-suggestions": {
+   "name": "Реклама й пропозиції",
+   "description": "Вимикає запропоновані застосунки, поради й тихі встановлення в меню Пуск і Параметрах."
+  },
+  "clean-start-pins": {
+   "name": "Порожнє меню Пуск",
+   "description": "Меню Пуск починає без закріплених застосунків."
+  },
+  "app-reinstall-block": {
+   "name": "Блокування повторних встановлень",
+   "description": "Windows Update не встановить новий Outlook і Dev Home після встановлення системи."
+  },
+  "bypass-requirements": {
+   "name": "Пропустити перевірку обладнання",
+   "description": "Інсталятор пропускає перевірку TPM 2.0, Secure Boot, процесора, RAM і диска. Процесор усе одно має підтримувати SSE4.2 і POPCNT."
+  },
+  "reserved-storage-off": {
+   "name": "Без зарезервованого місця",
+   "description": "Windows не відкладає близько 7 ГБ для оновлень."
+  },
+  "no-device-encryption": {
+   "name": "Без автоматичного шифрування",
+   "description": "Windows сама не вмикає шифрування пристрою BitLocker."
+  },
+  "local-account": {
+   "name": "Локальний обліковий запис",
+   "description": "Інсталятор дозволяє створити локальний обліковий запис без інтернету."
+  },
+  "component-reset": {
+   "name": "Скинути сховище компонентів",
+   "description": "Очищає сховище компонентів із /ResetBase. Встановлені оновлення більше не можна видалити."
+  },
+  "winre": {
+   "name": "Видалити середовище відновлення",
+   "description": "Спорожнює winre.wim. Скидання ПК і відновлення під час запуску перестають працювати."
+  },
+  "windows-update": {
+   "name": "Вимкнути Windows Update",
+   "description": "Зупиняє служби оновлення й спрямовує Windows Update на localhost."
+  },
+  "defender": {
+   "name": "Вимкнути Microsoft Defender",
+   "description": "Зупиняє служби Defender і видаляє його пакет. Система лишається без антивіруса."
+  },
+  "winsxs-trim": {
+   "name": "Обрізати WinSxS",
+   "description": "Лишає в WinSxS тільки папки, потрібні для запуску. Після цього систему не можна обслуговувати."
+  },
+  "core-packages": {
+   "name": "Необов'язкові пакети",
+   "description": "Видаляє режим Internet Explorer, Windows Media Player, WordPad, Записувач дій і пакети рукописного введення, мовлення та OCR."
+  },
+  "remove-wow64": {
+   "name": "Програми 32-біт",
+   "description": "Стирає SysWOW64. 32-бітні програми й багато інсталяторів перестають працювати."
+  },
+  "remove-desktop-netfx": {
+   "name": ".NET Framework",
+   "description": "Стирає папку .NET Framework. Windows PowerShell 5.1 і програми .NET Framework перестають працювати."
+  },
+  "remove-ime-files": {
+   "name": "Редактори методів введення",
+   "description": "Стирає файли IME. Введення китайською, японською й корейською перестає працювати."
+  },
+  "remove-speech-files": {
+   "name": "Мовлення й OCR",
+   "description": "Стирає файли розпізнавання мовлення й тексту та голоси. Голоси Диктора перестають працювати."
+  },
+  "remove-print-drivers": {
+   "name": "Друк",
+   "description": "Стирає драйвери принтерів і зупиняє диспетчер друку. Друк, також у PDF, перестає працювати."
+  },
+  "remove-extra-media": {
+   "name": "Шпалери, звуки й Довідка",
+   "description": "Стирає шпалери, зображення екрана блокування, системні звуки й файли Довідки."
+  }
+ }
+}

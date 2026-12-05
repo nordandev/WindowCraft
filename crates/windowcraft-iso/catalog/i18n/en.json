@@ -1,0 +1,232 @@
+{
+ "groups": {
+  "copilot": {
+   "name": "Copilot",
+   "description": "Removes the Copilot app and turns Copilot and the Edge sidebar off by policy."
+  },
+  "outlook-new": {
+   "name": "New Outlook",
+   "description": "Removes the new Outlook app and stops Windows Update from installing it again."
+  },
+  "teams": {
+   "name": "Microsoft Teams",
+   "description": "Removes Teams, blocks its silent install and hides the Chat icon."
+  },
+  "dev-home": {
+   "name": "Dev Home",
+   "description": "Removes Dev Home and stops Windows Update from installing it again."
+  },
+  "cortana": {
+   "name": "Cortana",
+   "description": "Removes the Cortana app."
+  },
+  "clipchamp": {
+   "name": "Clipchamp",
+   "description": "Removes the Clipchamp video editor."
+  },
+  "bing-apps": {
+   "name": "Bing News, Weather and Search",
+   "description": "Removes the News, Weather and Bing Search apps."
+  },
+  "solitaire": {
+   "name": "Solitaire Collection",
+   "description": "Removes Microsoft Solitaire Collection."
+  },
+  "office-hub": {
+   "name": "Microsoft 365 app",
+   "description": "Removes the Microsoft 365 app, which was called Office before."
+  },
+  "onenote": {
+   "name": "OneNote",
+   "description": "Removes the OneNote app that comes with Windows."
+  },
+  "power-automate": {
+   "name": "Power Automate",
+   "description": "Removes Power Automate Desktop."
+  },
+  "todo": {
+   "name": "Microsoft To Do",
+   "description": "Removes the To Do app."
+  },
+  "people": {
+   "name": "People",
+   "description": "Removes the People app."
+  },
+  "alarms": {
+   "name": "Clock",
+   "description": "Removes the Clock app with its alarms and timers."
+  },
+  "mail-calendar": {
+   "name": "Mail and Calendar",
+   "description": "Removes the old Mail and Calendar apps."
+  },
+  "feedback-hub": {
+   "name": "Feedback Hub",
+   "description": "Removes Feedback Hub."
+  },
+  "maps": {
+   "name": "Maps",
+   "description": "Removes the Maps app."
+  },
+  "sound-recorder": {
+   "name": "Sound Recorder",
+   "description": "Removes Sound Recorder."
+  },
+  "phone-link": {
+   "name": "Phone Link",
+   "description": "Removes Phone Link and the service that connects phones."
+  },
+  "media-apps": {
+   "name": "Media Player and Movies & TV",
+   "description": "Removes Media Player and Movies & TV. Videos and music then open in a program you install."
+  },
+  "quick-assist": {
+   "name": "Quick Assist",
+   "description": "Removes Quick Assist, the remote help app."
+  },
+  "family": {
+   "name": "Microsoft Family",
+   "description": "Removes the Family Safety app."
+  },
+  "skype": {
+   "name": "Skype",
+   "description": "Removes Skype."
+  },
+  "sticky-notes": {
+   "name": "Sticky Notes",
+   "description": "Removes Sticky Notes."
+  },
+  "mixed-reality": {
+   "name": "3D Viewer and Mixed Reality",
+   "description": "Removes 3D Viewer and the Mixed Reality Portal."
+  },
+  "wallet": {
+   "name": "Wallet",
+   "description": "Removes the Wallet app."
+  },
+  "get-help": {
+   "name": "Get Help and Tips",
+   "description": "Removes Get Help, Tips and the Start welcome app."
+  },
+  "oem-extras": {
+   "name": "OEM extras",
+   "description": "Removes the Intel and Dolby apps that some images carry."
+  },
+  "xbox": {
+   "name": "Xbox apps",
+   "description": "Removes the Xbox app and Game Bar. Xbox sign-in stays, so the apps can come back from the Store."
+  },
+  "terminal": {
+   "name": "Windows Terminal",
+   "description": "Removes Windows Terminal. Command Prompt and PowerShell still work."
+  },
+  "paint": {
+   "name": "Paint",
+   "description": "Removes Paint. It can come back from the Store."
+  },
+  "camera": {
+   "name": "Camera",
+   "description": "Removes the Camera app."
+  },
+  "edge": {
+   "name": "Microsoft Edge",
+   "description": "Deletes the Edge browser and Edge Update. After setup, install another browser with winget or the Store."
+  },
+  "webview2": {
+   "name": "Edge WebView2",
+   "description": "Deletes WebView2. Widgets and apps built on it stop working."
+  },
+  "onedrive": {
+   "name": "OneDrive setup",
+   "description": "Deletes the OneDrive installer and turns OneDrive file sync off by policy."
+  },
+  "recall": {
+   "name": "Recall",
+   "description": "Turns the Recall feature off and blocks it by policy."
+  },
+  "telemetry": {
+   "name": "Telemetry",
+   "description": "Sets diagnostic data to the minimum and turns off the advertising ID and typing data."
+  },
+  "telemetry-tasks": {
+   "name": "Telemetry tasks",
+   "description": "Deletes scheduled tasks that collect compatibility and usage data."
+  },
+  "ads-and-suggestions": {
+   "name": "Ads and suggestions",
+   "description": "Stops suggested apps, tips and silent app installs in Start and Settings."
+  },
+  "clean-start-pins": {
+   "name": "Empty Start menu",
+   "description": "The Start menu begins with no pinned apps."
+  },
+  "app-reinstall-block": {
+   "name": "Block app reinstalls",
+   "description": "Windows Update does not install the new Outlook or Dev Home after setup."
+  },
+  "bypass-requirements": {
+   "name": "Skip hardware checks",
+   "description": "Setup skips the TPM 2.0, Secure Boot, CPU, RAM and disk checks. The CPU still needs SSE4.2 and POPCNT."
+  },
+  "reserved-storage-off": {
+   "name": "No reserved storage",
+   "description": "Windows does not keep about 7 GB aside for updates."
+  },
+  "no-device-encryption": {
+   "name": "No automatic encryption",
+   "description": "Windows does not turn on BitLocker device encryption by itself."
+  },
+  "local-account": {
+   "name": "Local account",
+   "description": "Setup lets you create a local account without internet."
+  },
+  "component-reset": {
+   "name": "Reset component store",
+   "description": "Cleans the component store with /ResetBase. Installed updates can no longer be uninstalled."
+  },
+  "winre": {
+   "name": "Remove recovery environment",
+   "description": "Empties winre.wim. Reset this PC and Startup Repair stop working."
+  },
+  "windows-update": {
+   "name": "Turn off Windows Update",
+   "description": "Stops the update services and points Windows Update at localhost."
+  },
+  "defender": {
+   "name": "Turn off Microsoft Defender",
+   "description": "Stops the Defender services and removes its package. The system has no antivirus."
+  },
+  "winsxs-trim": {
+   "name": "Trim WinSxS",
+   "description": "Keeps only the WinSxS folders Windows needs to start. The system cannot be serviced afterwards."
+  },
+  "core-packages": {
+   "name": "Optional packages",
+   "description": "Removes Internet Explorer mode, Windows Media Player, WordPad, Steps Recorder and the handwriting, speech and OCR packages."
+  },
+  "remove-wow64": {
+   "name": "32-bit app support",
+   "description": "Deletes SysWOW64. 32-bit programs and many installers stop working."
+  },
+  "remove-desktop-netfx": {
+   "name": ".NET Framework",
+   "description": "Deletes the .NET Framework folder. Windows PowerShell 5.1 and .NET Framework programs stop working."
+  },
+  "remove-ime-files": {
+   "name": "Input method editors",
+   "description": "Deletes the IME files. Chinese, Japanese and Korean input stops working."
+  },
+  "remove-speech-files": {
+   "name": "Speech and OCR",
+   "description": "Deletes speech, voice and text recognition files. Narrator voices stop working."
+  },
+  "remove-print-drivers": {
+   "name": "Printing",
+   "description": "Deletes printer drivers and stops the print spooler. Printing, also to PDF, stops working."
+  },
+  "remove-extra-media": {
+   "name": "Wallpapers, sounds and Help",
+   "description": "Deletes wallpapers, lock screen pictures, system sounds and Help files."
+  }
+ }
+}

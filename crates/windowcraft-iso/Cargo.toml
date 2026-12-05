@@ -11,6 +11,7 @@ repository.workspace = true
 windowcraft-config.workspace = true
 windowcraft-engine.workspace = true
 rayon.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

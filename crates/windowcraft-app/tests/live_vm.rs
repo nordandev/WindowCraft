@@ -13,7 +13,7 @@
 //! Checks read the system through PowerShell, a different path from the one
 //! WindowCraft writes through.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use windowcraft_config::{Catalog, NativeOp, Tweak};
@@ -347,7 +347,9 @@ fn t07_bitlocker_decrypt_on_this_volume() {
 }
 
 /// Needs `WINDOWCRAFT_LIVE_ISO` (a Windows 11 ISO) and `WINDOWCRAFT_LIVE_OUT`
-/// (where the built ISO goes). Network access for oscdimg through WinGet.
+/// (where the built ISO goes). `WINDOWCRAFT_LIVE_MODE` picks lite (default),
+/// core or a recipe file; `WINDOWCRAFT_LIVE_COMPRESSION` picks fast
+/// (default), max or recovery. The work files stay for t09.
 #[test]
 #[ignore = "changes the live system; Hyper-V guest only"]
 fn t08_iso_studio_build() {
@@ -358,58 +360,76 @@ fn t08_iso_studio_build() {
         println!("skipped: WINDOWCRAFT_LIVE_ISO or WINDOWCRAFT_LIVE_OUT not set");
         return;
     };
-    use windowcraft_iso::pipeline;
+    use windowcraft_iso::groups::Mode;
+    use windowcraft_iso::recipe::{self, Compression, Recipe};
+    use windowcraft_iso::{BuildRequest, builder, pipeline};
     let catalog = Arc::new(Catalog::load().unwrap());
     let work = windowcraft_engine::win::local_app_dir().join("iso");
-    let options = windowcraft_iso::AnswerOptions {
-        bypass_requirements: true,
-        local_account: true,
-        dark_mode: true,
-        disable_device_encryption: true,
-        pause_updates_during_oobe: true,
-        ..windowcraft_iso::AnswerOptions::default()
+
+    let mode = std::env::var("WINDOWCRAFT_LIVE_MODE").unwrap_or_else(|_| "lite".to_owned());
+    let mut chosen = match mode.as_str() {
+        "lite" => Recipe { mode: Mode::Lite, ..Recipe::default() },
+        "core" => Recipe { mode: Mode::Core, ..Recipe::default() },
+        path => recipe::load(&std::fs::read_to_string(path).expect("recipe file")).expect("valid recipe"),
     };
-    let mut session = pipeline::StudioSession::new(PathBuf::from(&source), options);
+    chosen.compression = match std::env::var("WINDOWCRAFT_LIVE_COMPRESSION").as_deref() {
+        Ok("recovery") => Compression::Recovery,
+        Ok("max") => Compression::Max,
+        _ => Compression::Fast,
+    };
+    let images = pipeline::read_editions(Path::new(&source)).expect("editions");
+    let image = pipeline::default_edition(&images).expect("an edition").clone();
+    println!("  editions: {}, chosen {} {}, mode {mode}", images.len(), image.index, image.name);
     let mut profile = windowcraft_config::Profile::new();
     profile.tweaks = vec!["activity".to_owned()];
-    session.profile = Some(profile);
+    let request = BuildRequest {
+        source_iso: PathBuf::from(&source),
+        edition_index: image.index,
+        recipe: chosen,
+        output: PathBuf::from(&output),
+        keep_working_files: true,
+        profile: Some(profile),
+    };
 
-    let (work_job, catalog_job, output_job) = (work.clone(), catalog.clone(), PathBuf::from(&output));
+    let (work_job, catalog_job) = (work.clone(), catalog.clone());
     let summary = job("iso", move |context| {
-        let wrap = |error: windowcraft_iso::IsoError| windowcraft_engine::EngineError::Invalid(error.to_string());
-        let images = pipeline::extract(&mut session, &work_job, context).map_err(wrap)?;
-        let image = pipeline::default_edition(&images).expect("an edition").clone();
-        println!("  editions: {}, chosen {} {}", images.len(), image.index, image.name);
-        pipeline::select_edition(&mut session.options, &image);
-        pipeline::configure(&mut session, &work_job, &catalog_job, context).map_err(wrap)?;
-        pipeline::export_iso(&mut session, &work_job, &output_job, context).map_err(wrap)?;
-        Ok("built".to_owned())
+        let report = builder::build(&request, &work_job, &catalog_job, context)
+            .map_err(|error| windowcraft_engine::EngineError::Invalid(error.to_string()))?;
+        println!("  stages: {:?}", report.stages);
+        println!("  warnings: {:?}", report.warnings);
+        println!("  deferred: {:?}", report.deferred_items);
+        println!("  removed bytes: {}, boot.wim: {:?}", report.removed_logical_bytes, report.boot_wim);
+        Ok(format!("built {} bytes, SHA-256 {}", report.iso_size_bytes, report.iso_sha256))
     });
     println!("{summary}");
 
     let media = work.join("media");
     let answer = std::fs::read_to_string(media.join("autounattend.xml")).expect("autounattend.xml");
-    for needed in ["BypassTPMCheck", "BypassSecureBootCheck", "BypassNRO", "PreventDeviceEncryption", "/IMAGE/INDEX"] {
+    for needed in ["/IMAGE/INDEX", "<Value>1</Value>", "HideOnlineAccountScreens"] {
         assert!(answer.contains(needed), "autounattend.xml lacks {needed}");
     }
-    for forbidden in ["DiskConfiguration", "WillWipeDisk"] {
+    for forbidden in ["DiskConfiguration", "WillWipeDisk", "<ProductKey>", "<Password>", "AutoLogon"] {
         assert!(!answer.contains(forbidden), "autounattend.xml must not contain {forbidden}");
     }
     let scripts = media.join(r"sources\$OEM$\$$\Setup\Scripts");
     assert!(scripts.join("SetupComplete.cmd").exists());
     assert!(scripts.join(r"WindowCraft\profile.json").exists());
-    assert!(scripts.join(r"WindowCraft\windowcraft.exe").exists());
     assert!(!media.join(r"sources\PID.txt").exists());
+    let report: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(work.join("report.json")).expect("report.json")).unwrap();
+    let hash = windowcraft_engine::download::sha256_file(Path::new(&output)).unwrap();
+    assert_eq!(report["iso_sha256"].as_str(), Some(hash.as_str()), "report.json names the ISO's SHA-256");
     assert_eq!(ps("@(Get-WindowsImage -Mounted).Count"), "0", "no WIM left mounted");
+    assert_eq!(ps("@(Get-ChildItem HKLM:\\ | Where-Object PSChildName -like 'WC*_*').Count"), "0", "no hive left loaded");
     let volume = ps(&format!(
         "$m = Mount-DiskImage -ImagePath '{output}' -PassThru; $l = ($m | Get-Volume).FileSystemLabel; Dismount-DiskImage -ImagePath '{output}' | Out-Null; $l"
     ));
     println!("built ISO mounts with label '{volume}'");
-    assert!(!volume.is_empty());
+    assert_eq!(volume, "WIN11");
 }
 
 /// Needs `WINDOWCRAFT_LIVE_USB_MODEL`: the model string of a throwaway disk on
-/// the USB bus. Runs after t08, from its staged media.
+/// the USB bus. Runs after t08, from the media tree t08 kept.
 #[test]
 #[ignore = "changes the live system; Hyper-V guest only"]
 fn t09_usb_guard_and_write() {
@@ -429,12 +449,11 @@ fn t09_usb_guard_and_write() {
     let target = eligible.iter().find(|disk| disk.model.trim() == model.trim()).expect("the throwaway USB disk is offered");
     assert_eq!(eligible.len(), 1, "only the throwaway disk is offered");
 
-    let catalog = Arc::new(Catalog::load().unwrap());
     let work = windowcraft_engine::win::local_app_dir().join("iso");
-    let mut session = pipeline::StudioSession::resume(&work).expect("session from t08");
+    assert!(work.join(r"media\sources\boot.wim").exists(), "t08 keeps the media tree");
     let (number, identity) = (target.number, target.identity.clone());
     job("usb", move |context| {
-        pipeline::export_usb(&mut session, &work, &catalog, number, &identity, context)
+        pipeline::write_built_media_to_usb(&work, number, &identity, context)
             .map_err(|error| windowcraft_engine::EngineError::Invalid(error.to_string()))?;
         Ok("written".to_owned())
     });

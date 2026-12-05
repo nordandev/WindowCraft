@@ -18,6 +18,9 @@ use windowcraft_engine::gaming::InterruptPriority;
 use windowcraft_engine::packages::PackageManager;
 use windowcraft_engine::services::is_protected;
 use windowcraft_engine::snapshot::{Change, SessionState, unix_now};
+use windowcraft_iso::groups::{self, Mode};
+use windowcraft_iso::msdownload;
+use windowcraft_iso::recipe::{self, Compression};
 
 /// Wider than the visible hairline, so the edge is easy to grab.
 const DRAWER_GRIP: f32 = 14.0;
@@ -1005,7 +1008,26 @@ fn updates(app: &App, p: Palette) -> El<'_> {
 }
 
 fn iso_option<'a>(p: Palette, title: &'a str, detail: &'a str, flag: IsoFlag, value: bool) -> El<'a> {
-    list_row(p, None, title, detail, switch(p, value, move |on| Message::IsoFlag(flag, on)), None)
+    setting_row(p, title, detail, switch(p, value, move |on| Message::IsoFlag(flag, on)))
+}
+
+/// A choice in a pick list, shown by its label and sent as its value.
+#[derive(Debug, Clone)]
+struct Pick<T> {
+    value: T,
+    label: String,
+}
+
+impl<T: PartialEq> PartialEq for Pick<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+
+impl<T> std::fmt::Display for Pick<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
 }
 
 fn input<'a>(p: Palette, placeholder: &'a str, value: &'a str, on_input: fn(String) -> Message) -> El<'a> {
@@ -1025,28 +1047,261 @@ fn input<'a>(p: Palette, placeholder: &'a str, value: &'a str, on_input: fn(Stri
         .into()
 }
 
-fn iso_studio(app: &App, p: Palette) -> El<'_> {
+fn iso_category(lang: Language, category: groups::Category) -> &'static str {
+    t(
+        lang,
+        match category {
+            groups::Category::Apps => Msg::IsoCategoryApps,
+            groups::Category::System => Msg::IsoCategorySystem,
+            groups::Category::Privacy => Msg::IsoCategoryPrivacy,
+            groups::Category::Setup => Msg::IsoCategorySetup,
+            groups::Category::Servicing => Msg::IsoCategoryServicing,
+            groups::Category::Payload => Msg::IsoCategoryPayload,
+        },
+    )
+}
+
+/// One removal group: a tick, its name and what it does. Groups that stop
+/// updates carry a tag, and groups that can switch things off instead of
+/// deleting them get a chip for that.
+fn iso_group_row<'a>(app: &'a App, p: Palette, group: &'static groups::RemovalGroup, selected: &[&str]) -> El<'a> {
+    let lang = app.language;
+    let on = selected.contains(&group.id.as_str());
+    let (name, description) = groups::localized(&group.id, lang.tag());
+    let mut title = row![body(name, p.ink)].spacing(8).align_y(Alignment::Center);
+    if group.breaks_servicing {
+        title = title.push(badge(p, t(lang, Msg::IsoTagNoUpdates), p.amber));
+    }
+    let mut trailing = row![].spacing(8).align_y(Alignment::Center);
+    if group.disable_only && on {
+        let soft = app.iso.recipe.disable_only.contains(&group.id);
+        trailing = trailing.push(chip(p, t(lang, Msg::IsoDisableOnly).to_owned(), soft, Message::IsoDisableOnly(group.id.clone(), !soft)));
+    }
+    let toggle = Message::IsoGroup(group.id.clone(), !on);
+    press(
+        container(
+            row![
+                check(p, on, toggle.clone()),
+                column![title, caption(description, p.ink_tertiary)].spacing(1).width(Length::Fill),
+                trailing,
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding([8.0, ROW_INSET]),
+    )
+    .colors(Color { a: 0.04, ..p.ink }, p.selected)
+    .radius(0.0)
+    .on_press(toggle)
+    .into()
+}
+
+fn iso_source(app: &App, p: Palette) -> El<'_> {
     let iso = &app.iso;
+    let lang = app.language;
     let ready = app.job.is_none();
 
-    let source = container(
-        column![
-            row![
-                input(p, r"C:\Downloads\Win11.iso", &iso.path, Message::IsoPath),
-                button(p, t(app.language, Msg::Browse), Some(Icon::Folder), Tone::Secondary, Some(Message::IsoBrowse)),
-                button(p, t(app.language, Msg::Open), None, Tone::Primary, (ready && !iso.path.is_empty()).then_some(Message::IsoOpen)),
-            ]
-            .spacing(8),
-            row![
-                input(p, t(app.language, Msg::IsoDirectDownloadUrlPlaceholder), &iso.url, Message::IsoDownloadUrl),
-                input(p, t(app.language, Msg::IsoExpectedSha256Placeholder), &iso.hash, Message::IsoDownloadHash),
-                button(p, t(app.language, Msg::Download), Some(Icon::Download), Tone::Secondary, (ready && !iso.url.is_empty()).then_some(Message::IsoDownload)),
-            ]
-            .spacing(8),
+    let arch = |value: msdownload::Arch, label: &str| chip(p, label.to_owned(), iso.ms_arch == value, Message::IsoMsArch(value));
+    let mut microsoft = row![
+        arch(msdownload::Arch::X64, "x64"),
+        arch(msdownload::Arch::Arm64, "ARM64"),
+        button(p, t(lang, Msg::IsoMsFindLanguages), None, Tone::Secondary, ready.then_some(Message::IsoMsFetch)),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if let Some(release) = &iso.ms_release {
+        let options: Vec<Pick<String>> = release
+            .languages
+            .iter()
+            .map(|language| Pick { value: language.sku_id.clone(), label: language.localized.clone() })
+            .collect();
+        let chosen = iso.ms_language.as_ref().and_then(|sku| options.iter().find(|option| option.value == *sku).cloned());
+        microsoft = microsoft
+            .push(select(p, options, chosen, |pick: Pick<String>| Message::IsoMsLanguage(pick.value)))
+            .push(button(
+                p,
+                t(lang, Msg::Download),
+                Some(Icon::Download),
+                Tone::Primary,
+                (ready && iso.ms_language.is_some()).then_some(Message::IsoMsDownload),
+            ));
+    }
+
+    let open_label = if iso.opening { t(lang, Msg::IsoOpening) } else { t(lang, Msg::Open) };
+    let rows = column![
+        column![body(t(lang, Msg::IsoMsTitle), p.ink), caption(t(lang, Msg::IsoMsDetail), p.ink_tertiary)].spacing(1),
+        microsoft,
+        row![
+            input(p, r"C:\Downloads\Win11.iso", &iso.path, Message::IsoPath),
+            button(p, t(lang, Msg::Browse), Some(Icon::Folder), Tone::Secondary, Some(Message::IsoBrowse)),
+            button(p, open_label, None, Tone::Primary, (ready && !iso.opening && !iso.path.is_empty()).then_some(Message::IsoOpen)),
         ]
         .spacing(8),
+        row![
+            input(p, t(lang, Msg::IsoDirectDownloadUrlPlaceholder), &iso.url, Message::IsoDownloadUrl),
+            input(p, t(lang, Msg::IsoExpectedSha256Placeholder), &iso.hash, Message::IsoDownloadHash),
+            button(p, t(lang, Msg::Download), Some(Icon::Download), Tone::Secondary, (ready && !iso.url.is_empty()).then_some(Message::IsoDownload)),
+        ]
+        .spacing(8),
+    ]
+    .spacing(10);
+    group_titled(p, t(lang, Msg::IsoSourceTitle), vec![container(rows).padding(ROW_INSET).into()], ROW_INSET)
+}
+
+fn iso_mode(app: &App, p: Palette) -> El<'_> {
+    let lang = app.language;
+    let mode = app.iso.recipe.mode;
+    let mut cards = column![
+        choice(p, 1, t(lang, Msg::IsoModeLite), t(lang, Msg::IsoModeLiteDetail).to_owned(), mode == Mode::Lite, Message::IsoMode(Mode::Lite)),
+        choice(p, 2, t(lang, Msg::IsoModeCore), t(lang, Msg::IsoModeCoreDetail).to_owned(), mode == Mode::Core, Message::IsoMode(Mode::Core)),
+        choice(p, 3, t(lang, Msg::IsoModeCustom), t(lang, Msg::IsoModeCustomDetail).to_owned(), mode == Mode::Custom, Message::IsoMode(Mode::Custom)),
+    ]
+    .spacing(8);
+    if mode == Mode::Core {
+        cards = cards.push(caption(t(lang, Msg::IsoCoreWarning), p.amber));
+    }
+    column![section(t(lang, Msg::IsoModeTitle), p.ink_secondary), cards].spacing(8).into()
+}
+
+fn iso_groups(app: &App, p: Palette) -> El<'_> {
+    let lang = app.language;
+    let recipe = app.current_recipe();
+    let selected = recipe::selected_groups(&recipe);
+    let mut header = row![caption(
+        format_2(t(lang, Msg::IsoGroupsCount), &selected.len().to_string(), &groups::all().len().to_string()),
+        p.ink_secondary,
     )
-    .padding(ROW_INSET);
+    .width(Length::Fill)]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if app.iso.recipe.mode == Mode::Custom {
+        header = header
+            .push(caption(t(lang, Msg::IsoStartFrom), p.ink_tertiary))
+            .push(chip(p, t(lang, Msg::IsoStartNothing).to_owned(), false, Message::IsoStartFrom(IsoStart::Nothing)))
+            .push(chip(p, t(lang, Msg::IsoModeLite).to_owned(), false, Message::IsoStartFrom(IsoStart::Lite)))
+            .push(chip(p, t(lang, Msg::IsoModeCore).to_owned(), false, Message::IsoStartFrom(IsoStart::Core)));
+    }
+    let mut rows: Vec<El<'_>> = vec![container(header).padding([10.0, ROW_INSET]).into()];
+    let mut category = None;
+    for group in groups::all() {
+        if category != Some(group.category) {
+            category = Some(group.category);
+            rows.push(note_row(iso_category(lang, group.category), p.ink_secondary));
+        }
+        rows.push(iso_group_row(app, p, group, &selected));
+    }
+    group_titled(p, t(lang, Msg::IsoGroupsTitle), rows, ROW_INSET)
+}
+
+fn iso_options(app: &App, p: Palette) -> El<'_> {
+    let lang = app.language;
+    let options = &app.iso.recipe.options;
+    let compressions: Vec<Pick<Compression>> = [
+        (Compression::Recovery, Msg::IsoCompressionRecovery),
+        (Compression::Max, Msg::IsoCompressionMax),
+        (Compression::Fast, Msg::IsoCompressionFast),
+    ]
+    .into_iter()
+    .map(|(value, label)| Pick { value, label: t(lang, label).to_owned() })
+    .collect();
+    let chosen = compressions.iter().find(|pick| pick.value == app.iso.recipe.compression).cloned();
+    let rows = vec![
+        setting_row(
+            p,
+            t(lang, Msg::IsoCompression),
+            t(lang, Msg::IsoCompressionDetail),
+            select(p, compressions, chosen, |pick: Pick<Compression>| Message::IsoCompression(pick.value)),
+        ),
+        iso_option(p, t(lang, Msg::IsoTurbo), t(lang, Msg::IsoTurboDetail), IsoFlag::Turbo, options.turbo),
+        iso_option(p, t(lang, Msg::IsoCompact), t(lang, Msg::IsoCompactDetail), IsoFlag::CompactInstall, options.compact_installation),
+        iso_option(p, t(lang, Msg::IsoRedundant), t(lang, Msg::IsoRedundantDetail), IsoFlag::RemoveRedundant, options.remove_redundant_data),
+        iso_option(p, t(lang, Msg::IsoEnableNetfx), t(lang, Msg::IsoEnableNetfxDetail), IsoFlag::EnableNetfx3, options.enable_netfx3),
+        iso_option(p, t(lang, Msg::IsoOmitNetfx), t(lang, Msg::IsoOmitNetfxDetail), IsoFlag::OmitNetfx3, options.omit_netfx3_payload),
+        iso_option(p, t(lang, Msg::IsoShrinkBoot), t(lang, Msg::IsoShrinkBootDetail), IsoFlag::ShrinkBoot, options.shrink_boot_image),
+        iso_option(p, t(lang, Msg::IsoLocalAccount), t(lang, Msg::IsoLocalAccountDetail), IsoFlag::LocalAccount, options.prefer_local_account),
+        iso_option(p, t(lang, Msg::IsoDarkMode), t(lang, Msg::IsoDarkModeDetail), IsoFlag::DarkMode, options.dark_mode),
+        iso_option(p, t(lang, Msg::IsoPauseUpdates), t(lang, Msg::IsoPauseUpdatesDetail), IsoFlag::PauseUpdates, options.pause_updates_during_oobe),
+        iso_option(p, t(lang, Msg::IsoInjectDrivers), t(lang, Msg::IsoInjectDriversDetail), IsoFlag::InjectDrivers, options.inject_drivers),
+        iso_option(p, t(lang, Msg::IsoBundleApps), t(lang, Msg::IsoBundleAppsDetail), IsoFlag::BundleApps, options.bundle_apps),
+        setting_row(
+            p,
+            t(lang, Msg::IsoSizeLimit),
+            t(lang, Msg::IsoSizeLimitDetail),
+            container(input(p, "700", &app.iso.size_limit, Message::IsoSizeLimit)).width(90).into(),
+        ),
+    ];
+    group_titled(p, t(lang, Msg::IsoConfigurationTitle), rows, ROW_INSET)
+}
+
+fn iso_updates_and_recipe(app: &App, p: Palette) -> (El<'_>, El<'_>) {
+    let lang = app.language;
+    let ready = app.job.is_none();
+    let mut updates: Vec<El<'_>> = vec![setting_row(
+        p,
+        t(lang, Msg::IsoUpdatesTitle),
+        t(lang, Msg::IsoUpdatesDetail),
+        button(p, t(lang, Msg::IsoAddUpdates), Some(Icon::Folder), Tone::Secondary, Some(Message::IsoAddUpdates)),
+    )];
+    for (index, path) in app.iso.recipe.updates.iter().enumerate() {
+        let name = std::path::Path::new(path).file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
+        updates.push(list_row(p, None, name, path.as_str(), icon_button(p, Icon::Close, Message::IsoRemoveUpdate(index)), None));
+    }
+    let has_edition = app.iso.selected.is_some();
+    let recipe_rows = vec![
+        setting_row(
+            p,
+            t(lang, Msg::IsoRecipeTitle),
+            t(lang, Msg::IsoRecipeDetail),
+            row![
+                button(p, t(lang, Msg::IsoLoadRecipe), None, Tone::Secondary, Some(Message::IsoLoadRecipe)),
+                button(p, t(lang, Msg::IsoSaveRecipe), None, Tone::Secondary, Some(Message::IsoSaveRecipe)),
+            ]
+            .spacing(8)
+            .into(),
+        ),
+        setting_row(
+            p,
+            t(lang, Msg::IsoExportInventory),
+            t(lang, Msg::IsoExportInventoryDetail),
+            button(p, t(lang, Msg::IsoExportInventoryAction), None, Tone::Secondary, (ready && has_edition).then_some(Message::IsoExportInventory)),
+        ),
+    ];
+    (group(p, updates, ROW_INSET), group(p, recipe_rows, ROW_INSET))
+}
+
+/// A sentence about an earlier build in the work folder and what can be
+/// done with it.
+fn iso_resume(app: &App, p: Palette) -> Option<El<'_>> {
+    let lang = app.language;
+    let info = app.iso.resume.as_ref()?;
+    let ready = app.job.is_none();
+    let (text, mut actions): (String, Vec<(&str, Message)>) = if info.needs_recovery {
+        (t(lang, Msg::IsoResumeMounted).to_owned(), vec![(t(lang, Msg::IsoRecover), Message::IsoRecover)])
+    } else if info.status == windowcraft_iso::BuildStatus::SizeLimitExceeded {
+        let mb = |bytes: Option<u64>| (bytes.unwrap_or(0) / 1_000_000).to_string();
+        (
+            format_2(t(lang, Msg::IsoResumeTooLarge), &mb(info.oversized_bytes), &mb(info.size_limit_bytes)),
+            vec![(t(lang, Msg::IsoRemoveLimit), Message::IsoRemoveSizeLimit)],
+        )
+    } else if info.can_resume {
+        (
+            format_1(t(lang, Msg::IsoResumeStopped), &i18n::build_stage(lang, info.stage_reached)),
+            vec![(t(lang, Msg::IsoResume), Message::IsoResume), (t(lang, Msg::IsoRecover), Message::IsoRecover)],
+        )
+    } else {
+        return None;
+    };
+    if !ready {
+        actions.clear();
+    }
+    Some(banner(p, Icon::Alert, p.amber, text, actions))
+}
+
+fn iso_studio(app: &App, p: Palette) -> El<'_> {
+    let iso = &app.iso;
+    let lang = app.language;
+    let ready = app.job.is_none();
 
     let editions: Vec<El<'_>> = iso
         .images
@@ -1057,41 +1312,32 @@ fn iso_studio(app: &App, p: Palette) -> El<'_> {
                 p,
                 Some(check(p, active, Message::IsoEdition(image.index))),
                 image.name.as_str(),
-                format_3(t(app.language, Msg::IsoEditionFormat), &image.index.to_string(), &image.architecture, &image.build),
+                format_3(t(lang, Msg::IsoEditionFormat), &image.index.to_string(), &image.architecture, &image.build),
                 space().width(0).into(),
                 Some(Message::IsoEdition(image.index)),
             )
         })
         .collect();
 
-    let options = vec![
-        iso_option(p, t(app.language, Msg::IsoBypassHardware), t(app.language, Msg::IsoBypassHardwareDetail), IsoFlag::Bypass, iso.options.bypass_requirements),
-        iso_option(p, t(app.language, Msg::IsoLocalAccount), t(app.language, Msg::IsoLocalAccountDetail), IsoFlag::LocalAccount, iso.options.local_account),
-        iso_option(p, t(app.language, Msg::IsoDarkMode), t(app.language, Msg::IsoDarkModeDetail), IsoFlag::DarkMode, iso.options.dark_mode),
-        iso_option(p, t(app.language, Msg::IsoDisableEncryption), t(app.language, Msg::IsoDisableEncryptionDetail), IsoFlag::NoEncryption, iso.options.disable_device_encryption),
-        iso_option(p, t(app.language, Msg::IsoPauseUpdates), t(app.language, Msg::IsoPauseUpdatesDetail), IsoFlag::PauseUpdates, iso.options.pause_updates_during_oobe),
-        iso_option(p, t(app.language, Msg::IsoInjectDrivers), t(app.language, Msg::IsoInjectDriversDetail), IsoFlag::InjectDrivers, iso.inject_drivers),
-        iso_option(p, t(app.language, Msg::IsoBundleApps), t(app.language, Msg::IsoBundleAppsDetail), IsoFlag::BundleApps, iso.bundle_apps),
-    ];
-
-    let configured = !iso.images.is_empty();
+    let configured = iso.selected.is_some();
     let mut export_rows: Vec<El<'_>> = vec![
         container(
             row![
                 input(p, r"C:\Output\Windows11.iso", &iso.output, Message::IsoOutput),
-                button(p, t(app.language, Msg::Browse), Some(Icon::Folder), Tone::Secondary, Some(Message::IsoBrowseOutput)),
-                button(p, t(app.language, Msg::IsoBuildIso), Some(Icon::Disc), Tone::Primary, (ready && configured && !iso.output.is_empty()).then_some(Message::IsoBuild)),
+                button(p, t(lang, Msg::Browse), Some(Icon::Folder), Tone::Secondary, Some(Message::IsoBrowseOutput)),
+                button(p, t(lang, Msg::IsoBuildIso), Some(Icon::Disc), Tone::Primary, (ready && configured && !iso.output.is_empty()).then_some(Message::IsoBuild)),
             ]
             .spacing(8),
         )
         .padding(ROW_INSET)
         .into(),
+        iso_option(p, t(lang, Msg::IsoKeepWork), t(lang, Msg::IsoKeepWorkDetail), IsoFlag::KeepWork, iso.keep_work),
         list_row(
             p,
             None,
-            t(app.language, Msg::IsoWriteToUsbDrive),
-            t(app.language, Msg::IsoUsbPartitionDetail),
-            button(p, t(app.language, Msg::IsoFindDrives), None, Tone::Secondary, Some(Message::IsoRefreshDisks)),
+            t(lang, Msg::IsoWriteToUsbDrive),
+            t(lang, Msg::IsoUsbPartitionDetail),
+            button(p, t(lang, Msg::IsoFindDrives), None, Tone::Secondary, Some(Message::IsoRefreshDisks)),
             None,
         ),
     ];
@@ -1100,18 +1346,28 @@ fn iso_studio(app: &App, p: Palette) -> El<'_> {
             p,
             None,
             disk.model.as_str(),
-            format_3(t(app.language, Msg::IsoDiskFormat), &disk.number.to_string(), &(disk.bytes >> 30).to_string(), &i18n::bus_type(app.language, disk.bus)),
-            button(p, t(app.language, Msg::IsoEraseAndWrite), Some(Icon::Alert), Tone::Destructive, (ready && configured).then_some(Message::IsoWriteUsb(disk.number))),
+            format_3(t(lang, Msg::IsoDiskFormat), &disk.number.to_string(), &(disk.bytes >> 30).to_string(), &i18n::bus_type(lang, disk.bus)),
+            button(p, t(lang, Msg::IsoEraseAndWrite), Some(Icon::Alert), Tone::Destructive, (ready && configured).then_some(Message::IsoWriteUsb(disk.number))),
             None,
         ));
     }
 
-    let mut sections = column![group_titled(p, t(app.language, Msg::IsoSourceTitle), vec![source.into()], ROW_INSET)].spacing(16);
-    if !editions.is_empty() {
-        sections = sections.push(group_titled(p, t(app.language, Msg::IsoEditionTitle), editions, 41.0));
+    let mut sections = column![].spacing(16);
+    if let Some(resume) = iso_resume(app, p) {
+        sections = sections.push(resume);
     }
-    sections = sections.push(group_titled(p, t(app.language, Msg::IsoConfigurationTitle), options, ROW_INSET));
-    sections = sections.push(group_titled(p, t(app.language, Msg::IsoExportTitle), export_rows, ROW_INSET));
+    sections = sections.push(iso_source(app, p));
+    if !editions.is_empty() {
+        sections = sections.push(group_titled(p, t(lang, Msg::IsoEditionTitle), editions, 41.0));
+    }
+    let (updates, recipe_group) = iso_updates_and_recipe(app, p);
+    sections = sections
+        .push(iso_mode(app, p))
+        .push(iso_groups(app, p))
+        .push(iso_options(app, p))
+        .push(updates)
+        .push(recipe_group)
+        .push(group_titled(p, t(lang, Msg::IsoExportTitle), export_rows, ROW_INSET));
     scroll_area(p, sections)
 }
 
@@ -2014,6 +2270,16 @@ fn confirm_dialog(app: &App, p: Palette) -> El<'_> {
             format_1(t(app.language, Msg::ConfirmEraseDiskTitle), &number.to_string()),
             format_1(t(app.language, Msg::ConfirmEraseDiskDetail), &disk.model),
             t(app.language, Msg::ConfirmEraseDiskAction),
+        ),
+        Some(Confirm::IsoRecover) => (
+            t(app.language, Msg::ConfirmIsoRecoverTitle).to_owned(),
+            t(app.language, Msg::ConfirmIsoRecoverDetail).to_owned(),
+            t(app.language, Msg::ConfirmIsoRecoverAction),
+        ),
+        Some(Confirm::IsoBreaksServicing(_)) => (
+            t(app.language, Msg::ConfirmIsoBreaksTitle).to_owned(),
+            t(app.language, Msg::ConfirmIsoBreaksDetail).to_owned(),
+            t(app.language, Msg::ConfirmIsoBreaksAction),
         ),
         Some(Confirm::IrreversibleTweak(id)) => (
             t(app.language, Msg::ConfirmIrreversibleTweakTitle).to_owned(),

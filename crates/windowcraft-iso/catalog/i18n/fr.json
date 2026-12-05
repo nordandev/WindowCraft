@@ -1,0 +1,232 @@
+{
+ "groups": {
+  "copilot": {
+   "name": "Copilot",
+   "description": "Supprime l'application Copilot et désactive Copilot et la barre latérale d'Edge par stratégie."
+  },
+  "outlook-new": {
+   "name": "Nouvel Outlook",
+   "description": "Supprime la nouvelle application Outlook et empêche Windows Update de la réinstaller."
+  },
+  "teams": {
+   "name": "Microsoft Teams",
+   "description": "Supprime Teams, bloque son installation silencieuse et masque l'icône Conversation."
+  },
+  "dev-home": {
+   "name": "Dev Home",
+   "description": "Supprime Dev Home et empêche Windows Update de le réinstaller."
+  },
+  "cortana": {
+   "name": "Cortana",
+   "description": "Supprime l'application Cortana."
+  },
+  "clipchamp": {
+   "name": "Clipchamp",
+   "description": "Supprime l'éditeur vidéo Clipchamp."
+  },
+  "bing-apps": {
+   "name": "Bing Actualités, Météo et Recherche",
+   "description": "Supprime les applications Actualités, Météo et Recherche Bing."
+  },
+  "solitaire": {
+   "name": "Solitaire Collection",
+   "description": "Supprime Microsoft Solitaire Collection."
+  },
+  "office-hub": {
+   "name": "Application Microsoft 365",
+   "description": "Supprime l'application Microsoft 365, appelée Office auparavant."
+  },
+  "onenote": {
+   "name": "OneNote",
+   "description": "Supprime l'application OneNote fournie avec Windows."
+  },
+  "power-automate": {
+   "name": "Power Automate",
+   "description": "Supprime Power Automate Desktop."
+  },
+  "todo": {
+   "name": "Microsoft To Do",
+   "description": "Supprime l'application To Do."
+  },
+  "people": {
+   "name": "Contacts",
+   "description": "Supprime l'application Contacts."
+  },
+  "alarms": {
+   "name": "Horloge",
+   "description": "Supprime l'application Horloge avec ses alarmes et minuteurs."
+  },
+  "mail-calendar": {
+   "name": "Courrier et Calendrier",
+   "description": "Supprime les anciennes applications Courrier et Calendrier."
+  },
+  "feedback-hub": {
+   "name": "Hub de commentaires",
+   "description": "Supprime le Hub de commentaires."
+  },
+  "maps": {
+   "name": "Cartes",
+   "description": "Supprime l'application Cartes."
+  },
+  "sound-recorder": {
+   "name": "Enregistreur audio",
+   "description": "Supprime l'Enregistreur audio."
+  },
+  "phone-link": {
+   "name": "Mobile connecté",
+   "description": "Supprime Mobile connecté et le service qui relie les téléphones."
+  },
+  "media-apps": {
+   "name": "Lecteur multimédia et Films et TV",
+   "description": "Supprime le Lecteur multimédia et Films et TV. Les vidéos et la musique s'ouvrent alors dans un programme que vous installez."
+  },
+  "quick-assist": {
+   "name": "Assistance rapide",
+   "description": "Supprime l'Assistance rapide."
+  },
+  "family": {
+   "name": "Microsoft Family",
+   "description": "Supprime l'application Family Safety."
+  },
+  "skype": {
+   "name": "Skype",
+   "description": "Supprime Skype."
+  },
+  "sticky-notes": {
+   "name": "Pense-bêtes",
+   "description": "Supprime les Pense-bêtes."
+  },
+  "mixed-reality": {
+   "name": "Visionneuse 3D et réalité mixte",
+   "description": "Supprime la Visionneuse 3D et le Portail de réalité mixte."
+  },
+  "wallet": {
+   "name": "Portefeuille",
+   "description": "Supprime l'application Portefeuille."
+  },
+  "get-help": {
+   "name": "Obtenir de l'aide et Astuces",
+   "description": "Supprime Obtenir de l'aide, Astuces et l'application d'accueil de Démarrer."
+  },
+  "oem-extras": {
+   "name": "Ajouts des fabricants",
+   "description": "Supprime les applications Intel et Dolby présentes dans certaines images."
+  },
+  "xbox": {
+   "name": "Applications Xbox",
+   "description": "Supprime l'application Xbox et la Game Bar. La connexion Xbox reste, les applications peuvent revenir depuis le Store."
+  },
+  "terminal": {
+   "name": "Terminal Windows",
+   "description": "Supprime Terminal Windows. L'invite de commandes et PowerShell fonctionnent toujours."
+  },
+  "paint": {
+   "name": "Paint",
+   "description": "Supprime Paint. Il peut revenir depuis le Store."
+  },
+  "camera": {
+   "name": "Caméra",
+   "description": "Supprime l'application Caméra."
+  },
+  "edge": {
+   "name": "Microsoft Edge",
+   "description": "Efface le navigateur Edge et Edge Update. Après l'installation, installez un autre navigateur avec winget ou le Store."
+  },
+  "webview2": {
+   "name": "Edge WebView2",
+   "description": "Efface WebView2. Les widgets et les applications qui l'utilisent ne fonctionnent plus."
+  },
+  "onedrive": {
+   "name": "Installation de OneDrive",
+   "description": "Efface le programme d'installation de OneDrive et désactive la synchronisation OneDrive par stratégie."
+  },
+  "recall": {
+   "name": "Recall",
+   "description": "Désactive la fonction Recall et la bloque par stratégie."
+  },
+  "telemetry": {
+   "name": "Télémétrie",
+   "description": "Réduit les données de diagnostic au minimum et désactive l'identifiant de publicité et les données de saisie."
+  },
+  "telemetry-tasks": {
+   "name": "Tâches de télémétrie",
+   "description": "Efface les tâches planifiées qui collectent des données de compatibilité et d'utilisation."
+  },
+  "ads-and-suggestions": {
+   "name": "Publicités et suggestions",
+   "description": "Arrête les applications suggérées, les astuces et les installations silencieuses dans Démarrer et Paramètres."
+  },
+  "clean-start-pins": {
+   "name": "Menu Démarrer vide",
+   "description": "Le menu Démarrer commence sans application épinglée."
+  },
+  "app-reinstall-block": {
+   "name": "Bloquer les réinstallations",
+   "description": "Windows Update n'installe ni le nouvel Outlook ni Dev Home après l'installation."
+  },
+  "bypass-requirements": {
+   "name": "Ignorer les vérifications matérielles",
+   "description": "L'installation ignore les vérifications du TPM 2.0, du Secure Boot, du processeur, de la RAM et du disque. Le processeur doit toujours gérer SSE4.2 et POPCNT."
+  },
+  "reserved-storage-off": {
+   "name": "Sans stockage réservé",
+   "description": "Windows ne garde pas environ 7 Go pour les mises à jour."
+  },
+  "no-device-encryption": {
+   "name": "Sans chiffrement automatique",
+   "description": "Windows n'active pas seul le chiffrement de l'appareil BitLocker."
+  },
+  "local-account": {
+   "name": "Compte local",
+   "description": "L'installation permet de créer un compte local sans Internet."
+  },
+  "component-reset": {
+   "name": "Réinitialiser le magasin de composants",
+   "description": "Nettoie le magasin de composants avec /ResetBase. Les mises à jour installées ne peuvent plus être désinstallées."
+  },
+  "winre": {
+   "name": "Supprimer l'environnement de récupération",
+   "description": "Vide winre.wim. La réinitialisation du PC et la réparation du démarrage ne fonctionnent plus."
+  },
+  "windows-update": {
+   "name": "Désactiver Windows Update",
+   "description": "Arrête les services de mise à jour et dirige Windows Update vers localhost."
+  },
+  "defender": {
+   "name": "Désactiver Microsoft Defender",
+   "description": "Arrête les services de Defender et supprime son paquet. Le système n'a plus d'antivirus."
+  },
+  "winsxs-trim": {
+   "name": "Réduire WinSxS",
+   "description": "Ne garde que les dossiers WinSxS nécessaires au démarrage. Le système ne peut plus être maintenu ensuite."
+  },
+  "core-packages": {
+   "name": "Paquets facultatifs",
+   "description": "Supprime le mode Internet Explorer, Windows Media Player, WordPad, l'Enregistreur d'actions et les paquets d'écriture manuscrite, de voix et d'OCR."
+  },
+  "remove-wow64": {
+   "name": "Programmes 32 bits",
+   "description": "Efface SysWOW64. Les programmes 32 bits et beaucoup d'installateurs ne fonctionnent plus."
+  },
+  "remove-desktop-netfx": {
+   "name": ".NET Framework",
+   "description": "Efface le dossier .NET Framework. Windows PowerShell 5.1 et les programmes .NET Framework ne fonctionnent plus."
+  },
+  "remove-ime-files": {
+   "name": "Éditeurs de méthode d'entrée",
+   "description": "Efface les fichiers IME. La saisie en chinois, japonais et coréen ne fonctionne plus."
+  },
+  "remove-speech-files": {
+   "name": "Voix et OCR",
+   "description": "Efface les fichiers de reconnaissance vocale, de voix et de texte. Les voix du Narrateur ne fonctionnent plus."
+  },
+  "remove-print-drivers": {
+   "name": "Impression",
+   "description": "Efface les pilotes d'imprimante et arrête le spouleur. L'impression, même en PDF, ne fonctionne plus."
+  },
+  "remove-extra-media": {
+   "name": "Fonds d'écran, sons et Aide",
+   "description": "Efface les fonds d'écran, les images de l'écran de verrouillage, les sons système et les fichiers d'aide."
+  }
+ }
+}

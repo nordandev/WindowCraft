@@ -1,0 +1,232 @@
+{
+ "groups": {
+  "copilot": {
+   "name": "Copilot",
+   "description": "Quita la aplicación Copilot y desactiva Copilot y la barra lateral de Edge por directiva."
+  },
+  "outlook-new": {
+   "name": "Nuevo Outlook",
+   "description": "Quita la nueva aplicación Outlook e impide que Windows Update la vuelva a instalar."
+  },
+  "teams": {
+   "name": "Microsoft Teams",
+   "description": "Quita Teams, bloquea su instalación silenciosa y oculta el icono de Chat."
+  },
+  "dev-home": {
+   "name": "Dev Home",
+   "description": "Quita Dev Home e impide que Windows Update lo vuelva a instalar."
+  },
+  "cortana": {
+   "name": "Cortana",
+   "description": "Quita la aplicación Cortana."
+  },
+  "clipchamp": {
+   "name": "Clipchamp",
+   "description": "Quita el editor de vídeo Clipchamp."
+  },
+  "bing-apps": {
+   "name": "Bing Noticias, Tiempo y Búsqueda",
+   "description": "Quita las aplicaciones Noticias, Tiempo y Búsqueda de Bing."
+  },
+  "solitaire": {
+   "name": "Solitaire Collection",
+   "description": "Quita Microsoft Solitaire Collection."
+  },
+  "office-hub": {
+   "name": "Aplicación Microsoft 365",
+   "description": "Quita la aplicación Microsoft 365, que antes se llamaba Office."
+  },
+  "onenote": {
+   "name": "OneNote",
+   "description": "Quita la aplicación OneNote incluida con Windows."
+  },
+  "power-automate": {
+   "name": "Power Automate",
+   "description": "Quita Power Automate Desktop."
+  },
+  "todo": {
+   "name": "Microsoft To Do",
+   "description": "Quita la aplicación To Do."
+  },
+  "people": {
+   "name": "Contactos",
+   "description": "Quita la aplicación Contactos."
+  },
+  "alarms": {
+   "name": "Reloj",
+   "description": "Quita la aplicación Reloj con sus alarmas y temporizadores."
+  },
+  "mail-calendar": {
+   "name": "Correo y Calendario",
+   "description": "Quita las antiguas aplicaciones Correo y Calendario."
+  },
+  "feedback-hub": {
+   "name": "Centro de opiniones",
+   "description": "Quita el Centro de opiniones."
+  },
+  "maps": {
+   "name": "Mapas",
+   "description": "Quita la aplicación Mapas."
+  },
+  "sound-recorder": {
+   "name": "Grabadora de sonidos",
+   "description": "Quita la Grabadora de sonidos."
+  },
+  "phone-link": {
+   "name": "Vínculo móvil",
+   "description": "Quita Vínculo móvil y el servicio que conecta teléfonos."
+  },
+  "media-apps": {
+   "name": "Reproductor multimedia y Películas y TV",
+   "description": "Quita el Reproductor multimedia y Películas y TV. Los vídeos y la música se abren entonces con un programa que instales."
+  },
+  "quick-assist": {
+   "name": "Asistencia rápida",
+   "description": "Quita la Asistencia rápida."
+  },
+  "family": {
+   "name": "Microsoft Family",
+   "description": "Quita la aplicación Family Safety."
+  },
+  "skype": {
+   "name": "Skype",
+   "description": "Quita Skype."
+  },
+  "sticky-notes": {
+   "name": "Notas rápidas",
+   "description": "Quita Notas rápidas."
+  },
+  "mixed-reality": {
+   "name": "Visor 3D y realidad mixta",
+   "description": "Quita el Visor 3D y el Portal de realidad mixta."
+  },
+  "wallet": {
+   "name": "Cartera",
+   "description": "Quita la aplicación Cartera."
+  },
+  "get-help": {
+   "name": "Obtener ayuda y Consejos",
+   "description": "Quita Obtener ayuda, Consejos y la aplicación de bienvenida de Inicio."
+  },
+  "oem-extras": {
+   "name": "Extras del fabricante",
+   "description": "Quita las aplicaciones de Intel y Dolby que traen algunas imágenes."
+  },
+  "xbox": {
+   "name": "Aplicaciones de Xbox",
+   "description": "Quita la aplicación Xbox y Game Bar. El inicio de sesión de Xbox se queda, así que las aplicaciones pueden volver desde la Store."
+  },
+  "terminal": {
+   "name": "Terminal Windows",
+   "description": "Quita Terminal Windows. El símbolo del sistema y PowerShell siguen funcionando."
+  },
+  "paint": {
+   "name": "Paint",
+   "description": "Quita Paint. Puede volver desde la Store."
+  },
+  "camera": {
+   "name": "Cámara",
+   "description": "Quita la aplicación Cámara."
+  },
+  "edge": {
+   "name": "Microsoft Edge",
+   "description": "Borra el navegador Edge y Edge Update. Tras la instalación, instala otro navegador con winget o la Store."
+  },
+  "webview2": {
+   "name": "Edge WebView2",
+   "description": "Borra WebView2. Los widgets y las aplicaciones que lo usan dejan de funcionar."
+  },
+  "onedrive": {
+   "name": "Instalador de OneDrive",
+   "description": "Borra el instalador de OneDrive y desactiva la sincronización de OneDrive por directiva."
+  },
+  "recall": {
+   "name": "Recall",
+   "description": "Desactiva la función Recall y la bloquea por directiva."
+  },
+  "telemetry": {
+   "name": "Telemetría",
+   "description": "Reduce los datos de diagnóstico al mínimo y desactiva el identificador de publicidad y los datos de escritura."
+  },
+  "telemetry-tasks": {
+   "name": "Tareas de telemetría",
+   "description": "Borra tareas programadas que recogen datos de compatibilidad y uso."
+  },
+  "ads-and-suggestions": {
+   "name": "Anuncios y sugerencias",
+   "description": "Detiene aplicaciones sugeridas, consejos e instalaciones silenciosas en Inicio y Configuración."
+  },
+  "clean-start-pins": {
+   "name": "Menú Inicio vacío",
+   "description": "El menú Inicio empieza sin aplicaciones ancladas."
+  },
+  "app-reinstall-block": {
+   "name": "Bloquear reinstalaciones",
+   "description": "Windows Update no instala el nuevo Outlook ni Dev Home después de la instalación."
+  },
+  "bypass-requirements": {
+   "name": "Omitir comprobaciones de hardware",
+   "description": "El programa de instalación omite las comprobaciones de TPM 2.0, Secure Boot, CPU, RAM y disco. La CPU sigue necesitando SSE4.2 y POPCNT."
+  },
+  "reserved-storage-off": {
+   "name": "Sin almacenamiento reservado",
+   "description": "Windows no aparta unos 7 GB para las actualizaciones."
+  },
+  "no-device-encryption": {
+   "name": "Sin cifrado automático",
+   "description": "Windows no activa por sí solo el cifrado de dispositivo BitLocker."
+  },
+  "local-account": {
+   "name": "Cuenta local",
+   "description": "El programa de instalación permite crear una cuenta local sin internet."
+  },
+  "component-reset": {
+   "name": "Restablecer el almacén de componentes",
+   "description": "Limpia el almacén de componentes con /ResetBase. Las actualizaciones instaladas ya no se pueden desinstalar."
+  },
+  "winre": {
+   "name": "Quitar el entorno de recuperación",
+   "description": "Vacía winre.wim. Restablecer este PC y la reparación de inicio dejan de funcionar."
+  },
+  "windows-update": {
+   "name": "Desactivar Windows Update",
+   "description": "Detiene los servicios de actualización y dirige Windows Update a localhost."
+  },
+  "defender": {
+   "name": "Desactivar Microsoft Defender",
+   "description": "Detiene los servicios de Defender y quita su paquete. El sistema se queda sin antivirus."
+  },
+  "winsxs-trim": {
+   "name": "Recortar WinSxS",
+   "description": "Deja solo las carpetas de WinSxS que Windows necesita para arrancar. Después el sistema no admite mantenimiento."
+  },
+  "core-packages": {
+   "name": "Paquetes opcionales",
+   "description": "Quita el modo Internet Explorer, Windows Media Player, WordPad, la Grabación de acciones de usuario y los paquetes de escritura a mano, voz y OCR."
+  },
+  "remove-wow64": {
+   "name": "Programas de 32 bits",
+   "description": "Borra SysWOW64. Los programas de 32 bits y muchos instaladores dejan de funcionar."
+  },
+  "remove-desktop-netfx": {
+   "name": ".NET Framework",
+   "description": "Borra la carpeta de .NET Framework. Windows PowerShell 5.1 y los programas de .NET Framework dejan de funcionar."
+  },
+  "remove-ime-files": {
+   "name": "Editores de método de entrada",
+   "description": "Borra los archivos IME. Escribir en chino, japonés y coreano deja de funcionar."
+  },
+  "remove-speech-files": {
+   "name": "Voz y OCR",
+   "description": "Borra archivos de reconocimiento de voz y texto y de voces. Las voces del Narrador dejan de funcionar."
+  },
+  "remove-print-drivers": {
+   "name": "Impresión",
+   "description": "Borra los controladores de impresora y detiene la cola de impresión. Imprimir, también a PDF, deja de funcionar."
+  },
+  "remove-extra-media": {
+   "name": "Fondos, sonidos y Ayuda",
+   "description": "Borra fondos de pantalla, imágenes de la pantalla de bloqueo, sonidos del sistema y archivos de Ayuda."
+  }
+ }
+}

@@ -1,0 +1,1141 @@
+[
+  {
+    "id": "copilot",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.Copilot",
+      "Microsoft.Windows.Copilot"
+    ],
+    "registry": [
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\WindowsCopilot",
+        "name": "TurnOffWindowsCopilot",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Policies\\Microsoft\\Windows\\WindowsCopilot",
+        "name": "TurnOffWindowsCopilot",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Edge",
+        "name": "HubsSidebarEnabled",
+        "kind": "dword",
+        "value": 0
+      }
+    ]
+  },
+  {
+    "id": "outlook-new",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.OutlookForWindows"
+    ],
+    "requires": [
+      "app-reinstall-block"
+    ]
+  },
+  {
+    "id": "teams",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "MSTeams",
+      "MicrosoftTeams",
+      "Microsoft.Windows.Teams"
+    ],
+    "registry": [
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Teams",
+        "name": "DisableInstallation",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\Windows Chat",
+        "name": "ChatIcon",
+        "kind": "dword",
+        "value": 3
+      }
+    ]
+  },
+  {
+    "id": "dev-home",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.Windows.DevHome"
+    ],
+    "requires": [
+      "app-reinstall-block"
+    ]
+  },
+  {
+    "id": "cortana",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.549981C3F5F10"
+    ]
+  },
+  {
+    "id": "clipchamp",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Clipchamp.Clipchamp"
+    ]
+  },
+  {
+    "id": "bing-apps",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.BingNews",
+      "Microsoft.BingWeather",
+      "Microsoft.BingSearch"
+    ]
+  },
+  {
+    "id": "solitaire",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.MicrosoftSolitaireCollection"
+    ]
+  },
+  {
+    "id": "office-hub",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.MicrosoftOfficeHub"
+    ]
+  },
+  {
+    "id": "onenote",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.Office.OneNote"
+    ]
+  },
+  {
+    "id": "power-automate",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.PowerAutomateDesktop"
+    ]
+  },
+  {
+    "id": "todo",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.Todos"
+    ]
+  },
+  {
+    "id": "people",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.People"
+    ]
+  },
+  {
+    "id": "alarms",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.WindowsAlarms"
+    ]
+  },
+  {
+    "id": "mail-calendar",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "microsoft.windowscommunicationsapps"
+    ]
+  },
+  {
+    "id": "feedback-hub",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.WindowsFeedbackHub"
+    ]
+  },
+  {
+    "id": "maps",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.WindowsMaps"
+    ]
+  },
+  {
+    "id": "sound-recorder",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.WindowsSoundRecorder"
+    ]
+  },
+  {
+    "id": "phone-link",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.YourPhone",
+      "MicrosoftWindows.CrossDevice"
+    ]
+  },
+  {
+    "id": "media-apps",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.ZuneMusic",
+      "Microsoft.ZuneVideo"
+    ]
+  },
+  {
+    "id": "quick-assist",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "MicrosoftCorporationII.QuickAssist"
+    ]
+  },
+  {
+    "id": "family",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "MicrosoftCorporationII.MicrosoftFamily"
+    ]
+  },
+  {
+    "id": "skype",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.SkypeApp"
+    ]
+  },
+  {
+    "id": "sticky-notes",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.MicrosoftStickyNotes"
+    ]
+  },
+  {
+    "id": "mixed-reality",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.Microsoft3DViewer",
+      "Microsoft.MixedReality.Portal"
+    ]
+  },
+  {
+    "id": "wallet",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.Wallet"
+    ]
+  },
+  {
+    "id": "get-help",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.GetHelp",
+      "Microsoft.Getstarted",
+      "Microsoft.StartExperiencesApp"
+    ]
+  },
+  {
+    "id": "oem-extras",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "AppUp.IntelManagementandSecurityStatus",
+      "DolbyLaboratories.DolbyAccess",
+      "DolbyLaboratories.DolbyDigitalPlusDecoderOEM"
+    ]
+  },
+  {
+    "id": "xbox",
+    "category": "apps",
+    "modes": ["lite", "core"],
+    "appx": [
+      "Microsoft.GamingApp",
+      "Microsoft.XboxApp",
+      "Microsoft.Xbox.TCUI",
+      "Microsoft.XboxGameOverlay",
+      "Microsoft.XboxGamingOverlay",
+      "Microsoft.XboxSpeechToTextOverlay"
+    ],
+    "notes": "Keeps Microsoft.XboxIdentityProvider so Xbox sign-in can be restored later."
+  },
+  {
+    "id": "terminal",
+    "category": "apps",
+    "modes": [],
+    "appx": [
+      "Microsoft.WindowsTerminal"
+    ]
+  },
+  {
+    "id": "paint",
+    "category": "apps",
+    "modes": [],
+    "appx": [
+      "Microsoft.Paint",
+      "Microsoft.MSPaint"
+    ]
+  },
+  {
+    "id": "camera",
+    "category": "apps",
+    "modes": [],
+    "appx": [
+      "Microsoft.WindowsCamera"
+    ]
+  },
+  {
+    "id": "edge",
+    "category": "system",
+    "modes": ["lite", "core"],
+    "paths": [
+      "Program Files (x86)\\Microsoft\\Edge",
+      "Program Files (x86)\\Microsoft\\EdgeUpdate",
+      "Program Files (x86)\\Microsoft\\EdgeCore"
+    ],
+    "registry": [
+      {
+        "op": "delete_key",
+        "hive": "software",
+        "path": "WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Microsoft Edge"
+      },
+      {
+        "op": "delete_key",
+        "hive": "software",
+        "path": "WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Microsoft Edge Update"
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\EdgeUpdate",
+        "name": "CreateDesktopShortcutDefault",
+        "kind": "dword",
+        "value": 0
+      }
+    ]
+  },
+  {
+    "id": "webview2",
+    "category": "system",
+    "modes": [],
+    "paths": [
+      "Windows\\System32\\Microsoft-Edge-Webview"
+    ],
+    "notes": "Removing WebView2 breaks Widgets and apps that open microsoft-edge: links."
+  },
+  {
+    "id": "onedrive",
+    "category": "system",
+    "modes": ["lite", "core"],
+    "paths": [
+      "Windows\\System32\\OneDriveSetup.exe",
+      "Windows\\SysWOW64\\OneDriveSetup.exe"
+    ],
+    "registry": [
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\OneDrive",
+        "name": "DisableFileSyncNGSC",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "delete_value",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+        "name": "OneDriveSetup"
+      }
+    ],
+    "notes": "Windows\\SysWOW64\\OneDriveSetup.exe is absent on ARM64 images and is skipped when missing."
+  },
+  {
+    "id": "recall",
+    "category": "system",
+    "modes": ["lite", "core"],
+    "disable_only": true,
+    "features": [
+      "Recall"
+    ],
+    "registry": [
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\WindowsAI",
+        "name": "DisableAIDataAnalysis",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\WindowsAI",
+        "name": "AllowRecallEnablement",
+        "kind": "dword",
+        "value": 0
+      }
+    ]
+  },
+  {
+    "id": "telemetry",
+    "category": "privacy",
+    "modes": ["lite", "core"],
+    "services": [
+      "dmwappushservice"
+    ],
+    "registry": [
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\DataCollection",
+        "name": "AllowTelemetry",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Microsoft\\Windows\\CurrentVersion\\Policies\\DataCollection",
+        "name": "AllowTelemetry",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo",
+        "name": "Enabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\Privacy",
+        "name": "TailoredExperiencesWithDiagnosticDataEnabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\InputPersonalization",
+        "name": "RestrictImplicitInkCollection",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\InputPersonalization",
+        "name": "RestrictImplicitTextCollection",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy",
+        "name": "HasAccepted",
+        "kind": "dword",
+        "value": 0
+      }
+    ]
+  },
+  {
+    "id": "telemetry-tasks",
+    "category": "privacy",
+    "modes": ["lite", "core"],
+    "tasks": [
+      "Microsoft\\Windows\\Application Experience\\Microsoft Compatibility Appraiser",
+      "Microsoft\\Windows\\Application Experience\\ProgramDataUpdater",
+      "Microsoft\\Windows\\Customer Experience Improvement Program",
+      "Microsoft\\Windows\\Chkdsk\\Proxy",
+      "Microsoft\\Windows\\Windows Error Reporting\\QueueReporting"
+    ]
+  },
+  {
+    "id": "ads-and-suggestions",
+    "category": "privacy",
+    "modes": ["lite", "core"],
+    "registry": [
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "OemPreInstalledAppsEnabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "PreInstalledAppsEnabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SilentInstalledAppsEnabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SoftLandingEnabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "ContentDeliveryAllowed",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "FeatureManagementEnabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "PreInstalledAppsEverEnabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SubscribedContentEnabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SubscribedContent-310093Enabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SubscribedContent-338387Enabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SubscribedContent-338388Enabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SubscribedContent-338389Enabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SubscribedContent-338393Enabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SubscribedContent-353694Enabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SubscribedContent-353696Enabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SystemPaneSuggestionsEnabled",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "delete_key",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager\\Subscriptions"
+      },
+      {
+        "op": "delete_key",
+        "hive": "nt-user",
+        "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager\\SuggestedApps"
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\CloudContent",
+        "name": "DisableWindowsConsumerFeatures",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\CloudContent",
+        "name": "DisableConsumerAccountStateContent",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\CloudContent",
+        "name": "DisableCloudOptimizedContent",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\PushToInstall",
+        "name": "DisablePushToInstall",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\MRT",
+        "name": "DontOfferThroughWUAU",
+        "kind": "dword",
+        "value": 1
+      }
+    ]
+  },
+  {
+    "id": "clean-start-pins",
+    "category": "privacy",
+    "modes": ["lite", "core"],
+    "registry": [
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Microsoft\\PolicyManager\\current\\device\\Start",
+        "name": "ConfigureStartPins",
+        "kind": "string",
+        "value": "{\"pinnedList\": [{}]}"
+      }
+    ]
+  },
+  {
+    "id": "app-reinstall-block",
+    "category": "privacy",
+    "modes": ["lite", "core"],
+    "registry": [
+      {
+        "op": "delete_key",
+        "hive": "software",
+        "path": "Microsoft\\WindowsUpdate\\Orchestrator\\UScheduler_Oobe\\OutlookUpdate"
+      },
+      {
+        "op": "delete_key",
+        "hive": "software",
+        "path": "Microsoft\\WindowsUpdate\\Orchestrator\\UScheduler_Oobe\\DevHomeUpdate"
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Microsoft\\WindowsUpdate\\Orchestrator\\UScheduler\\OutlookUpdate",
+        "name": "workCompleted",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Microsoft\\WindowsUpdate\\Orchestrator\\UScheduler\\DevHomeUpdate",
+        "name": "workCompleted",
+        "kind": "dword",
+        "value": 1
+      }
+    ]
+  },
+  {
+    "id": "bypass-requirements",
+    "category": "setup",
+    "modes": ["lite", "core"],
+    "registry": [
+      {
+        "op": "set",
+        "hive": "system",
+        "path": "Setup\\LabConfig",
+        "name": "BypassTPMCheck",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "system",
+        "path": "Setup\\LabConfig",
+        "name": "BypassCPUCheck",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "system",
+        "path": "Setup\\LabConfig",
+        "name": "BypassRAMCheck",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "system",
+        "path": "Setup\\LabConfig",
+        "name": "BypassSecureBootCheck",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "system",
+        "path": "Setup\\LabConfig",
+        "name": "BypassStorageCheck",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "system",
+        "path": "Setup\\MoSetup",
+        "name": "AllowUpgradesWithUnsupportedTPMOrCPU",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "boot-system",
+        "path": "Setup\\LabConfig",
+        "name": "BypassTPMCheck",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "boot-system",
+        "path": "Setup\\LabConfig",
+        "name": "BypassCPUCheck",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "boot-system",
+        "path": "Setup\\LabConfig",
+        "name": "BypassRAMCheck",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "boot-system",
+        "path": "Setup\\LabConfig",
+        "name": "BypassSecureBootCheck",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "boot-system",
+        "path": "Setup\\LabConfig",
+        "name": "BypassStorageCheck",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "boot-system",
+        "path": "Setup\\MoSetup",
+        "name": "AllowUpgradesWithUnsupportedTPMOrCPU",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "default",
+        "path": "Control Panel\\UnsupportedHardwareNotificationCache",
+        "name": "SV1",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "default",
+        "path": "Control Panel\\UnsupportedHardwareNotificationCache",
+        "name": "SV2",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Control Panel\\UnsupportedHardwareNotificationCache",
+        "name": "SV1",
+        "kind": "dword",
+        "value": 0
+      },
+      {
+        "op": "set",
+        "hive": "nt-user",
+        "path": "Control Panel\\UnsupportedHardwareNotificationCache",
+        "name": "SV2",
+        "kind": "dword",
+        "value": 0
+      }
+    ]
+  },
+  {
+    "id": "reserved-storage-off",
+    "category": "setup",
+    "modes": ["lite", "core"],
+    "registry": [
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Microsoft\\Windows\\CurrentVersion\\ReserveManager",
+        "name": "ShippedWithReserves",
+        "kind": "dword",
+        "value": 0
+      }
+    ]
+  },
+  {
+    "id": "no-device-encryption",
+    "category": "setup",
+    "modes": ["lite", "core"],
+    "registry": [
+      {
+        "op": "set",
+        "hive": "system",
+        "path": "ControlSet001\\Control\\BitLocker",
+        "name": "PreventDeviceEncryption",
+        "kind": "dword",
+        "value": 1
+      }
+    ]
+  },
+  {
+    "id": "local-account",
+    "category": "setup",
+    "modes": ["lite", "core"],
+    "registry": [
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Microsoft\\Windows\\CurrentVersion\\OOBE",
+        "name": "BypassNRO",
+        "kind": "dword",
+        "value": 1
+      }
+    ]
+  },
+  {
+    "id": "component-reset",
+    "category": "servicing",
+    "modes": ["core"],
+    "breaks_servicing": true,
+    "notes": "Runs DISM StartComponentCleanup with /ResetBase. Installed updates can no longer be uninstalled."
+  },
+  {
+    "id": "winre",
+    "category": "servicing",
+    "modes": ["core"],
+    "breaks_servicing": true,
+    "paths": [
+      "Windows\\System32\\Recovery\\winre.wim"
+    ],
+    "notes": "Truncates winre.wim. Built-in Windows Recovery Environment tools are unavailable."
+  },
+  {
+    "id": "windows-update",
+    "category": "servicing",
+    "modes": ["core"],
+    "breaks_servicing": true,
+    "disable_only": true,
+    "services": [
+      "wuauserv",
+      "UsoSvc",
+      "WaaSMedicSvc"
+    ],
+    "registry": [
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\WindowsUpdate",
+        "name": "WUServer",
+        "kind": "string",
+        "value": "localhost"
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\WindowsUpdate",
+        "name": "WUStatusServer",
+        "kind": "string",
+        "value": "localhost"
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\WindowsUpdate",
+        "name": "UpdateServiceUrlAlternate",
+        "kind": "string",
+        "value": "localhost"
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\WindowsUpdate",
+        "name": "DoNotConnectToWindowsUpdateInternetLocations",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\WindowsUpdate\\AU",
+        "name": "NoAutoUpdate",
+        "kind": "dword",
+        "value": 1
+      },
+      {
+        "op": "set",
+        "hive": "software",
+        "path": "Policies\\Microsoft\\Windows\\WindowsUpdate\\AU",
+        "name": "UseWUServer",
+        "kind": "dword",
+        "value": 1
+      }
+    ]
+  },
+  {
+    "id": "defender",
+    "category": "servicing",
+    "modes": ["core"],
+    "breaks_servicing": true,
+    "disable_only": true,
+    "packages": [
+      "Windows-Defender-Client-Package"
+    ],
+    "services": [
+      "WinDefend",
+      "WdNisSvc",
+      "WdNisDrv",
+      "WdFilter",
+      "Sense"
+    ]
+  },
+  {
+    "id": "winsxs-trim",
+    "category": "servicing",
+    "modes": ["core"],
+    "breaks_servicing": true,
+    "needs_legacy_setup": true,
+    "winsxs_keep": [
+      "Catalogs",
+      "FileMaps",
+      "Manifests",
+      "servicingstack",
+      "amd64_microsoft.windows.common-controls",
+      "amd64_microsoft.windows.gdiplus",
+      "amd64_microsoft.windows.i..utomation.proxystub",
+      "amd64_microsoft-windows-servicingstack",
+      "amd64_microsoft.vc80.crt",
+      "amd64_microsoft.vc90.crt",
+      "arm64_microsoft.windows.common-controls",
+      "arm64_microsoft.windows.gdiplus",
+      "arm64_microsoft.windows.i..utomation.proxystub",
+      "arm64_microsoft-windows-servicingstack",
+      "arm64_microsoft.vc80.crt",
+      "arm64_microsoft.vc90.crt"
+    ],
+    "notes": "Deletes WinSxS folders outside the whitelist. Requires legacy setup and breaks servicing."
+  },
+  {
+    "id": "core-packages",
+    "category": "servicing",
+    "modes": ["core"],
+    "breaks_servicing": true,
+    "packages": [
+      "Microsoft-Windows-InternetExplorer-Optional-Package",
+      "Microsoft-Windows-Kernel-LA57-FoD-Package",
+      "Microsoft-Windows-LanguageFeatures-Handwriting-{lang}-Package",
+      "Microsoft-Windows-LanguageFeatures-OCR-{lang}-Package",
+      "Microsoft-Windows-LanguageFeatures-Speech-{lang}-Package",
+      "Microsoft-Windows-LanguageFeatures-TextToSpeech-{lang}-Package",
+      "Microsoft-Windows-MediaPlayer-Package",
+      "Microsoft-Windows-WordPad-FoD-Package",
+      "Microsoft-Windows-StepsRecorder-Package",
+      "Microsoft-Windows-TabletPCMath-Package",
+      "Microsoft-Windows-Wallpaper-Content-Extended-FoD-Package"
+    ]
+  },
+  {
+    "id": "remove-wow64",
+    "category": "payload",
+    "modes": [],
+    "custom_only": true,
+    "breaks_servicing": true,
+    "needs_legacy_setup": true,
+    "paths": [
+      "Windows\\SysWOW64",
+      "Windows\\WinSxS\\wow64_*"
+    ],
+    "notes": "Removes 32-bit app support. Safe only when no 32-bit binaries or installers run; breaks x86 tools and some 24H2/25H2 setup helpers."
+  },
+  {
+    "id": "remove-desktop-netfx",
+    "category": "payload",
+    "modes": [],
+    "custom_only": true,
+    "breaks_servicing": true,
+    "needs_legacy_setup": true,
+    "paths": [
+      "Windows\\Microsoft.NET"
+    ],
+    "notes": "Removes .NET Framework binaries. Breaks Windows PowerShell 5.1 and .NET Framework apps; safe only on minimal VM builds."
+  },
+  {
+    "id": "remove-ime-files",
+    "category": "payload",
+    "modes": [],
+    "custom_only": true,
+    "breaks_servicing": true,
+    "needs_legacy_setup": true,
+    "paths": [
+      "Windows\\IME",
+      "Windows\\System32\\IME"
+    ],
+    "notes": "Removes Input Method Editor files. Safe only on Latin-script builds that do not need CJK or touch IME input."
+  },
+  {
+    "id": "remove-speech-files",
+    "category": "payload",
+    "modes": [],
+    "custom_only": true,
+    "breaks_servicing": true,
+    "needs_legacy_setup": true,
+    "capabilities": [
+      "Language.Speech~~~{lang}",
+      "Language.OCR~~~{lang}"
+    ],
+    "paths": [
+      "Windows\\Speech",
+      "Windows\\Speech_OneCore",
+      "Windows\\System32\\Speech",
+      "Windows\\System32\\Speech_OneCore"
+    ],
+    "notes": "Removes offline speech recognition, text-to-speech, and OCR files. Breaks Narrator voices and voice access."
+  },
+  {
+    "id": "remove-print-drivers",
+    "category": "payload",
+    "modes": [],
+    "custom_only": true,
+    "breaks_servicing": true,
+    "needs_legacy_setup": true,
+    "disable_only": true,
+    "services": [
+      "Spooler"
+    ],
+    "paths": [
+      "Windows\\System32\\DriverStore\\FileRepository\\prn*",
+      "Windows\\System32\\spool\\drivers"
+    ],
+    "notes": "Removes inbox printer drivers and disables Print Spooler. Breaks local, network, and Microsoft Print to PDF printing."
+  },
+  {
+    "id": "remove-extra-media",
+    "category": "payload",
+    "modes": [],
+    "custom_only": true,
+    "breaks_servicing": true,
+    "needs_legacy_setup": true,
+    "paths": [
+      "Windows\\Web\\Wallpaper\\*",
+      "Windows\\Web\\4K",
+      "Windows\\Web\\Screen\\*",
+      "Windows\\Media\\*",
+      "Windows\\Help"
+    ],
+    "notes": "Removes bundled wallpapers, lock-screen images, system sounds, and Help files. Safe on most builds; desktop starts with a solid color."
+  }
+]

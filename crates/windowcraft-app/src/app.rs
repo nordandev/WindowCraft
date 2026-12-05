@@ -31,7 +31,9 @@ use windowcraft_engine::snapshot::{ChangeRecord, Session};
 use windowcraft_engine::sysinfo::{self, SystemInfo};
 use windowcraft_engine::{Detection, Drift, Engine, EngineError, InspectRow, RegPath, TweakAction};
 use windowcraft_iso::usb::{DiskFacts, DiskIdentity};
-use windowcraft_iso::{AnswerOptions, ImageInfo, StudioSession, pipeline, usb};
+use windowcraft_iso::groups::{self, Mode};
+use windowcraft_iso::recipe::{self, Compression, Recipe};
+use windowcraft_iso::{BuildRequest, ImageInfo, IsoError, ResumeChanges, ResumeInfo, builder, msdownload, pipeline, usb};
 use windowcraft_physics::{Axis, DragGesture, MotionMode, Timeline, rubberband};
 
 pub const NAV: usize = 0;
@@ -263,19 +265,38 @@ pub enum Confirm {
     DisableUpdates,
     RollbackSession(u64),
     EraseDisk { number: u32, disk: DiskIdentity },
+    /// Discards a mounted image an earlier ISO build left behind.
+    IsoRecover,
+    /// Starts a build whose groups stop Windows Update or repair; `disk` is
+    /// set when the build goes to a USB drive.
+    IsoBreaksServicing(Option<(u32, DiskIdentity)>),
     IrreversibleTweak(String),
     QuitDuringJob,
 }
 
+/// An on/off option of the ISO build.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IsoFlag {
-    Bypass,
+    CompactInstall,
+    Turbo,
+    RemoveRedundant,
+    OmitNetfx3,
+    EnableNetfx3,
+    ShrinkBoot,
     LocalAccount,
     DarkMode,
-    NoEncryption,
     PauseUpdates,
     InjectDrivers,
     BundleApps,
+    KeepWork,
+}
+
+/// The removal groups a Custom build starts from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IsoStart {
+    Nothing,
+    Lite,
+    Core,
 }
 
 #[derive(Debug, Clone)]
@@ -366,14 +387,37 @@ pub enum Message {
     IsoDownloadUrl(String),
     IsoDownloadHash(String),
     IsoDownload,
+    IsoMsArch(msdownload::Arch),
+    IsoMsFetch,
+    IsoMsFetched(Result<msdownload::Release, String>),
+    IsoMsLanguage(String),
+    IsoMsDownload,
     IsoOpen,
     IsoImages(Result<Vec<ImageInfo>, String>),
     IsoEdition(u32),
+    IsoMode(Mode),
+    IsoStartFrom(IsoStart),
+    IsoGroup(String, bool),
+    IsoDisableOnly(String, bool),
     IsoFlag(IsoFlag, bool),
+    IsoCompression(Compression),
+    IsoSizeLimit(String),
+    IsoAddUpdates,
+    IsoUpdatesPicked(Vec<PathBuf>),
+    IsoRemoveUpdate(usize),
+    IsoSaveRecipe,
+    IsoRecipeSaveTo(Option<PathBuf>),
+    IsoLoadRecipe,
+    IsoRecipeLoadFrom(Option<PathBuf>),
+    IsoExportInventory,
+    IsoInventoryTo(Option<PathBuf>),
     IsoOutput(String),
     IsoBrowseOutput,
     IsoOutputPicked(Option<PathBuf>),
     IsoBuild,
+    IsoResume,
+    IsoRemoveSizeLimit,
+    IsoRecover,
     IsoRefreshDisks,
     IsoDisks(Vec<DiskFacts>),
     IsoWriteUsb(u32),
@@ -470,7 +514,6 @@ pub enum Queue {
 pub enum JobKind {
     #[default]
     Other,
-    OpenIso,
     /// Installs, updates or removes an extension; the installed list is read
     /// again when it ends.
     ExtensionChange,
@@ -499,12 +542,22 @@ pub struct IsoState {
     pub path: String,
     pub url: String,
     pub hash: String,
+    pub ms_arch: msdownload::Arch,
+    pub ms_release: Option<msdownload::Release>,
+    /// The SKU id of the language picked for the Microsoft download.
+    pub ms_language: Option<String>,
+    /// The ISO is being read for its editions.
+    pub opening: bool,
     pub images: Vec<ImageInfo>,
     pub selected: Option<u32>,
-    pub options: AnswerOptions,
-    pub inject_drivers: bool,
-    pub bundle_apps: bool,
+    /// Mode, removal groups, options and updates of the next build.
+    pub recipe: Recipe,
+    /// The ISO size limit as typed, in MB. Empty means no limit.
+    pub size_limit: String,
     pub output: String,
+    pub keep_work: bool,
+    /// What `work/build.json` says about an earlier build.
+    pub resume: Option<ResumeInfo>,
     pub disks: Vec<DiskFacts>,
 }
 
@@ -701,8 +754,8 @@ impl App {
         }
         timeline.mode = if accessibility.animations { MotionMode::Spring } else { MotionMode::Reduced };
         timeline.channels[NAV].snap(page.index() as f64);
-        let resumed = StudioSession::resume(&work_dir());
         let saved = settings::load();
+        let ms_arch = if info.architecture == "ARM64" { msdownload::Arch::Arm64 } else { msdownload::Arch::X64 };
         let mut app = Self {
             catalog,
             engine,
@@ -741,15 +794,20 @@ impl App {
             fix_modes: BTreeMap::new(),
             update_mode: "default".to_owned(),
             iso: IsoState {
-                path: resumed.as_ref().map_or_else(String::new, |session| session.source_iso.display().to_string()),
+                path: String::new(),
                 url: String::new(),
                 hash: String::new(),
+                ms_arch,
+                ms_release: None,
+                ms_language: None,
+                opening: false,
                 images: Vec::new(),
                 selected: None,
-                options: resumed.map_or_else(AnswerOptions::default, |session| session.options),
-                inject_drivers: false,
-                bundle_apps: false,
+                recipe: Recipe::default(),
+                size_limit: String::new(),
                 output: String::new(),
+                keep_work: false,
+                resume: builder::resumable(&work_dir()),
                 disks: Vec::new(),
             },
             extensions: ExtensionList::NotFetched,
@@ -1339,15 +1397,56 @@ impl App {
         self.imported.update_mode.is_some() || !self.imported.services.is_empty()
     }
 
-    fn studio_session(&self) -> StudioSession {
-        let mut session = StudioSession::new(PathBuf::from(&self.iso.path), self.iso.options.clone());
-        session.inject_drivers = self.iso.inject_drivers;
-        if self.iso.bundle_apps {
-            let mut profile = Profile::new();
-            profile.apps = self.selected_apps.iter().cloned().collect();
-            session.profile = Some(profile);
+    /// The recipe of the page with the size limit filled in. Paths and the
+    /// edition stay empty, so a saved recipe works on another PC.
+    pub(crate) fn current_recipe(&self) -> Recipe {
+        let mut recipe = self.iso.recipe.clone();
+        recipe.iso_size_limit_bytes =
+            self.iso.size_limit.parse::<u64>().ok().filter(|mb| *mb > 0).map(|mb| mb * 1_000_000);
+        recipe
+    }
+
+    /// Puts a loaded recipe on the page. A Custom recipe with a starting set
+    /// becomes a plain list, so the page shows every group it removes.
+    fn apply_recipe(&mut self, mut loaded: Recipe) {
+        if loaded.mode == Mode::Custom {
+            loaded.groups = recipe::selected_groups(&loaded).into_iter().map(str::to_owned).collect();
+            loaded.base = None;
         }
-        session
+        self.iso.size_limit = loaded.iso_size_limit_bytes.map(|bytes| (bytes / 1_000_000).to_string()).unwrap_or_default();
+        if !loaded.source_iso.is_empty() {
+            self.iso.path = std::mem::take(&mut loaded.source_iso);
+        }
+        if !loaded.output.is_empty() {
+            self.iso.output = std::mem::take(&mut loaded.output);
+        }
+        if let Some(image) = self.iso.images.iter().find(|image| !loaded.edition.is_empty() && image.edition == loaded.edition) {
+            self.iso.selected = Some(image.index);
+        }
+        loaded.edition.clear();
+        self.iso.recipe = loaded;
+    }
+
+    /// Asks first when a selected group stops Windows Update or repair.
+    fn request_iso_build(&mut self, disk: Option<(u32, DiskIdentity)>) -> Task<Message> {
+        let recipe = self.current_recipe();
+        let breaks = recipe::selected_groups(&recipe)
+            .into_iter()
+            .any(|id| groups::group(id).is_some_and(|group| group.breaks_servicing));
+        if breaks {
+            self.confirm = Some(Confirm::IsoBreaksServicing(disk));
+            Task::none()
+        } else {
+            self.iso_job(disk)
+        }
+    }
+
+    fn resume_job(&mut self, changes: ResumeChanges) -> Task<Message> {
+        let (work, catalog, lang) = (work_dir(), self.catalog.clone(), self.language);
+        self.start_job(t(lang, Msg::JobBuildingMedia), move |context| {
+            let report = builder::resume(&work, changes, &catalog, context).map_err(|error| build_error(lang, error))?;
+            Ok(built_notice(lang, &report))
+        })
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -1889,51 +1988,207 @@ impl App {
                     Ok(t(lang, Msg::NoticeDownloadVerified).to_owned())
                 });
             }
-            Message::IsoOpen => {
-                let mut session = self.studio_session();
-                let work = work_dir();
-                // Picks up where an interrupted build stopped for the same ISO.
-                if let Some(saved) = StudioSession::resume(&work).filter(|saved| saved.source_iso == session.source_iso) {
-                    session.step = saved.step;
+            Message::IsoMsArch(arch) => {
+                if self.iso.ms_arch != arch {
+                    self.iso.ms_arch = arch;
+                    self.iso.ms_release = None;
+                    self.iso.ms_language = None;
                 }
+            }
+            Message::IsoMsFetch => {
+                let (arch, lang) = (self.iso.ms_arch, self.language);
+                return self.blocking(
+                    move |_| msdownload::fetch_release(arch).map_err(|error| microsoft_error(lang, &error)),
+                    Message::IsoMsFetched,
+                );
+            }
+            Message::IsoMsFetched(result) => match result {
+                Ok(release) => {
+                    let tag = msdownload::ui_language_tag();
+                    self.iso.ms_language =
+                        msdownload::match_language(&release, &tag).map(|language| language.sku_id.clone());
+                    self.iso.ms_release = Some(release);
+                }
+                Err(sentence) => self.notice = Some(sentence),
+            },
+            Message::IsoMsLanguage(sku) => self.iso.ms_language = Some(sku),
+            Message::IsoMsDownload => {
+                let Some(release) = self.iso.ms_release.clone() else { return Task::none() };
+                let Some(language) = self
+                    .iso
+                    .ms_language
+                    .as_ref()
+                    .and_then(|sku| release.languages.iter().find(|language| &language.sku_id == sku))
+                    .cloned()
+                else {
+                    return Task::none();
+                };
+                let arch = self.iso.ms_arch;
+                let destination = work_dir().join("Win11.iso");
+                self.iso.path = destination.display().to_string();
                 let lang = self.language;
-                let busy = self.job.is_some();
-                let task = self.start_job(t(lang, Msg::JobOpeningIso), move |context| {
-                    session.save(&work).map_err(iso_error)?;
-                    let images = pipeline::extract(&mut session, &work, context)
-                        .map_err(iso_error)?;
-                    Ok(format_1(t(lang, Msg::NoticeFoundEditions), &images.len().to_string()))
+                return self.start_job(t(lang, Msg::JobDownloadingWin11), move |context| {
+                    let link = msdownload::fetch_link(&release, &language, arch)
+                        .map_err(|error| EngineError::Message(microsoft_error(lang, &error)))?;
+                    msdownload::download_official(&link, &destination, context).map_err(iso_error)?;
+                    let notice = if link.sha256.is_some() { Msg::NoticeDownloadVerified } else { Msg::NoticeDownloadUnverified };
+                    Ok(t(lang, notice).to_owned())
                 });
-                if !busy && let Some(job) = &mut self.job {
-                    job.kind = JobKind::OpenIso;
-                }
-                return task;
             }
-            Message::IsoImages(result) => match result {
-                Ok(images) => {
-                    self.iso.selected = pipeline::default_edition(&images).map(|image| image.index);
-                    if let Some(image) = pipeline::default_edition(&images) {
-                        pipeline::select_edition(&mut self.iso.options, image);
+            Message::IsoOpen => {
+                self.iso.opening = true;
+                let iso = PathBuf::from(&self.iso.path);
+                return self.blocking(
+                    move |_| pipeline::read_editions(&iso).map_err(|error| error.to_string()),
+                    Message::IsoImages,
+                );
+            }
+            Message::IsoImages(result) => {
+                self.iso.opening = false;
+                match result {
+                    Ok(images) => {
+                        self.iso.selected = pipeline::default_edition(&images).map(|image| image.index);
+                        self.iso.images = images;
                     }
-                    self.iso.images = images;
-                }
-                Err(error) => self.notice = Some(error),
-            },
-            Message::IsoEdition(index) => {
-                self.iso.selected = Some(index);
-                if let Some(image) = self.iso.images.iter().find(|image| image.index == index) {
-                    pipeline::select_edition(&mut self.iso.options, image);
+                    Err(error) => self.notice = Some(error),
                 }
             }
-            Message::IsoFlag(flag, value) => match flag {
-                IsoFlag::Bypass => self.iso.options.bypass_requirements = value,
-                IsoFlag::LocalAccount => self.iso.options.local_account = value,
-                IsoFlag::DarkMode => self.iso.options.dark_mode = value,
-                IsoFlag::NoEncryption => self.iso.options.disable_device_encryption = value,
-                IsoFlag::PauseUpdates => self.iso.options.pause_updates_during_oobe = value,
-                IsoFlag::InjectDrivers => self.iso.inject_drivers = value,
-                IsoFlag::BundleApps => self.iso.bundle_apps = value,
-            },
+            Message::IsoEdition(index) => self.iso.selected = Some(index),
+            Message::IsoMode(mode) => {
+                if mode == Mode::Custom && self.iso.recipe.mode != Mode::Custom {
+                    // Custom starts from the groups the page showed a moment ago.
+                    self.iso.recipe.groups = preset_ids(self.iso.recipe.mode);
+                    self.iso.recipe.base = None;
+                }
+                self.iso.recipe.mode = mode;
+            }
+            Message::IsoStartFrom(start) => {
+                self.iso.recipe.groups = match start {
+                    IsoStart::Nothing => Vec::new(),
+                    IsoStart::Lite => preset_ids(Mode::Lite),
+                    IsoStart::Core => preset_ids(Mode::Core),
+                };
+                self.iso.recipe.base = None;
+                self.iso.recipe.disable_only.clear();
+            }
+            Message::IsoGroup(id, on) => {
+                // A change to a Lite or Core list makes the build Custom.
+                if self.iso.recipe.mode != Mode::Custom {
+                    self.iso.recipe.groups = preset_ids(self.iso.recipe.mode);
+                    self.iso.recipe.mode = Mode::Custom;
+                    self.iso.recipe.base = None;
+                }
+                self.iso.recipe.groups.retain(|group| *group != id);
+                if on {
+                    self.iso.recipe.groups.push(id);
+                } else {
+                    self.iso.recipe.disable_only.retain(|group| *group != id);
+                }
+                sort_by_catalog(&mut self.iso.recipe.groups);
+            }
+            Message::IsoDisableOnly(id, on) => {
+                self.iso.recipe.disable_only.retain(|group| *group != id);
+                if on {
+                    self.iso.recipe.disable_only.push(id);
+                    sort_by_catalog(&mut self.iso.recipe.disable_only);
+                }
+            }
+            Message::IsoFlag(IsoFlag::KeepWork, value) => self.iso.keep_work = value,
+            Message::IsoFlag(flag, value) => {
+                let options = &mut self.iso.recipe.options;
+                match flag {
+                    IsoFlag::CompactInstall => options.compact_installation = value,
+                    IsoFlag::Turbo => options.turbo = value,
+                    IsoFlag::RemoveRedundant => options.remove_redundant_data = value,
+                    IsoFlag::OmitNetfx3 => options.omit_netfx3_payload = value,
+                    IsoFlag::EnableNetfx3 => options.enable_netfx3 = value,
+                    IsoFlag::ShrinkBoot => options.shrink_boot_image = value,
+                    IsoFlag::LocalAccount => options.prefer_local_account = value,
+                    IsoFlag::DarkMode => options.dark_mode = value,
+                    IsoFlag::PauseUpdates => options.pause_updates_during_oobe = value,
+                    IsoFlag::InjectDrivers => options.inject_drivers = value,
+                    IsoFlag::BundleApps => options.bundle_apps = value,
+                    IsoFlag::KeepWork => {}
+                }
+            }
+            Message::IsoCompression(compression) => self.iso.recipe.compression = compression,
+            Message::IsoSizeLimit(text) => self.iso.size_limit = text.chars().filter(char::is_ascii_digit).take(6).collect(),
+            Message::IsoAddUpdates => {
+                return Task::perform(
+                    platform::pick_open_files(
+                        t(self.language, Msg::DialogSelectUpdatesTitle).to_owned(),
+                        t(self.language, Msg::DialogUpdatesLabel).to_owned(),
+                        "*.cab;*.msu".to_owned(),
+                    ),
+                    Message::IsoUpdatesPicked,
+                );
+            }
+            Message::IsoUpdatesPicked(paths) => {
+                for path in paths {
+                    let path = path.display().to_string();
+                    if !self.iso.recipe.updates.contains(&path) {
+                        self.iso.recipe.updates.push(path);
+                    }
+                }
+            }
+            Message::IsoRemoveUpdate(index) => {
+                if index < self.iso.recipe.updates.len() {
+                    self.iso.recipe.updates.remove(index);
+                }
+            }
+            Message::IsoSaveRecipe => {
+                return Task::perform(
+                    platform::pick_save_file(t(self.language, Msg::DialogSaveRecipeTitle), "windowcraft-recipe.json"),
+                    Message::IsoRecipeSaveTo,
+                );
+            }
+            Message::IsoRecipeSaveTo(path) => {
+                if let Some(path) = path {
+                    let text = recipe::save(&self.current_recipe());
+                    self.notice = Some(match windowcraft_engine::atomicfs::atomic_write(&path, text.as_bytes()) {
+                        Ok(()) => format_1(t(self.language, Msg::NoticeRecipeSaved), &path.display().to_string()),
+                        Err(error) => error.to_string(),
+                    });
+                }
+            }
+            Message::IsoLoadRecipe => {
+                return Task::perform(
+                    platform::pick_open_file(
+                        t(self.language, Msg::DialogOpenRecipeTitle),
+                        t(self.language, Msg::DialogRecipeLabel),
+                        "*.json",
+                    ),
+                    Message::IsoRecipeLoadFrom,
+                );
+            }
+            Message::IsoRecipeLoadFrom(path) => {
+                if let Some(path) = path {
+                    let loaded = std::fs::read_to_string(&path)
+                        .map_err(|error| error.to_string())
+                        .and_then(|text| recipe::load(&text).map_err(|error| error.to_string()));
+                    self.notice = Some(match loaded {
+                        Ok(loaded) => {
+                            self.apply_recipe(loaded);
+                            format_1(t(self.language, Msg::NoticeRecipeLoaded), &path.display().to_string())
+                        }
+                        Err(error) => format_1(t(self.language, Msg::NoticeRecipeInvalid), &error),
+                    });
+                }
+            }
+            Message::IsoExportInventory => {
+                return Task::perform(
+                    platform::pick_save_file(t(self.language, Msg::DialogSaveInventoryTitle), "windows-components.txt"),
+                    Message::IsoInventoryTo,
+                );
+            }
+            Message::IsoInventoryTo(path) => {
+                let (Some(path), Some(index)) = (path, self.iso.selected) else { return Task::none() };
+                let (iso, work, lang) = (PathBuf::from(&self.iso.path), work_dir(), self.language);
+                return self.start_job(t(lang, Msg::JobExportingInventory), move |context| {
+                    windowcraft_iso::export_inventory(&iso, index, &work, &path, context).map_err(iso_error)?;
+                    Ok(format_1(t(lang, Msg::NoticeInventoryWritten), &path.display().to_string()))
+                });
+            }
             Message::IsoOutput(path) => self.iso.output = path,
             Message::IsoBrowseOutput => {
                 return Task::perform(
@@ -1946,7 +2201,17 @@ impl App {
                     self.iso.output = path.display().to_string();
                 }
             }
-            Message::IsoBuild => return self.iso_job(None),
+            Message::IsoBuild => return self.request_iso_build(None),
+            Message::IsoResume => {
+                let output = (!self.iso.output.is_empty()).then(|| PathBuf::from(&self.iso.output));
+                let changes = ResumeChanges { output, keep_working_files: Some(self.iso.keep_work), ..ResumeChanges::default() };
+                return self.resume_job(changes);
+            }
+            Message::IsoRemoveSizeLimit => {
+                let changes = ResumeChanges { remove_size_limit: true, ..ResumeChanges::default() };
+                return self.resume_job(changes);
+            }
+            Message::IsoRecover => self.confirm = Some(Confirm::IsoRecover),
             Message::IsoRefreshDisks => return self.blocking(|_| usb::eligible_disks(), Message::IsoDisks),
             Message::IsoDisks(disks) => self.iso.disks = disks,
             Message::IsoWriteUsb(number) => {
@@ -2515,24 +2780,33 @@ impl App {
         })
     }
 
+    /// Builds the image. Without a disk the result is an ISO at the output
+    /// path; with one the build stops at the media tree, which then goes to
+    /// the USB drive.
     fn iso_job(&mut self, disk: Option<(u32, DiskIdentity)>) -> Task<Message> {
-        let mut session = self.studio_session();
-        session.step = windowcraft_iso::Step::Extracted;
-        let (work, output) = (work_dir(), PathBuf::from(&self.iso.output));
-        let catalog = self.catalog.clone();
-        let lang = self.language;
+        let Some(edition_index) = self.iso.selected else { return Task::none() };
+        let profile = self.iso.recipe.options.bundle_apps.then(|| {
+            let mut profile = Profile::new();
+            profile.apps = self.selected_apps.iter().cloned().collect();
+            profile
+        });
+        let request = BuildRequest {
+            source_iso: PathBuf::from(&self.iso.path),
+            edition_index,
+            recipe: self.current_recipe(),
+            output: if disk.is_some() { PathBuf::new() } else { PathBuf::from(&self.iso.output) },
+            keep_working_files: self.iso.keep_work,
+            profile,
+        };
+        let (work, catalog, lang) = (work_dir(), self.catalog.clone(), self.language);
         self.start_job(t(lang, Msg::JobBuildingMedia), move |context| {
-            let wrap = iso_error;
-            pipeline::configure(&mut session, &work, &catalog, context).map_err(wrap)?;
+            let report = builder::build(&request, &work, &catalog, context).map_err(|error| build_error(lang, error))?;
             match disk {
                 Some((number, identity)) => {
-                    pipeline::export_usb(&mut session, &work, &catalog, number, &identity, context).map_err(wrap)?;
+                    pipeline::write_built_media_to_usb(&work, number, &identity, context).map_err(iso_error)?;
                     Ok(t(lang, Msg::NoticeUsbDriveReady).to_owned())
                 }
-                None => {
-                    pipeline::export_iso(&mut session, &work, &output, context).map_err(wrap)?;
-                    Ok(format_1(t(lang, Msg::NoticeIsoWrittenTo), &output.display().to_string()))
-                }
+                None => Ok(built_notice(lang, &report)),
             }
         })
     }
@@ -2553,7 +2827,15 @@ impl App {
                     })
                 })
             }
-            Confirm::EraseDisk { number, disk } => self.iso_job(Some((number, disk))),
+            Confirm::EraseDisk { number, disk } => self.request_iso_build(Some((number, disk))),
+            Confirm::IsoBreaksServicing(disk) => self.iso_job(disk),
+            Confirm::IsoRecover => {
+                let (work, lang) = (work_dir(), self.language);
+                self.start_job(t(lang, Msg::JobCleaningIsoWork), move |_| {
+                    builder::recover(&work).map_err(iso_error)?;
+                    Ok(t(lang, Msg::NoticeIsoRecovered).to_owned())
+                })
+            }
             Confirm::IrreversibleTweak(_) => self.apply_selected_tweaks(),
             Confirm::QuitDuringJob => {
                 // Cancelling lets the job stop its child tools. The app exits
@@ -2648,13 +2930,8 @@ impl App {
                 if let Some(inspected) = self.inspected.clone() {
                     tasks.push(self.load_inspect_rows(inspected));
                 }
-                if kind == JobKind::OpenIso {
-                    let media = work_dir().join("media");
-                    tasks.push(self.blocking(
-                        move |_| pipeline::validate_media(&media).map_err(|error| error.to_string()),
-                        Message::IsoImages,
-                    ));
-                }
+                // Any ISO job can leave or finish a build that can be resumed.
+                self.iso.resume = builder::resumable(&work_dir());
                 Task::batch(tasks)
             }
         }
@@ -2669,6 +2946,54 @@ fn iso_error(error: windowcraft_iso::IsoError) -> EngineError {
         IsoError::Engine(inner) => inner,
         IsoError::Io { target, source } => EngineError::Io { target, source },
         other => EngineError::Message(other.to_string()),
+    }
+}
+
+/// The ids of a preset, owned, for the recipe on the page.
+fn preset_ids(mode: Mode) -> Vec<String> {
+    groups::preset(mode).into_iter().map(str::to_owned).collect()
+}
+
+/// Keeps group ids in catalog order, so a saved recipe does not depend on the
+/// order of the clicks.
+fn sort_by_catalog(ids: &mut [String]) {
+    ids.sort_by_key(|id| groups::all().iter().position(|group| group.id == *id).unwrap_or(usize::MAX));
+}
+
+/// Microsoft blocks the download API for some networks with code 715-123130.
+/// That case gets its own sentence, which points at the direct link box.
+fn microsoft_error(lang: Language, error: &IsoError) -> String {
+    let text = error.to_string();
+    if text.contains("715-123130") {
+        t(lang, Msg::NoticeMicrosoftBlocked).to_owned()
+    } else {
+        format_1(t(lang, Msg::NoticeMicrosoftFailed), &text)
+    }
+}
+
+/// Words a failed build in the user's language: checks that stopped it before
+/// it started, the size limit, and a recipe that does not fit the catalog.
+fn build_error(lang: Language, error: IsoError) -> EngineError {
+    match error {
+        IsoError::Preflight(issues) => {
+            let reasons: Vec<String> = issues.iter().map(|issue| i18n::preflight_issue(lang, issue)).collect();
+            EngineError::Message(format_1(t(lang, Msg::NoticeIsoCannotStart), &reasons.join(" ")))
+        }
+        IsoError::SizeLimit { actual, limit, .. } => EngineError::Message(format_2(
+            t(lang, Msg::NoticeIsoTooLarge),
+            &(actual / 1_000_000).to_string(),
+            &(limit / 1_000_000).to_string(),
+        )),
+        IsoError::Recipe(error) => EngineError::Message(format_1(t(lang, Msg::NoticeRecipeInvalid), &error.to_string())),
+        other => iso_error(other),
+    }
+}
+
+fn built_notice(lang: Language, report: &windowcraft_iso::BuildReport) -> String {
+    if report.iso_sha256.is_empty() {
+        t(lang, Msg::NoticeIsoMediaReady).to_owned()
+    } else {
+        format_2(t(lang, Msg::NoticeIsoBuilt), &report.iso_path.display().to_string(), &report.iso_sha256)
     }
 }
 
@@ -2751,11 +3076,16 @@ fn tab_of(group: windowcraft_config::TweakGroup) -> TweakTab {
 fn live_view(engine: &Engine, record: ChangeRecord, lang: Language) -> ChangeView {
     use windowcraft_engine::snapshot::Change;
     let live = match &record.change {
-        Change::Registry { path, name, .. } => RegPath::parse(path)
+        Change::Registry { path, name, key, .. } => RegPath::parse(path)
             .ok()
             .and_then(|parsed| engine.scope.read(&parsed, name).ok())
             .flatten()
-            .map_or_else(|| t(lang, Msg::NotSet).to_owned(), |value| value.display()),
+            .map(|value| value.display())
+            .and_then(|text| match key {
+                Some(key) => windowcraft_engine::registry::kv_get(&text, key).map(str::to_owned),
+                None => Some(text),
+            })
+            .unwrap_or_else(|| t(lang, Msg::NotSet).to_owned()),
         Change::Service { name, .. } => engine
             .services
             .query(name)
@@ -3477,11 +3807,36 @@ mod tests {
     }
 
     #[test]
-    fn opening_an_iso_is_known_by_its_kind_in_any_language() {
-        let mut rig = rig("uiisokind");
+    fn opening_an_iso_marks_the_page_busy_until_the_editions_arrive() {
+        let mut rig = rig("uiisoopen");
         send(&mut rig.app, Message::IsoOpen);
-        assert_eq!(rig.app.job.as_ref().map(|job| job.kind), Some(JobKind::OpenIso));
-        rig.app.job.as_mut().unwrap().cancel.cancel();
+        assert!(rig.app.iso.opening);
+        send(&mut rig.app, Message::IsoImages(Err("no image".to_owned())));
+        assert!(!rig.app.iso.opening);
+    }
+
+    #[test]
+    fn changing_a_lite_group_switches_to_custom_with_the_lite_list() {
+        let mut rig = rig("uiisogroup");
+        let lite = groups::preset(Mode::Lite).len();
+        send(&mut rig.app, Message::IsoGroup("copilot".to_owned(), false));
+        assert_eq!(rig.app.iso.recipe.mode, Mode::Custom);
+        assert_eq!(rig.app.iso.recipe.groups.len(), lite - 1);
+        send(&mut rig.app, Message::IsoGroup("copilot".to_owned(), true));
+        assert_eq!(rig.app.iso.recipe.groups, preset_ids(Mode::Lite), "catalog order comes back");
+    }
+
+    #[test]
+    fn a_saved_recipe_loads_back_with_its_size_limit() {
+        let mut rig = rig("uiisorecipe");
+        send(&mut rig.app, Message::IsoMode(Mode::Core));
+        send(&mut rig.app, Message::IsoSizeLimit("700x".to_owned()));
+        let text = recipe::save(&rig.app.current_recipe());
+        assert!(text.contains("700000000"));
+        send(&mut rig.app, Message::IsoMode(Mode::Lite));
+        send(&mut rig.app, Message::IsoSizeLimit(String::new()));
+        rig.app.apply_recipe(recipe::load(&text).unwrap());
+        assert_eq!((rig.app.iso.recipe.mode, rig.app.iso.size_limit.as_str()), (Mode::Core, "700"));
     }
 
     #[test]
@@ -4411,6 +4766,36 @@ mod tests {
         }
     }
 
+    /// Writes the whole ISO page, English and Polish, into target/iso-shots, so
+    /// the layout can be checked without scrolling.
+    /// `cargo test -p windowcraft-app render_iso_screens -- --ignored`.
+    #[test]
+    #[ignore = "writes PNG files into target/iso-shots"]
+    fn render_iso_screens() {
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/iso-shots");
+        std::fs::create_dir_all(&out).unwrap();
+        for (lang, suffix) in [(Language::En, "en"), (Language::Pl, "pl")] {
+            let mut rig = toured("render-iso");
+            rig.app.language = lang;
+            rig.app.appearance = Appearance::Dark;
+            send(&mut rig.app, Message::Navigate(Page::Iso));
+            let image = ImageInfo {
+                index: 6,
+                name: "Windows 11 Pro".to_owned(),
+                edition: "Professional".to_owned(),
+                architecture: "x64".to_owned(),
+                build: "26300".to_owned(),
+            };
+            send(&mut rig.app, Message::IsoImages(Ok(vec![image])));
+            send(&mut rig.app, Message::IsoGroup("terminal".to_owned(), true));
+            send(&mut rig.app, Message::IsoGroup("defender".to_owned(), true));
+            send(&mut rig.app, Message::IsoDisableOnly("defender".to_owned(), true));
+            settle(&mut rig.app);
+            rig.app.tip = None;
+            render(&rig.app, iced::Size::new(1280.0, 5200.0), &out.join(format!("iso-{suffix}.png")));
+        }
+    }
+
     /// Writes the README screenshots in docs/screenshots: English, dark, 1280x800,
     /// on the test sandbox, so no data of this computer appears.
     /// `cargo test -p windowcraft-app render_readme_screens -- --ignored`.
@@ -4443,8 +4828,21 @@ mod tests {
             (Page::System, "system"),
             (Page::Extensions, "extensions"),
             (Page::Settings, "settings"),
+            (Page::Iso, "iso"),
         ] {
             send(&mut rig.app, Message::Navigate(page));
+            if page == Page::Iso {
+                rig.app.iso.path = r"C:\Users\Public\Downloads\Win11_26H2_English_x64.iso".to_owned();
+                let image = |index: u32, name: &str, edition: &str| ImageInfo {
+                    index,
+                    name: name.to_owned(),
+                    edition: edition.to_owned(),
+                    architecture: "x64".to_owned(),
+                    build: "26300".to_owned(),
+                };
+                let images = vec![image(1, "Windows 11 Home", "Core"), image(6, "Windows 11 Pro", "Professional")];
+                send(&mut rig.app, Message::IsoImages(Ok(images)));
+            }
             if page == Page::Extensions {
                 // The metadata stripper installed, and the list fetched.
                 let (stripper, _, _) = sample_listings();
