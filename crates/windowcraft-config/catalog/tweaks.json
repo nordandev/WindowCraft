@@ -1443,7 +1443,7 @@
   {
     "id": "disable-fast-startup",
     "name": "Turn off Fast Startup",
-    "description": "Sets HiberbootEnabled to 0 so Windows performs a full kernel shutdown instead of hybrid boot while keeping manual hibernation available.",
+    "description": "Sets HiberbootEnabled to 0, so Windows shuts the kernel down fully instead of a hybrid boot. Hibernation from the power menu still works.",
     "group": "advanced",
     "kind": "check",
     "registry": [

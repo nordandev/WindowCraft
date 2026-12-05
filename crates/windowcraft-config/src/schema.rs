@@ -9,6 +9,9 @@ use std::collections::BTreeMap;
 pub const REMOVE_ENTRY: &str = "<RemoveEntry>";
 /// Value token expanded to installed RAM in KB at apply time.
 pub const RAM_KB_TOKEN: &str = "{ram_kb}";
+/// Value token expanded to the installed Windows version (DisplayVersion, for
+/// example 26H2) at apply time.
+pub const DISPLAY_VERSION_TOKEN: &str = "{display_version}";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

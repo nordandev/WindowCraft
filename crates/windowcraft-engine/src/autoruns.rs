@@ -235,6 +235,7 @@ pub fn set_enabled_tracked(engine: &Engine, entry: &AutorunEntry, enabled: bool)
                 name: entry.name.clone(),
                 before: RegistryScope::System.read(&path, &entry.name)?,
                 after: Some(RegValue::Binary(approved_bytes(enabled))),
+                key: None,
             }
         }
         EntrySource::Task => Change::Task { path: entry.command.clone(), before: entry.enabled, after: enabled },

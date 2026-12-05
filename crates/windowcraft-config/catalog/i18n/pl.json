@@ -86,7 +86,7 @@
   "disable-windows-ads": {"name": "Wyłącz porady, reklamy i sugestie Windows", "description": "Wyłącza wskazówki powitalne CloudContent, rekomendacje w menu Start, banery OneDrive w Eksploratorze plików, sugestie w Ustawieniach oraz propozycje Microsoft Store w oknie Otwórz za pomocą."},
   "disable-search-highlights": {"name": "Wyłącz Najważniejsze momenty wyszukiwania", "description": "Wyłącza codzienne ilustracje i promowane treści w polu wyszukiwania na pasku zadań Windows."},
   "disable-game-dvr": {"name": "Wyłącz nagrywanie w tle Game DVR", "description": "Wyłącza przechwytywanie klipów w tle przez Windows Game DVR za pomocą zasad grupy i ustawień użytkownika, aby zmniejszyć obciążenie w grach."},
-  "disable-fast-startup": {"name": "Wyłącz Szybkie uruchamianie", "description": "Ustawia HiberbootEnabled na 0, więc Windows wykonuje pełne zamknięcie jądra zamiast hybrydowego rozruchu, zachowując jednocześnie ręczną hibernację."},
+  "disable-fast-startup": {"name": "Wyłącz Szybkie uruchamianie", "description": "Ustawia HiberbootEnabled na 0, więc Windows przy zamykaniu w pełni wyłącza jądro zamiast rozruchu hybrydowego. Hibernacja z menu zasilania nadal działa."},
   "disable-vbs": {"name": "Wyłącz zabezpieczenia oparte na wirtualizacji (VBS) i Integralność pamięci", "description": "Wyłącza VBS i integralność kodu chronioną przez funkcję hypervisor (HVCI) w ustawieniach rejestru DeviceGuard.", "notice": "Zmniejsza ochronę jądra przed exploitami w zamian za mniejszy narzut wydajnościowy w grach. Po zmianie uruchom ponownie Windows."},
   "taskbar-clock-seconds": {"name": "Sekundy w zegarze na pasku zadań", "description": "Wyświetla sekundy obok godzin i minut w zegarze zasobnika systemowego."},
   "taskbar-combine": {"name": "Łączenie przycisków na pasku zadań", "description": "Decyduje, kiedy otwarte okna są grupowane w jeden przycisk na pasku zadań, i uruchamia ponownie Eksplorator plików.", "options": [
@@ -180,7 +180,7 @@
   "default": {"name": "Domyślne", "description": "Usuwa zasady aktualizacji ustawione przez WindowCraft, przywraca BITS i wuauserv na Ręczne, a UsoSvc na Automatyczne i ponownie włącza zaplanowane zadania aktualizacji."},
   "security": {"name": "Zabezpieczenia / zalecane", "description": "Wyłącza sterowniki z Windows Update, odracza aktualizacje funkcji o 365 dni, a jakościowe o 4 dni, blokuje ponowne uruchomienie, gdy ktoś jest zalogowany, i z powrotem włącza automatyczne aktualizacje, usługi aktualizacji oraz ich zadania."},
   "disabled": {"name": "Wyłącz WSZYSTKIE aktualizacje", "description": "Ustawia NoAutoUpdate=1, zatrzymuje i wyłącza BITS, wuauserv i UsoSvc, czyści SoftwareDistribution i wyłącza wszystkie zaplanowane zadania aktualizacji. System przestaje otrzymywać poprawki zabezpieczeń."},
-  "pin-25h2": {"name": "Przypnij do Windows 11 25H2 (poprawki zabezpieczeń)", "description": "Przypina Windows Update do wersji Windows 11 25H2 przez TargetReleaseVersion, wyklucza aktualizacje sterowników, blokuje ponowne uruchomienie podczas pracy użytkownika i zachowuje miesięczne poprawki zabezpieczeń."}
+  "pin-version": {"name": "Zostań przy tej wersji Windows (poprawki zabezpieczeń)", "description": "Przypina Windows Update przez TargetReleaseVersion do wersji Windows 11 zainstalowanej teraz. Aktualizacje sterowników nie przychodzą, Windows nie uruchamia się ponownie, gdy jesteś zalogowany, a comiesięczne poprawki zabezpieczeń przychodzą dalej."}
  },
  "apps": {
   "1password": "Menedżer haseł, który trzyma loginy, karty i notatki w zaszyfrowanym sejfie.",

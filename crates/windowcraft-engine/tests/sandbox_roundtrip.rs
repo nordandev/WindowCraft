@@ -581,10 +581,16 @@ fn update_modes_are_snapshotted_and_keep_wsus_settings() {
     assert_eq!(rig.sandbox.scope.read(&policy, "DeferQualityUpdatesPeriodInDays").unwrap(), Some(RegValue::DWord(4)));
     assert_eq!(rig.sandbox.scope.read(&policy, "WUServer").unwrap(), Some(wsus.clone()), "WSUS must survive");
 
-    let pinned = rig.engine.catalog.update_mode("pin-25h2").unwrap().clone();
+    let version = RegPath::parse(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion").unwrap();
+    rig.sandbox.scope.write(&version, "DisplayVersion", &RegValue::String("26H2".to_owned())).unwrap();
+    let pinned = rig.engine.catalog.update_mode("pin-version").unwrap().clone();
     rig.engine.apply_update_mode(&pinned).unwrap();
-    assert_eq!(rig.engine.current_update_mode().unwrap(), "pin-25h2");
-    assert_eq!(rig.sandbox.scope.read(&policy, "TargetReleaseVersionInfo").unwrap(), Some(RegValue::String("25H2".to_owned())));
+    assert_eq!(rig.engine.current_update_mode().unwrap(), "pin-version");
+    assert_eq!(
+        rig.sandbox.scope.read(&policy, "TargetReleaseVersionInfo").unwrap(),
+        Some(RegValue::String("26H2".to_owned())),
+        "the pin follows the installed version"
+    );
     assert_eq!(rig.sandbox.scope.read(&policy, "WUServer").unwrap(), Some(wsus.clone()), "WSUS must survive");
 
     let disabled = rig.engine.catalog.update_mode("disabled").unwrap().clone();

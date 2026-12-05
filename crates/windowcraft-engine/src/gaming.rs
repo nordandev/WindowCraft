@@ -425,5 +425,12 @@ mod tests {
         assert_eq!(after_hdr_undo, "SwapEffectUpgradeEnable=1;VRROptimizeEnable=1;");
         assert_eq!(engine.detect(vrr).unwrap(), Detection::Applied);
         assert_eq!(engine.detect(auto_hdr).unwrap(), Detection::NotApplied);
+
+        // Undoing the older VRR change after a newer HDR change keeps HDR.
+        engine.run("HDR again", &[(auto_hdr, TweakAction::Set(true))], &cancel, |_, _| {}).unwrap();
+        engine.rollback_session(vrr_report.session).unwrap();
+        let after_vrr_undo = sandbox.scope.read(&path, "DirectXUserGlobalSettings").unwrap().unwrap().display();
+        assert_eq!(after_vrr_undo, "SwapEffectUpgradeEnable=1;AutoHDREnable=1;");
+        assert_eq!(engine.detect(auto_hdr).unwrap(), Detection::Applied);
     }
 }

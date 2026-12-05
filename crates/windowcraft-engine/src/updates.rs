@@ -7,7 +7,7 @@ use crate::registry::{RegPath, resolve_value};
 use crate::snapshot::{Change, SessionState};
 use crate::{cleaner, tasks};
 use std::path::PathBuf;
-use windowcraft_config::UpdateMode;
+use windowcraft_config::{DISPLAY_VERSION_TOKEN, UpdateMode};
 
 impl Engine {
     /// Applies an update mode inside one snapshot session.
@@ -30,7 +30,10 @@ impl Engine {
         let targets: Vec<_> = mode
             .registry
             .iter()
-            .map(|entry| resolve_value(entry, entry.value.as_deref(), self.ram_kb))
+            .map(|entry| match entry.value.as_deref() {
+                Some(DISPLAY_VERSION_TOKEN) => resolve_value(entry, Some(&self.display_version()?), self.ram_kb),
+                text => resolve_value(entry, text, self.ram_kb),
+            })
             .collect::<Result<_>>()?;
 
         let mut changes = Vec::with_capacity(targets.len() + mode.services.len());
@@ -40,6 +43,7 @@ impl Engine {
                 name: target.name.clone(),
                 before: self.scope.read(&target.path, &target.name)?,
                 after: target.value.clone(),
+                key: None,
             });
         }
         for rule in &mode.services {
@@ -93,6 +97,15 @@ impl Engine {
         Ok(())
     }
 
+    /// The installed Windows version as Windows Update names it, such as 26H2.
+    fn display_version(&self) -> Result<String> {
+        let key = RegPath::parse(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion")?;
+        match self.scope.read(&key, "DisplayVersion")? {
+            Some(crate::registry::RegValue::String(text)) if !text.trim().is_empty() => Ok(text.trim().to_owned()),
+            _ => Err(EngineError::Invalid("Windows reports no version (DisplayVersion) to stay on".to_owned())),
+        }
+    }
+
     /// Identifies the active mode from policy values.
     pub fn current_update_mode(&self) -> Result<&'static str> {
         use crate::registry::RegValue;
@@ -102,7 +115,7 @@ impl Engine {
         }
         let policy = RegPath::parse(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate")?;
         if self.scope.read(&policy, "TargetReleaseVersion")? == Some(RegValue::DWord(1)) {
-            return Ok("pin-25h2");
+            return Ok("pin-version");
         }
         let deferred = self.scope.read(&policy, "DeferFeatureUpdatesPeriodInDays")?;
         Ok(if deferred.is_some() { "security" } else { "default" })

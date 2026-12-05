@@ -37,7 +37,17 @@ pub struct Session {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum Change {
-    Registry { path: String, name: String, before: Option<RegValue>, after: Option<RegValue> },
+    Registry {
+        path: String,
+        name: String,
+        before: Option<RegValue>,
+        after: Option<RegValue>,
+        /// Set when only one `Key=Value;` pair inside a string value changed.
+        /// `before` and `after` then hold the value of that pair, and undo
+        /// changes only that pair. Records written before 2.0.0 have none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+    },
     Service { name: String, before: Option<StartupType>, after: StartupType },
     Task { path: String, before: bool, after: bool },
     Native {
@@ -65,6 +75,7 @@ impl Change {
 
     pub fn target(&self) -> String {
         match self {
+            Self::Registry { path, name, key: Some(key), .. } => format!("{path}\\{name} [{key}]"),
             Self::Registry { path, name, .. } => format!("{path}\\{name}"),
             Self::Service { name, .. } => format!("Service {name}"),
             Self::Task { path, .. } => format!("Task {path}"),
@@ -320,6 +331,7 @@ mod tests {
             name: "v".into(),
             before: None,
             after: Some(RegValue::DWord(value)),
+            key: None,
         }
     }
 

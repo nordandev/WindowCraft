@@ -305,8 +305,12 @@ impl Engine {
         let records = self.store.changes(state.undo_session())?;
         let mut values = Vec::new();
         for record in records.iter().filter(|record| record.owner == tweak_id) {
-            if let Change::Registry { path, name, before, .. } = &record.change {
-                values.push((format!("{path}\\{name}"), value_text(before.as_ref())));
+            if let Change::Registry { path, name, before, key, .. } = &record.change {
+                let target = match key {
+                    Some(key) => format!("{path}\\{name} [{key}]"),
+                    None => format!("{path}\\{name}"),
+                };
+                values.push((target, value_text(before.as_ref())));
             }
         }
         Ok(Some(values))
@@ -324,20 +328,22 @@ impl Engine {
         let mut writes = Vec::with_capacity(targets.len());
         let mut changes = Vec::with_capacity(targets.len() + tweak.services.len());
         for target in &targets {
-            let before = self.scope.read(&target.path, &target.name)?;
-            let after = merge_key(before.as_ref(), target.key.as_deref(), target.value.as_ref());
+            let raw = self.scope.read(&target.path, &target.name)?;
+            let merged = merge_key(raw.as_ref(), target.key.as_deref(), target.value.as_ref());
+            // A pair inside a string value is recorded on its own, so undoing
+            // one tweak leaves pairs that other tweaks set later alone.
+            let (before, after) = match &target.key {
+                Some(_) => (extract_key(raw, target.key.as_deref()), target.value.clone()),
+                None => (raw, merged.clone()),
+            };
             changes.push(Change::Registry {
                 path: target.path.display(),
                 name: target.name.clone(),
                 before,
-                after: after.clone(),
+                after,
+                key: target.key.clone(),
             });
-            writes.push(RegTarget {
-                path: target.path.clone(),
-                name: target.name.clone(),
-                value: after,
-                key: None,
-            });
+            writes.push(RegTarget { path: target.path.clone(), name: target.name.clone(), value: merged, key: None });
         }
         let mut service_targets = Vec::new();
         for rule in &tweak.services {
@@ -461,6 +467,7 @@ impl Engine {
                 name: target.name.clone(),
                 before: self.scope.read(&target.path, &target.name)?,
                 after: target.value.clone(),
+                key: None,
             });
         }
         for name in &feature.features {
@@ -525,6 +532,7 @@ impl Engine {
             name: name.to_owned(),
             before: self.scope.read(path, name)?,
             after: Some(value.clone()),
+            key: None,
         };
         self.tracked(label, owner, change, || self.scope.write(path, name, &value))
     }
@@ -569,8 +577,15 @@ impl Engine {
         let mut reverted = Vec::with_capacity(records.len());
         for record in records.iter().rev().filter(|record| !record.rolled_back) {
             let outcome = match &record.change {
-                Change::Registry { path, name, before, .. } => crate::registry::RegPath::parse(path)
+                Change::Registry { path, name, before, key: None, .. } => crate::registry::RegPath::parse(path)
                     .and_then(|path| self.scope.write_opt(&path, name, before.as_ref())),
+                Change::Registry { path, name, before, key: Some(key), .. } => {
+                    crate::registry::RegPath::parse(path).and_then(|path| {
+                        let live = self.scope.read(&path, name)?;
+                        let merged = merge_key(live.as_ref(), Some(key), before.as_ref());
+                        self.scope.write_opt(&path, name, merged.as_ref())
+                    })
+                }
                 Change::Service { name, before: Some(before), .. } => self.services.set_startup(name, *before),
                 Change::Native { feature: Some(FeatureStep { name, was_on: false }), .. } => {
                     self.native.disable_feature(name, &CancelToken::new())

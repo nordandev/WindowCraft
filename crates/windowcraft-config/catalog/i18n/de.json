@@ -86,7 +86,7 @@
   "disable-windows-ads": {"name": "Windows-Tipps, Werbung und Vorschläge deaktivieren", "description": "Deaktiviert CloudContent-Begrüßungstipps, Startmenü-Empfehlungen, OneDrive-Banner im Explorer, Vorschläge in den Einstellungen sowie Microsoft Store-Hinweise im Dialog Öffnen mit."},
   "disable-search-highlights": {"name": "Suchhighlights deaktivieren", "description": "Deaktiviert tägliche Illustrationen und trendende Inhalte im Suchfeld der Windows-Taskleiste."},
   "disable-game-dvr": {"name": "Game DVR-Hintergrundaufzeichnung deaktivieren", "description": "Deaktiviert die Hintergrundaufnahme von Spielclips über Windows Game DVR per Gruppenrichtlinie und Benutzereinstellungen zur Reduzierung der Spielelast."},
-  "disable-fast-startup": {"name": "Schnellstart deaktivieren", "description": "Setzt HiberbootEnabled auf 0, sodass Windows vollständig herunterfährt statt einen Hybridstart zu nutzen, während der manuelle Ruhezustand verfügbar bleibt."},
+  "disable-fast-startup": {"name": "Schnellstart deaktivieren", "description": "Setzt HiberbootEnabled auf 0, Windows fährt den Kernel so vollständig herunter statt hybrid zu starten. Der Ruhezustand im Energiemenü funktioniert weiter."},
   "disable-vbs": {"name": "Virtualisierungsbasierte Sicherheit (VBS) und Speicher-Integrität deaktivieren", "description": "Deaktiviert VBS und die Hypervisor-geschützte Codeintegrität (HVCI) über die DeviceGuard-Registrierungseinstellungen.", "notice": "Verringert den Kernelschutz gegen Exploits im Austausch gegen geringeren Overhead in Spielen. Starten Sie Windows nach dieser Änderung neu."},
   "taskbar-clock-seconds": {"name": "Sekunden in der Taskleistenuhr", "description": "Zeigt Sekunden neben Stunden und Minuten in der Uhr im Infobereich an."},
   "taskbar-combine": {"name": "Taskleistenschaltflächen gruppieren", "description": "Legt fest, wann geöffnete Fenster zu einer Taskleistenschaltfläche gruppiert werden, und startet den Explorer neu.", "options": [
@@ -180,7 +180,7 @@
   "default": {"name": "Standard", "description": "Entfernt die von WindowCraft gesetzten Updaterichtlinien, setzt BITS und wuauserv wieder auf Manuell und UsoSvc auf Automatisch und schaltet die geplanten Updateaufgaben wieder ein."},
   "security": {"name": "Sicherheit / empfohlen", "description": "Schließt Treiber von Windows Update aus, verschiebt Funktionsupdates um 365 Tage und Qualitätsupdates um 4 Tage, verhindert Neustarts, solange jemand angemeldet ist, und schaltet automatische Updates, die Update-Dienste und die Update-Aufgaben wieder ein."},
   "disabled": {"name": "ALLE Updates abschalten", "description": "Setzt NoAutoUpdate=1, beendet und deaktiviert BITS, wuauserv und UsoSvc, leert SoftwareDistribution und deaktiviert alle geplanten Updateaufgaben. Das System erhält keine Sicherheitsupdates mehr."},
-  "pin-25h2": {"name": "Auf Windows 11 25H2 fixieren (Sicherheitsupdates)", "description": "Fixiert Windows Update per TargetReleaseVersion auf Windows 11 25H2, schließt Treiberupdates aus, verhindert Neustarts bei angemeldeten Benutzern und hält monatliche Sicherheitsupdates aktiv."}
+  "pin-version": {"name": "Bei dieser Windows-Version bleiben (Sicherheitsupdates)", "description": "Fixiert Windows Update per TargetReleaseVersion auf die jetzt installierte Windows 11-Version. Treiberupdates bleiben aus, Windows startet nicht neu, solange Sie angemeldet sind, und monatliche Sicherheitsupdates kommen weiter."}
  },
  "apps": {
   "1password": "Passwortmanager, der Anmeldedaten, Karten und Notizen in einem verschlüsselten Tresor speichert.",

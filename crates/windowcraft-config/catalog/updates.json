@@ -68,13 +68,13 @@
     ]
   },
   {
-    "id": "pin-25h2",
-    "name": "Pin to Windows 11 25H2 (Security Updates)",
-    "description": "Pins Windows Update to Windows 11 25H2 via TargetReleaseVersion, excludes driver updates, prevents restarts while signed in, and keeps monthly security patches enabled.",
+    "id": "pin-version",
+    "name": "Stay on this Windows version (security updates)",
+    "description": "Pins Windows Update to the Windows 11 version installed now through TargetReleaseVersion. Driver updates stay out, Windows does not restart while you are signed in, and monthly security updates keep coming.",
     "registry": [
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "ProductVersion", "kind": "String", "value": "Windows 11", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "TargetReleaseVersion", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
-      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "TargetReleaseVersionInfo", "kind": "String", "value": "25H2", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "TargetReleaseVersionInfo", "kind": "String", "value": "{display_version}", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "ExcludeWUDriversInQualityUpdate", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Device Metadata", "name": "PreventDeviceMetadataFromNetwork", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DriverSearching", "name": "DontSearchWindowsUpdate", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
