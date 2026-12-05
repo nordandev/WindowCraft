@@ -3103,7 +3103,7 @@ mod tests {
         let mut rig = rig("uipreset");
         send(&mut rig.app, Message::Navigate(Page::Tweaks));
         send(&mut rig.app, Message::Preset(PresetName::Standard));
-        assert_eq!(rig.app.selected_tweaks.len(), 13);
+        assert_eq!(rig.app.selected_tweaks.len(), 14);
         send(&mut rig.app, Message::ClearTweaks);
         assert!(rig.app.selected_tweaks.is_empty());
     }
@@ -3847,7 +3847,8 @@ mod tests {
         assert!(rig.app.clean_selected.is_empty(), "nothing before a scan");
         let results = scan();
         send(&mut rig.app, Message::CleanResults(results, Vec::new()));
-        let expected: BTreeSet<&str> = ["temp-user", "temp-system", "cbs-logs", "minidump"].into_iter().collect();
+        let expected: BTreeSet<&str> =
+            ["temp-user", "temp-system", "cbs-logs", "minidump", "delivery-optimization"].into_iter().collect();
         assert_eq!(rig.app.clean_selected, expected);
         assert!(rig.app.selected_orphans.is_empty());
 

@@ -17,9 +17,9 @@ const SHORT: Duration = Duration::from_secs(120);
 const LONG: Duration = Duration::from_secs(3 * 60 * 60);
 
 const UPDATE_SERVICES: [&str; 4] = ["BITS", "wuauserv", "appidsvc", "cryptsvc"];
-const UPDATE_DLLS: [&str; 15] = [
-    "atl.dll", "urlmon.dll", "mshtml.dll", "jscript.dll", "vbscript.dll", "msxml3.dll", "msxml6.dll",
-    "wuapi.dll", "wuaueng.dll", "wups.dll", "wups2.dll", "qmgr.dll", "qmgrprxy.dll", "wucltux.dll", "wuwebv.dll",
+const UPDATE_DLLS: [&str; 10] = [
+    "atl.dll", "urlmon.dll", "msxml3.dll", "msxml6.dll", "wuapi.dll", "wuaueng.dll", "wups.dll", "wups2.dll",
+    "qmgr.dll", "qmgrprxy.dll",
 ];
 
 fn windows_dir(child: &str) -> PathBuf {

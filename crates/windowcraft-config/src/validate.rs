@@ -19,6 +19,13 @@ pub fn check_registry_entry(owner: &str, entry: &RegistryEntry) -> Result<(), St
         return Err(format!("{owner}: malformed path '{}'", entry.path));
     }
 
+    if entry.key.as_deref().is_some_and(|key| key.is_empty() || key.contains('=') || key.contains(';')) {
+        return Err(format!("{owner}: invalid key name for {}", entry.name));
+    }
+    if entry.key.is_some() && entry.kind != RegKind::String {
+        return Err(format!("{owner}: '{}' sets a key inside a non-String value", entry.name));
+    }
+
     let mut values: Vec<&str> = entry.value.iter().chain(entry.original.iter()).map(String::as_str).collect();
     if let Some(per_option) = &entry.values {
         values.extend(per_option.values().map(String::as_str));
@@ -95,7 +102,11 @@ impl Catalog {
 
         check_ids("applications", self.apps.iter().map(|app| app.id.as_str()), &mut problems);
         check_ids("tweaks", self.tweaks.iter().map(|tweak| tweak.id.as_str()), &mut problems);
-        check_ids("tweaks.legacy", self.tweaks.iter().map(|tweak| tweak.legacy_id.as_str()), &mut problems);
+        check_ids(
+            "tweaks.legacy",
+            self.tweaks.iter().map(|tweak| tweak.legacy_id.as_str()).filter(|id| !id.is_empty()),
+            &mut problems,
+        );
         check_ids("features", self.features.iter().map(|feature| feature.id.as_str()), &mut problems);
         check_ids("appx", self.appx.iter().map(|package| package.id.as_str()), &mut problems);
         check_ids("dns", self.dns.iter().map(|provider| provider.id.as_str()), &mut problems);
@@ -193,6 +204,7 @@ mod tests {
             original: Some("0".to_owned()),
             default_on: None,
             values: None,
+            key: None,
         }
     }
 

@@ -40,11 +40,11 @@ fn application_counts_match_specification() {
 #[test]
 fn tweak_counts_match_specification() {
     let catalog = catalog();
-    assert_eq!(catalog.tweaks.len(), 68);
+    assert_eq!(catalog.tweaks.len(), 76);
     let count = |group| catalog.tweaks.iter().filter(|tweak| tweak.group == group).count();
-    assert_eq!(count(TweakGroup::Essential), 18);
-    assert_eq!(count(TweakGroup::Advanced), 23);
-    assert_eq!(count(TweakGroup::Preferences), 25);
+    assert_eq!(count(TweakGroup::Essential), 19);
+    assert_eq!(count(TweakGroup::Advanced), 26);
+    assert_eq!(count(TweakGroup::Preferences), 29);
     assert_eq!(count(TweakGroup::Performance), 2);
 }
 
@@ -63,9 +63,9 @@ fn tool_and_appx_counts_match_specification() {
 fn preset_sizes_match_specification() {
     let catalog = catalog();
     assert_eq!(catalog.preset(PresetName::Minimal).len(), 6);
-    assert_eq!(catalog.preset(PresetName::Standard).len(), 13);
-    assert_eq!(catalog.preset(PresetName::Advanced).len(), 21);
-    assert_eq!(catalog.presets.appx_default.len(), 14);
+    assert_eq!(catalog.preset(PresetName::Standard).len(), 14);
+    assert_eq!(catalog.preset(PresetName::Advanced).len(), 22);
+    assert_eq!(catalog.presets.appx_default.len(), 13);
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn each_preset_contains_the_one_below_and_starts_with_a_restore_point() {
 #[test]
 fn every_winutil_id_maps_to_a_catalog_item() {
     let catalog = catalog();
-    assert!(catalog.tweaks.iter().all(|tweak| tweak.legacy_id.starts_with("WPF")));
+    assert!(catalog.tweaks.iter().filter(|t| !t.legacy_id.is_empty()).all(|tweak| tweak.legacy_id.starts_with("WPF")));
     assert!(catalog.features.iter().all(|feature| feature.legacy_id.starts_with("WPF")));
     assert!(catalog.appx.iter().all(|package| !package.legacy_id.is_empty()));
     assert_eq!(catalog.tweak_by_legacy("WPFTweaksActivity").map(|tweak| tweak.id.as_str()), Some("activity"));
@@ -286,6 +286,7 @@ fn registry_validation_rejects_bad_entries() {
         original: Some(REMOVE_ENTRY.into()),
         default_on: None,
         values: None,
+        key: None,
     };
     assert!(check_registry_entry("t", &good).is_ok());
     for path in ["HKXX\\A", "HKLM:\\A", "HKLM\\A\\", "HKLM\\A\\\\B", "A"] {

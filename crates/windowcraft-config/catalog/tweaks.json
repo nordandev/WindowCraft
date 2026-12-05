@@ -95,29 +95,6 @@
     ]
   },
   {
-    "id": "revert-start-menu",
-    "name": "Restore the previous Start menu layout",
-    "description": "Sets a feature override key to use the earlier Start menu layout. Does not work when update KB5089573 or a newer build is installed.",
-    "group": "essential",
-    "kind": "check",
-    "registry": [
-      {
-        "path": "HKLM\\SYSTEM\\ControlSet001\\Control\\FeatureManagement\\Overrides\\8\\3036241548",
-        "name": "EnabledState",
-        "kind": "DWord",
-        "value": "1",
-        "original": "<RemoveEntry>"
-      }
-    ],
-    "apply": [
-      {
-        "op": "require_kb_absent",
-        "kb": "KB5089573"
-      }
-    ],
-    "notice": "Has no effect on builds that include KB5089573 or later."
-  },
-  {
     "id": "disable-store-search",
     "name": "Block Microsoft Store suggestions in Start search",
     "description": "Denies access to the local store.db file so Start menu searches stop showing suggested Microsoft Store applications.",
@@ -137,7 +114,8 @@
         "path": "%LOCALAPPDATA%\\Packages\\Microsoft.WindowsStore_8wekyb3d8bbwe\\LocalState\\store.db",
         "sid": "S-1-1-0"
       }
-    ]
+    ],
+    "notice": "Blocking access to store.db can occasionally cause errors or slow launches in the Microsoft Store app itself."
   },
   {
     "id": "location",
@@ -179,8 +157,8 @@
   },
   {
     "id": "services",
-    "name": "Set services to manual start",
-    "description": "Sets MapsBroker and StorSvc to manual start and disables the CscService, DiagTrack, and SharedAccess services.",
+    "name": "Set background services to manual or disabled",
+    "description": "Sets MapsBroker to manual start and disables the optional CscService, RemoteRegistry, and RetailDemo services without affecting Mobile Hotspot or Store storage.",
     "group": "essential",
     "kind": "check",
     "services": [
@@ -191,28 +169,22 @@
         "optional": true
       },
       {
-        "name": "DiagTrack",
-        "startup": "Disabled",
-        "original": "Automatic",
-        "optional": false
-      },
-      {
         "name": "MapsBroker",
         "startup": "Manual",
         "original": "Automatic",
         "optional": false
       },
       {
-        "name": "StorSvc",
-        "startup": "Manual",
-        "original": "Automatic",
-        "optional": false
+        "name": "RemoteRegistry",
+        "startup": "Disabled",
+        "original": "Manual",
+        "optional": true
       },
       {
-        "name": "SharedAccess",
+        "name": "RetailDemo",
         "startup": "Disabled",
-        "original": "Automatic",
-        "optional": false
+        "original": "Manual",
+        "optional": true
       }
     ]
   },
@@ -231,7 +203,7 @@
         "original": "3670016"
       }
     ],
-    "notice": "Restart Windows after changing this setting."
+    "notice": "Restart Windows after changing this setting. On PCs with 16 GB RAM or more, memory savings are minimal and service isolation is reduced."
   },
   {
     "id": "brave-debloat",
@@ -351,8 +323,8 @@
   },
   {
     "id": "edge-debloat",
-    "name": "Turn off Microsoft Edge promotions and diagnostic data",
-    "description": "Applies group policies in Microsoft Edge to disable diagnostic data, rewards, shopping tools, collections, web widgets, and first-run prompts.",
+    "name": "Turn off Microsoft Edge promotions, AI sidebar, and background launch",
+    "description": "Applies group policies in Microsoft Edge to disable diagnostic data, rewards, shopping tools, collections, Copilot sidebar, Startup Boost, background mode, and first-run prompts.",
     "group": "advanced",
     "kind": "check",
     "registry": [
@@ -471,6 +443,34 @@
       {
         "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
         "name": "DefaultBrowserSettingsCampaignEnabled",
+        "kind": "DWord",
+        "value": "0",
+        "original": "<RemoveEntry>"
+      },
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
+        "name": "HubsSidebarEnabled",
+        "kind": "DWord",
+        "value": "0",
+        "original": "<RemoveEntry>"
+      },
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
+        "name": "StartupBoostEnabled",
+        "kind": "DWord",
+        "value": "0",
+        "original": "<RemoveEntry>"
+      },
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
+        "name": "BackgroundModeEnabled",
+        "kind": "DWord",
+        "value": "0",
+        "original": "<RemoveEntry>"
+      },
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
+        "name": "CopilotCDPPageContext",
         "kind": "DWord",
         "value": "0",
         "original": "<RemoveEntry>"
@@ -664,7 +664,8 @@
         "op": "winget_install",
         "id": "Microsoft.Edge"
       }
-    ]
+    ],
+    "notice": "Microsoft patched --force-uninstall on recent Windows 11 builds outside the EEA. If Edge stays installed, use the Edge policy tweak to disable its background launch instead."
   },
   {
     "id": "disable-bit-locker",
@@ -823,13 +824,6 @@
         "original": "1"
       },
       {
-        "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
-        "name": "TaskbarMn",
-        "kind": "DWord",
-        "value": "0",
-        "original": "1"
-      },
-      {
         "path": "HKCU\\Control Panel\\Desktop",
         "name": "UserPreferencesMask",
         "kind": "Binary",
@@ -912,16 +906,51 @@
   },
   {
     "id": "windows-ai",
-    "name": "Remove Windows AI components",
-    "description": "Hides the AI components settings page, disables Notepad AI, stops WSAIFabricSvc, removes Copilot and CoreAI packages, and disables Recall.",
+    "name": "Remove Windows AI components and policies",
+    "description": "Applies Windows AI policies to disable Recall snapshots, Click to Do, Paint AI, Copilot, and Notepad AI, stops WSAIFabricSvc, removes Copilot and CoreAI packages, and disables Recall.",
     "group": "advanced",
     "kind": "check",
     "registry": [
       {
-        "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer",
-        "name": "SettingsPageVisibility",
-        "kind": "String",
-        "value": "hide:aicomponents",
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+        "name": "DisableAIDataAnalysis",
+        "kind": "DWord",
+        "value": "1",
+        "original": "<RemoveEntry>"
+      },
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+        "name": "DisableClickToDo",
+        "kind": "DWord",
+        "value": "1",
+        "original": "<RemoveEntry>"
+      },
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+        "name": "DisableCocreator",
+        "kind": "DWord",
+        "value": "1",
+        "original": "<RemoveEntry>"
+      },
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+        "name": "DisableGenerativeFill",
+        "kind": "DWord",
+        "value": "1",
+        "original": "<RemoveEntry>"
+      },
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+        "name": "DisableImageCreator",
+        "kind": "DWord",
+        "value": "1",
+        "original": "<RemoveEntry>"
+      },
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot",
+        "name": "TurnOffWindowsCopilot",
+        "kind": "DWord",
+        "value": "1",
         "original": "<RemoveEntry>"
       },
       {
@@ -1029,7 +1058,8 @@
         "op": "unblock_directory",
         "path": "%SystemRoot%\\Installer\\Razer"
       }
-    ]
+    ],
+    "notice": "Also disables automatic Windows driver searching and device co-installers for all newly connected hardware, not just Razer devices."
   },
   {
     "id": "logi-block",
@@ -1225,7 +1255,7 @@
         "enabled": true
       }
     ],
-    "notice": "Restart Windows after changing this setting.",
+    "notice": "Restart Windows after changing this setting. Fully disabling IPv6 is not recommended by Microsoft and can break Microsoft Store, WSL, or Hyper-V; prefer IPv4 over IPv6 instead.",
     "exclusive": "ipv6"
   },
   {
@@ -1272,23 +1302,194 @@
     "notice": "Sign out or restart for the change to take effect. Saved folder views are deleted, and undo does not bring them back."
   },
   {
+    "id": "disable-windows-ads",
+    "name": "Turn off Windows tips, ads, and suggestions",
+    "description": "Disables CloudContent welcome tips, Start menu recommendations, File Explorer OneDrive banners, Settings suggestions, and Microsoft Store prompts in Open with.",
+    "group": "essential",
+    "kind": "check",
+    "registry": [
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent",
+        "name": "DisableSoftLanding",
+        "kind": "DWord",
+        "value": "1",
+        "original": "<RemoveEntry>"
+      },
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent",
+        "name": "DisableCloudOptimizedContent",
+        "kind": "DWord",
+        "value": "1",
+        "original": "<RemoveEntry>"
+      },
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\CloudContent",
+        "name": "DisableConsumerAccountStateContent",
+        "kind": "DWord",
+        "value": "1",
+        "original": "<RemoveEntry>"
+      },
+      {
+        "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SoftLandingEnabled",
+        "kind": "DWord",
+        "value": "0",
+        "original": "1"
+      },
+      {
+        "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SubscribedContent-338388Enabled",
+        "kind": "DWord",
+        "value": "0",
+        "original": "1"
+      },
+      {
+        "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SubscribedContent-338389Enabled",
+        "kind": "DWord",
+        "value": "0",
+        "original": "1"
+      },
+      {
+        "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SubscribedContent-353698Enabled",
+        "kind": "DWord",
+        "value": "0",
+        "original": "1"
+      },
+      {
+        "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+        "name": "SystemPaneSuggestionsEnabled",
+        "kind": "DWord",
+        "value": "0",
+        "original": "1"
+      },
+      {
+        "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+        "name": "Start_IrisRecommendations",
+        "kind": "DWord",
+        "value": "0",
+        "original": "1"
+      },
+      {
+        "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+        "name": "ShowSyncProviderNotifications",
+        "kind": "DWord",
+        "value": "0",
+        "original": "1"
+      },
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer",
+        "name": "NoUseStoreOpenWith",
+        "kind": "DWord",
+        "value": "1",
+        "original": "<RemoveEntry>"
+      }
+    ]
+  },
+  {
+    "id": "disable-search-highlights",
+    "name": "Turn off Search Highlights",
+    "description": "Disables daily illustrations and trending content inside the Windows taskbar search box.",
+    "group": "essential",
+    "kind": "check",
+    "registry": [
+      {
+        "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings",
+        "name": "IsDynamicSearchBoxEnabled",
+        "kind": "DWord",
+        "value": "0",
+        "original": "1"
+      },
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search",
+        "name": "EnableDynamicContentInWSB",
+        "kind": "DWord",
+        "value": "0",
+        "original": "<RemoveEntry>"
+      }
+    ]
+  },
+  {
+    "id": "disable-game-dvr",
+    "name": "Turn off Game DVR background recording",
+    "description": "Disables Windows Game DVR background clip capture through group policy and user settings to reduce gaming overhead.",
+    "group": "advanced",
+    "kind": "check",
+    "registry": [
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\GameDVR",
+        "name": "AllowGameDVR",
+        "kind": "DWord",
+        "value": "0",
+        "original": "<RemoveEntry>"
+      },
+      {
+        "path": "HKCU\\System\\GameConfigStore",
+        "name": "GameDVR_Enabled",
+        "kind": "DWord",
+        "value": "0",
+        "original": "1"
+      },
+      {
+        "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR",
+        "name": "AppCaptureEnabled",
+        "kind": "DWord",
+        "value": "0",
+        "original": "1"
+      }
+    ]
+  },
+  {
+    "id": "disable-fast-startup",
+    "name": "Turn off Fast Startup",
+    "description": "Sets HiberbootEnabled to 0 so Windows performs a full kernel shutdown instead of hybrid boot while keeping manual hibernation available.",
+    "group": "advanced",
+    "kind": "check",
+    "registry": [
+      {
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power",
+        "name": "HiberbootEnabled",
+        "kind": "DWord",
+        "value": "0",
+        "original": "1"
+      }
+    ]
+  },
+  {
+    "id": "disable-vbs",
+    "name": "Turn off Virtualization-Based Security (VBS) and Memory Integrity",
+    "description": "Disables VBS and Hypervisor-Protected Code Integrity (HVCI) through DeviceGuard registry settings.",
+    "group": "advanced",
+    "kind": "check",
+    "registry": [
+      {
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard",
+        "name": "EnableVirtualizationBasedSecurity",
+        "kind": "DWord",
+        "value": "0",
+        "original": "1"
+      },
+      {
+        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity",
+        "name": "Enabled",
+        "kind": "DWord",
+        "value": "0",
+        "original": "1"
+      }
+    ],
+    "notice": "Reduces kernel exploit protection in exchange for lower gaming overhead. Restart Windows after changing this setting."
+  },
+  {
     "id": "detailed-bso-d",
     "name": "Detailed stop error screen",
-    "description": "Shows the stop code parameters on the crash screen and leaves out the sad face.",
+    "description": "Displays the four hexadecimal stop code parameters on the Windows crash screen.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
       {
         "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl",
         "name": "DisplayParameters",
-        "kind": "DWord",
-        "value": "1",
-        "original": "0",
-        "default_on": false
-      },
-      {
-        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Control\\CrashControl",
-        "name": "DisableEmoticon",
         "kind": "DWord",
         "value": "1",
         "original": "0",
@@ -1387,7 +1588,7 @@
         "name": "Hidden",
         "kind": "DWord",
         "value": "1",
-        "original": "0",
+        "original": "2",
         "default_on": false
       }
     ],
@@ -1598,13 +1799,21 @@
   {
     "id": "standby-fix",
     "name": "Network connectivity during Modern Standby",
-    "description": "Keeps network adapters connected on AC power while the system is in S0 low-power idle.",
+    "description": "Controls whether network adapters stay connected on AC and battery power while the system is in S0 low-power idle.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
       {
-        "path": "HKCU\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9",
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9",
         "name": "ACSettingIndex",
+        "kind": "DWord",
+        "value": "1",
+        "original": "0",
+        "default_on": true
+      },
+      {
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9",
+        "name": "DCSettingIndex",
         "kind": "DWord",
         "value": "1",
         "original": "0",
@@ -1640,7 +1849,7 @@
         "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer",
         "name": "SettingsPageVisibility",
         "kind": "String",
-        "value": "show:home",
+        "value": "<RemoveEntry>",
         "original": "hide:home",
         "default_on": true
       }
@@ -1654,12 +1863,30 @@
     "kind": "toggle",
     "registry": [
       {
+        "path": "HKCU\\Software\\Policies\\Microsoft\\Windows\\Explorer",
+        "name": "DisableSearchBoxSuggestions",
+        "kind": "DWord",
+        "value": "<RemoveEntry>",
+        "original": "1",
+        "default_on": true
+      },
+      {
         "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Search",
         "name": "BingSearchEnabled",
         "kind": "DWord",
         "value": "1",
         "original": "0",
         "default_on": true
+      }
+    ],
+    "apply": [
+      {
+        "op": "restart_explorer"
+      }
+    ],
+    "undo": [
+      {
+        "op": "restart_explorer"
       }
     ]
   },
@@ -1749,7 +1976,7 @@
       {
         "path": "HKCU\\Control Panel\\Accessibility\\StickyKeys",
         "name": "Flags",
-        "kind": "DWord",
+        "kind": "String",
         "value": "506",
         "original": "58",
         "default_on": true
@@ -1856,6 +2083,116 @@
         "value": "1",
         "original": "0",
         "default_on": false
+      }
+    ]
+  },
+  {
+    "id": "taskbar-clock-seconds",
+    "name": "Seconds in the taskbar clock",
+    "description": "Shows seconds next to hours and minutes in the system tray clock.",
+    "group": "preferences",
+    "kind": "toggle",
+    "registry": [
+      {
+        "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+        "name": "ShowSecondsInSystemClock",
+        "kind": "DWord",
+        "value": "1",
+        "original": "0",
+        "default_on": false
+      }
+    ]
+  },
+  {
+    "id": "taskbar-combine",
+    "name": "Taskbar button combining",
+    "description": "Controls when open windows are grouped into a single taskbar button and restarts File Explorer.",
+    "group": "preferences",
+    "kind": "segmented",
+    "registry": [
+      {
+        "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+        "name": "TaskbarGlomLevel",
+        "kind": "DWord",
+        "values": {
+          "Always": "<RemoveEntry>",
+          "When Full": "1",
+          "Never": "2"
+        }
+      }
+    ],
+    "apply": [
+      {
+        "op": "restart_explorer"
+      }
+    ],
+    "options": [
+      {
+        "label": "Always",
+        "description": "Always combines taskbar buttons and hides window titles."
+      },
+      {
+        "label": "When Full",
+        "description": "Combines buttons only when the taskbar runs out of space."
+      },
+      {
+        "label": "Never",
+        "description": "Shows each open window as its own labeled button."
+      }
+    ]
+  },
+  {
+    "id": "aero-shake",
+    "name": "Title bar window shake",
+    "description": "Minimizes all other open windows when you grab a title bar and shake it.",
+    "group": "preferences",
+    "kind": "toggle",
+    "registry": [
+      {
+        "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+        "name": "DisallowShaking",
+        "kind": "DWord",
+        "value": "0",
+        "original": "1",
+        "default_on": false
+      }
+    ]
+  },
+  {
+    "id": "sudo-mode",
+    "name": "Sudo for Windows",
+    "description": "Configures the native Windows 11 24H2+ sudo command elevation mode.",
+    "group": "preferences",
+    "kind": "segmented",
+    "registry": [
+      {
+        "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Sudo",
+        "name": "Enabled",
+        "kind": "DWord",
+        "values": {
+          "Disabled": "<RemoveEntry>",
+          "New Window": "1",
+          "Input Closed": "2",
+          "Inline": "3"
+        }
+      }
+    ],
+    "options": [
+      {
+        "label": "Disabled",
+        "description": "Turns off the sudo command."
+      },
+      {
+        "label": "New Window",
+        "description": "Runs elevated commands in a separate console window."
+      },
+      {
+        "label": "Input Closed",
+        "description": "Runs inline with standard input closed for extra isolation."
+      },
+      {
+        "label": "Inline",
+        "description": "Runs elevated commands directly in the current terminal."
       }
     ]
   },

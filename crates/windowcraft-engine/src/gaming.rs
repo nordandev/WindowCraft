@@ -188,6 +188,20 @@ fn entry(path: &str, name: &str, kind: RegKind, on: &str, off: &str) -> Registry
         original: Some(off.to_owned()),
         default_on: None,
         values: None,
+        key: None,
+    }
+}
+
+fn directx_flag(flag: &str, default_on: bool) -> RegistryEntry {
+    RegistryEntry {
+        path: r"HKCU\Software\Microsoft\DirectX\UserGpuPreferences".to_owned(),
+        name: "DirectXUserGlobalSettings".to_owned(),
+        kind: RegKind::String,
+        value: Some("1".to_owned()),
+        original: Some("0".to_owned()),
+        default_on: Some(default_on),
+        values: None,
+        key: Some(flag.to_owned()),
     }
 }
 
@@ -225,14 +239,20 @@ pub fn display_toggles() -> Vec<Tweak> {
         toggle(
             "vrr",
             "Variable Refresh Rate",
-            "Per-user DirectX VRR optimization.",
-            vec![entry(
-                r"HKCU\Software\Microsoft\DirectX\UserGpuPreferences",
-                "DirectXUserGlobalSettings",
-                RegKind::String,
-                "VRROptimizeEnable=1;",
-                "VRROptimizeEnable=0;",
-            )],
+            "Per-user DirectX VRR optimization (VRROptimizeEnable).",
+            vec![directx_flag("VRROptimizeEnable", false)],
+        ),
+        toggle(
+            "windowed-optimizations",
+            "Optimizations for windowed games",
+            "Swap-effect flip model optimization for DX10/DX11 windowed games (SwapEffectUpgradeEnable).",
+            vec![directx_flag("SwapEffectUpgradeEnable", true)],
+        ),
+        toggle(
+            "auto-hdr",
+            "Auto HDR",
+            "Automatic HDR tone-mapping for SDR DirectX games on HDR displays (AutoHDREnable).",
+            vec![directx_flag("AutoHDREnable", false)],
         ),
         toggle(
             "fullscreen-optimizations",
@@ -354,5 +374,56 @@ mod tests {
                 windowcraft_config::validate::check_registry_entry(&tweak.id, entry).unwrap();
             }
         }
+    }
+
+    #[test]
+    fn directx_toggles_preserve_sibling_flags_and_detect_drift() {
+        use crate::executor::{Detection, TweakAction};
+        use crate::jobs::CancelToken;
+        let sandbox = Sandbox::new("dxflags");
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine {
+            scope: sandbox.scope.clone(),
+            services: std::sync::Arc::new(crate::services::MemoryServices::default()),
+            native: std::sync::Arc::new(crate::executor::RecordingRunner::default()),
+            store: std::sync::Arc::new(crate::SnapshotStore::open(&dir.path().join("dx.redb")).unwrap()),
+            catalog: std::sync::Arc::new(windowcraft_config::Catalog::load().unwrap()),
+            ram_kb: 0,
+            os_build: "26200.1".to_owned(),
+        };
+        let path = RegPath::parse(r"HKCU\Software\Microsoft\DirectX\UserGpuPreferences").unwrap();
+        sandbox
+            .scope
+            .write(&path, "DirectXUserGlobalSettings", &RegValue::String("SwapEffectUpgradeEnable=1;".to_owned()))
+            .unwrap();
+
+        let toggles = display_toggles();
+        let vrr = toggles.iter().find(|t| t.id == "vrr").unwrap();
+        let auto_hdr = toggles.iter().find(|t| t.id == "auto-hdr").unwrap();
+        let windowed = toggles.iter().find(|t| t.id == "windowed-optimizations").unwrap();
+
+        assert_eq!(engine.detect(windowed).unwrap(), Detection::Applied);
+        assert_eq!(engine.detect(vrr).unwrap(), Detection::NotApplied);
+        assert_eq!(engine.detect(auto_hdr).unwrap(), Detection::NotApplied);
+
+        let cancel = CancelToken::new();
+        let vrr_report = engine.run("VRR", &[(vrr, TweakAction::Set(true))], &cancel, |_, _| {}).unwrap();
+        assert!(vrr_report.failed.is_empty());
+        let hdr_report = engine.run("HDR", &[(auto_hdr, TweakAction::Set(true))], &cancel, |_, _| {}).unwrap();
+        assert!(hdr_report.failed.is_empty());
+
+        let live = sandbox.scope.read(&path, "DirectXUserGlobalSettings").unwrap().unwrap().display();
+        assert_eq!(live, "SwapEffectUpgradeEnable=1;VRROptimizeEnable=1;AutoHDREnable=1;");
+        assert_eq!(engine.detect(vrr).unwrap(), Detection::Applied);
+        assert_eq!(engine.detect(auto_hdr).unwrap(), Detection::Applied);
+        assert_eq!(engine.detect(windowed).unwrap(), Detection::Applied);
+        assert!(engine.detect_drift().unwrap().is_empty());
+
+        // Rollback HDR restores the exact string with VRR and SwapEffect still intact.
+        engine.rollback_session(hdr_report.session).unwrap();
+        let after_hdr_undo = sandbox.scope.read(&path, "DirectXUserGlobalSettings").unwrap().unwrap().display();
+        assert_eq!(after_hdr_undo, "SwapEffectUpgradeEnable=1;VRROptimizeEnable=1;");
+        assert_eq!(engine.detect(vrr).unwrap(), Detection::Applied);
+        assert_eq!(engine.detect(auto_hdr).unwrap(), Detection::NotApplied);
     }
 }

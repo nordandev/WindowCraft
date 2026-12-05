@@ -101,6 +101,9 @@ impl Engine {
             return Ok("disabled");
         }
         let policy = RegPath::parse(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate")?;
+        if self.scope.read(&policy, "TargetReleaseVersion")? == Some(RegValue::DWord(1)) {
+            return Ok("pin-25h2");
+        }
         let deferred = self.scope.read(&policy, "DeferFeatureUpdatesPeriodInDays")?;
         Ok(if deferred.is_some() { "security" } else { "default" })
     }

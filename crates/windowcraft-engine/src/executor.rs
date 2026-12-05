@@ -152,6 +152,26 @@ fn desired_text<'a>(entry: &'a RegistryEntry, action: &TweakAction) -> Option<&'
     }
 }
 
+fn extract_key(value: Option<RegValue>, key: Option<&str>) -> Option<RegValue> {
+    let Some(key) = key else { return value };
+    match value {
+        Some(RegValue::String(text) | RegValue::ExpandString(text)) => {
+            crate::registry::kv_get(&text, key).map(|v| RegValue::String(v.to_owned()))
+        }
+        _ => None,
+    }
+}
+
+fn merge_key(before: Option<&RegValue>, key: Option<&str>, desired: Option<&RegValue>) -> Option<RegValue> {
+    let Some(key) = key else { return desired.cloned() };
+    let raw = match before {
+        Some(RegValue::String(text) | RegValue::ExpandString(text)) => Some(text.as_str()),
+        _ => None,
+    };
+    let val = desired.map(RegValue::display);
+    crate::registry::kv_set(raw, key, val.as_deref()).map(RegValue::String)
+}
+
 /// True when a live value, or its absence, equals the wanted value. A missing
 /// value stands for `absent`, the state `default_on` names, when there is one.
 fn same_value(live: Option<&RegValue>, want: Option<&RegValue>, absent: Option<Option<&RegValue>>) -> bool {
@@ -192,7 +212,7 @@ impl Engine {
         let (mut matched, mut total) = (0, 0);
         for (entry, target) in tweak.registry.iter().zip(self.registry_targets(&tweak.registry, &TweakAction::Apply)?) {
             total += 1;
-            let live = self.scope.read(&target.path, &target.name)?;
+            let live = extract_key(self.scope.read(&target.path, &target.name)?, target.key.as_deref());
             let absent = self.absent_value(entry)?;
             let same = same_value(live.as_ref(), target.value.as_ref(), absent.as_ref().map(Option::as_ref));
             matched += usize::from(same);
@@ -217,7 +237,7 @@ impl Engine {
             let action = TweakAction::Select(option.value().to_owned());
             let mut all = true;
             for target in self.registry_targets(&tweak.registry, &action)? {
-                let live = self.scope.read(&target.path, &target.name)?;
+                let live = extract_key(self.scope.read(&target.path, &target.name)?, target.key.as_deref());
                 all &= match (&live, &target.value) {
                     (Some(live), Some(want)) => live.matches(want),
                     (None, None) => true,
@@ -236,8 +256,11 @@ impl Engine {
         let snapshot = self.undo_values(&tweak.id)?;
         let mut rows = Vec::new();
         for (entry, target) in tweak.registry.iter().zip(self.registry_targets(&tweak.registry, action)?) {
-            let live = self.scope.read(&target.path, &target.name)?;
-            let key = format!("{}\\{}", entry.path, entry.name);
+            let live = extract_key(self.scope.read(&target.path, &target.name)?, target.key.as_deref());
+            let key = match &entry.key {
+                Some(k) => format!("{}\\{} [{k}]", entry.path, entry.name),
+                None => format!("{}\\{}", entry.path, entry.name),
+            };
             let undo = snapshot.as_ref().and_then(|values| values.iter().find(|(k, _)| *k == key)).map_or_else(
                 || match entry.original.as_deref() {
                     None | Some(windowcraft_config::REMOVE_ENTRY) => "(remove value)".to_owned(),
@@ -298,13 +321,22 @@ impl Engine {
         }
 
         let targets = self.registry_targets(&tweak.registry, action)?;
+        let mut writes = Vec::with_capacity(targets.len());
         let mut changes = Vec::with_capacity(targets.len() + tweak.services.len());
         for target in &targets {
+            let before = self.scope.read(&target.path, &target.name)?;
+            let after = merge_key(before.as_ref(), target.key.as_deref(), target.value.as_ref());
             changes.push(Change::Registry {
                 path: target.path.display(),
                 name: target.name.clone(),
-                before: self.scope.read(&target.path, &target.name)?,
-                after: target.value.clone(),
+                before,
+                after: after.clone(),
+            });
+            writes.push(RegTarget {
+                path: target.path.clone(),
+                name: target.name.clone(),
+                value: after,
+                key: None,
             });
         }
         let mut service_targets = Vec::new();
@@ -327,7 +359,7 @@ impl Engine {
         // Write-ahead: the undo record is durable before the first mutation.
         let indexes = self.store.record(session, &tweak.id, &changes)?;
 
-        let outcome = self.mutate(tweak, action, &targets, &service_targets, &native_ops, cancel);
+        let outcome = self.mutate(tweak, action, &writes, &service_targets, &native_ops, cancel);
         if let Err(error) = outcome {
             let records: Vec<ChangeRecord> = self
                 .store
@@ -682,21 +714,29 @@ impl Engine {
         outcome
     }
 
+    fn lookup_tweak(&self, id: &str) -> Option<Tweak> {
+        self.catalog
+            .tweak(id)
+            .cloned()
+            .or_else(|| crate::gaming::display_toggles().into_iter().find(|tweak| tweak.id == id))
+    }
+
     /// Finds applied tweaks whose values no longer hold.
     pub fn detect_drift(&self) -> Result<Vec<Drift>> {
         let mut drifted = Vec::new();
         for state in self.store.applied()? {
             let mut entries = Vec::new();
-            let tweak = self.catalog.tweak(&state.tweak_id);
+            let tweak = self.lookup_tweak(&state.tweak_id);
             for (path, name, expected) in &state.registry {
                 let parsed = crate::registry::RegPath::parse(path)?;
-                let live = self.scope.read(&parsed, name)?;
-                let entry = tweak.and_then(|tweak| {
+                let entry = tweak.as_ref().and_then(|tweak| {
                     tweak.registry.iter().find(|entry| {
                         entry.name.eq_ignore_ascii_case(name)
                             && RegPath::parse(&entry.path).is_ok_and(|p| p.display().eq_ignore_ascii_case(path))
                     })
                 });
+                let key = entry.and_then(|entry| entry.key.as_deref());
+                let live = extract_key(self.scope.read(&parsed, name)?, key);
                 let absent = match entry {
                     Some(entry) => self.absent_value(entry)?,
                     None => None,
@@ -715,7 +755,7 @@ impl Engine {
             }
             if !entries.is_empty() {
                 let tweak_name =
-                    self.catalog.tweak(&state.tweak_id).map_or_else(|| state.tweak_id.clone(), |tweak| tweak.name.clone());
+                    tweak.as_ref().map_or_else(|| state.tweak_id.clone(), |tweak| tweak.name.clone());
                 drifted.push(Drift {
                     tweak_id: state.tweak_id.clone(),
                     tweak_name,
@@ -738,11 +778,24 @@ impl Engine {
         let mut repaired = 0;
         for drift in &drifted {
             let Some(state) = self.store.applied_state(&drift.tweak_id)? else { continue };
+            let tweak = self.lookup_tweak(&state.tweak_id);
             let audit = Change::native(format!("Re-applied {}", drift.tweak_name));
             self.store.record(session, &drift.tweak_id, &[audit])?;
             for (path, name, expected) in &state.registry {
                 let parsed = crate::registry::RegPath::parse(path)?;
-                self.scope.write_opt(&parsed, name, expected.as_ref())?;
+                let key = tweak.as_ref().and_then(|tweak| {
+                    tweak.registry.iter().find(|entry| {
+                        entry.name.eq_ignore_ascii_case(name)
+                            && RegPath::parse(&entry.path).is_ok_and(|p| p.display().eq_ignore_ascii_case(path))
+                    })
+                }).and_then(|entry| entry.key.as_deref());
+                let merged = if key.is_some() {
+                    let live = self.scope.read(&parsed, name)?;
+                    merge_key(live.as_ref(), key, expected.as_ref())
+                } else {
+                    expected.clone()
+                };
+                self.scope.write_opt(&parsed, name, merged.as_ref())?;
             }
             for (name, expected) in &state.services {
                 guard_change(name, *expected)?;

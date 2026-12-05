@@ -15,7 +15,8 @@
     "consumer-features",
     "prevent-device-metadata-from-network",
     "delivery-optimization",
-    "disable-store-search",
+    "disable-windows-ads",
+    "disable-search-highlights",
     "disable-explorer-auto-discovery",
     "wpbt",
     "services",
@@ -30,7 +31,8 @@
     "consumer-features",
     "prevent-device-metadata-from-network",
     "delivery-optimization",
-    "disable-store-search",
+    "disable-windows-ads",
+    "disable-search-highlights",
     "disable-explorer-auto-discovery",
     "wpbt",
     "services",
@@ -40,9 +42,9 @@
     "windows-ai",
     "edge-debloat",
     "disable-bgapps",
+    "disable-game-dvr",
     "right-click-menu",
     "remove-home-and-gallery",
-    "razer-block",
     "logi-block"
   ],
   "appx_default": [
@@ -56,7 +58,6 @@
     "microsoft-start-experiences-app",
     "microsoft-microsoft-solitaire-collection",
     "microsoft-power-automate-desktop",
-    "microsoft-windows-dev-home",
     "microsoft-todos",
     "microsoft-copilot",
     "microsoft-corporation-ii-quick-assist"

@@ -256,7 +256,7 @@ mod tests {
     #[test]
     fn presets_map_to_profiles() {
         let catalog = Catalog::load().unwrap();
-        assert_eq!(preset_profile(&catalog, PresetName::Standard).tweaks.len(), 13);
+        assert_eq!(preset_profile(&catalog, PresetName::Standard).tweaks.len(), 14);
     }
 
     #[test]
@@ -305,7 +305,7 @@ mod tests {
     fn detection_covers_catalog_and_display_toggles() {
         let rig = rig("detectall");
         let states = detect_all(&rig.engine);
-        assert_eq!(states.len(), rig.engine.catalog.tweaks.len() + 3);
+        assert_eq!(states.len(), rig.engine.catalog.tweaks.len() + windowcraft_engine::gaming::display_toggles().len());
         assert_eq!(detect_options(&rig.engine).get("multiplane-overlay").map(String::as_str), Some("Enabled"));
     }
 }

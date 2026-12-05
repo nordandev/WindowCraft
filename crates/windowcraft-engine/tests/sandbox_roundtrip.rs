@@ -527,8 +527,8 @@ fn preset_runs_end_to_end() {
         .collect();
     let mut steps = 0;
     let report = rig.engine.run("Standard", &items, &CancelToken::new(), |_, _| steps += 1).unwrap();
-    assert_eq!(report.applied.len(), 13, "{:?}", report.failed);
-    assert_eq!(steps, 13);
+    assert_eq!(report.applied.len(), 14, "{:?}", report.failed);
+    assert_eq!(steps, 14);
     assert!(rig.native.ran.lock().unwrap().contains(&NativeOp::RestorePoint));
 }
 
@@ -579,6 +579,12 @@ fn update_modes_are_snapshotted_and_keep_wsus_settings() {
     let session = rig.engine.apply_update_mode(&security).unwrap();
     assert_eq!(rig.engine.current_update_mode().unwrap(), "security");
     assert_eq!(rig.sandbox.scope.read(&policy, "DeferQualityUpdatesPeriodInDays").unwrap(), Some(RegValue::DWord(4)));
+    assert_eq!(rig.sandbox.scope.read(&policy, "WUServer").unwrap(), Some(wsus.clone()), "WSUS must survive");
+
+    let pinned = rig.engine.catalog.update_mode("pin-25h2").unwrap().clone();
+    rig.engine.apply_update_mode(&pinned).unwrap();
+    assert_eq!(rig.engine.current_update_mode().unwrap(), "pin-25h2");
+    assert_eq!(rig.sandbox.scope.read(&policy, "TargetReleaseVersionInfo").unwrap(), Some(RegValue::String("25H2".to_owned())));
     assert_eq!(rig.sandbox.scope.read(&policy, "WUServer").unwrap(), Some(wsus.clone()), "WSUS must survive");
 
     let disabled = rig.engine.catalog.update_mode("disabled").unwrap().clone();
@@ -742,4 +748,56 @@ fn registry_only_tweaks_still_roll_back_fully() {
 
     rig.engine.rollback_session(report.session).unwrap();
     assert_eq!(session_state(&rig, report.session), SessionState::RolledBack);
+}
+
+#[test]
+fn audited_tweak_fixes_write_correct_registry_types_and_paths() {
+    let rig = rig("auditfixes");
+    let cancel = CancelToken::new();
+    let session = rig.engine.store.begin_session("audit").unwrap();
+
+    // hide-settings-home: off writes hide:home, on removes the value instead of invalid show:home
+    let home = tweak(&rig, "hide-settings-home").clone();
+    let explorer_pol = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
+    rig.engine.apply_tweak(session, &home, &TweakAction::Set(false), &cancel).unwrap();
+    assert_eq!(dword(&rig, explorer_pol, "SettingsPageVisibility"), Some(RegValue::String("hide:home".to_owned())));
+    rig.engine.apply_tweak(session, &home, &TweakAction::Set(true), &cancel).unwrap();
+    assert_eq!(dword(&rig, explorer_pol, "SettingsPageVisibility"), None);
+
+    // sticky-keys: Flags must be REG_SZ (String), not REG_DWORD
+    let sticky = tweak(&rig, "sticky-keys").clone();
+    let sticky_path = r"HKCU\Control Panel\Accessibility\StickyKeys";
+    rig.engine.apply_tweak(session, &sticky, &TweakAction::Set(false), &cancel).unwrap();
+    assert_eq!(dword(&rig, sticky_path, "Flags"), Some(RegValue::String("58".to_owned())));
+
+    // hidden-files: off must write 2 (Explorer "do not show hidden files"), not 0
+    let hidden = tweak(&rig, "hidden-files").clone();
+    let adv_path = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+    rig.engine.apply_tweak(session, &hidden, &TweakAction::Set(false), &cancel).unwrap();
+    assert_eq!(dword(&rig, adv_path, "Hidden"), Some(RegValue::DWord(2)));
+
+    // standby-fix: HKLM power policy for both AC and DC
+    let standby = tweak(&rig, "standby-fix").clone();
+    let power_pol = r"HKLM\SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9";
+    rig.engine.apply_tweak(session, &standby, &TweakAction::Set(false), &cancel).unwrap();
+    assert_eq!(dword(&rig, power_pol, "ACSettingIndex"), Some(RegValue::DWord(0)));
+    assert_eq!(dword(&rig, power_pol, "DCSettingIndex"), Some(RegValue::DWord(0)));
+
+    // bing-search: off sets DisableSearchBoxSuggestions = 1 under HKCU Explorer policy
+    let bing = tweak(&rig, "bing-search").clone();
+    let bing_pol = r"HKCU\Software\Policies\Microsoft\Windows\Explorer";
+    rig.engine.apply_tweak(session, &bing, &TweakAction::Set(false), &cancel).unwrap();
+    assert_eq!(dword(&rig, bing_pol, "DisableSearchBoxSuggestions"), Some(RegValue::DWord(1)));
+    rig.engine.apply_tweak(session, &bing, &TweakAction::Set(true), &cancel).unwrap();
+    assert_eq!(dword(&rig, bing_pol, "DisableSearchBoxSuggestions"), None);
+
+    // sudo-mode: segmented 0..3 modes
+    let sudo = tweak(&rig, "sudo-mode").clone();
+    assert_eq!(rig.engine.current_option(&sudo).unwrap().as_deref(), Some("Disabled"));
+    rig.engine.apply_tweak(session, &sudo, &TweakAction::Select("Inline".to_owned()), &cancel).unwrap();
+    assert_eq!(
+        dword(&rig, r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo", "Enabled"),
+        Some(RegValue::DWord(3))
+    );
+    assert_eq!(rig.engine.current_option(&sudo).unwrap().as_deref(), Some("Inline"));
 }

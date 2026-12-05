@@ -50,6 +50,11 @@ pub struct RegistryEntry {
     /// Per-option values for segmented controls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub values: Option<BTreeMap<String, String>>,
+    /// Key inside a semicolon-delimited `Key=Value;` string value (for example
+    /// `DirectXUserGlobalSettings`). Only that pair is read and written,
+    /// leaving sibling settings intact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -481,6 +486,7 @@ mod tests {
             original: None,
             default_on: None,
             values: None,
+            key: None,
         });
         assert!(tweak.is_detectable());
     }

@@ -14,7 +14,10 @@
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Device Metadata", "name": "PreventDeviceMetadataFromNetwork", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DriverSearching", "name": "DontSearchWindowsUpdate", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings", "name": "DeferFeatureUpdatesPeriodInDays", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
-      { "path": "HKLM\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings", "name": "DeferQualityUpdatesPeriodInDays", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" }
+      { "path": "HKLM\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings", "name": "DeferQualityUpdatesPeriodInDays", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "ProductVersion", "kind": "String", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "TargetReleaseVersion", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "TargetReleaseVersionInfo", "kind": "String", "value": "<RemoveEntry>", "original": "<RemoveEntry>" }
     ],
     "services": [
       { "name": "BITS", "startup": "Manual", "original": "Manual", "optional": false },
@@ -44,6 +47,39 @@
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "DeferQualityUpdatesPeriodInDays", "kind": "DWord", "value": "4", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings", "name": "DeferFeatureUpdatesPeriodInDays", "kind": "DWord", "value": "365", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings", "name": "DeferQualityUpdatesPeriodInDays", "kind": "DWord", "value": "4", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoRebootWithLoggedOnUsers", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoUpdate", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "ProductVersion", "kind": "String", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "TargetReleaseVersion", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "TargetReleaseVersionInfo", "kind": "String", "value": "<RemoveEntry>", "original": "<RemoveEntry>" }
+    ],
+    "services": [
+      { "name": "BITS", "startup": "Manual", "original": "Manual", "optional": false },
+      { "name": "wuauserv", "startup": "Manual", "original": "Manual", "optional": false },
+      { "name": "UsoSvc", "startup": "Automatic", "original": "Automatic", "optional": false }
+    ],
+    "task_folders": [
+      { "path": "\\Microsoft\\Windows\\InstallService", "enabled": true },
+      { "path": "\\Microsoft\\Windows\\UpdateOrchestrator", "enabled": true },
+      { "path": "\\Microsoft\\Windows\\UpdateAssistant", "enabled": true },
+      { "path": "\\Microsoft\\Windows\\WaaSMedic", "enabled": true },
+      { "path": "\\Microsoft\\Windows\\WindowsUpdate", "enabled": true },
+      { "path": "\\Microsoft\\WindowsUpdate", "enabled": true }
+    ]
+  },
+  {
+    "id": "pin-25h2",
+    "name": "Pin to Windows 11 25H2 (Security Updates)",
+    "description": "Pins Windows Update to Windows 11 25H2 via TargetReleaseVersion, excludes driver updates, prevents restarts while signed in, and keeps monthly security patches enabled.",
+    "registry": [
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "ProductVersion", "kind": "String", "value": "Windows 11", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "TargetReleaseVersion", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "TargetReleaseVersionInfo", "kind": "String", "value": "25H2", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "ExcludeWUDriversInQualityUpdate", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Device Metadata", "name": "PreventDeviceMetadataFromNetwork", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DriverSearching", "name": "DontSearchWindowsUpdate", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "DeferFeatureUpdates", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "DeferFeatureUpdatesPeriodInDays", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoRebootWithLoggedOnUsers", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoUpdate", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" }
     ],

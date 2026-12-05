@@ -431,12 +431,59 @@ fn delete_tree(path: &RegPath) -> Result<()> {
     check(status, "RegDeleteTreeW", &path.display())
 }
 
+/// Reads one key from a semicolon-delimited `Key=Value;` string such as
+/// `DirectXUserGlobalSettings`.
+pub fn kv_get<'a>(raw: &'a str, key: &str) -> Option<&'a str> {
+    raw.split(';').filter(|part| !part.is_empty()).find_map(|part| {
+        let (k, v) = part.split_once('=')?;
+        k.eq_ignore_ascii_case(key).then_some(v)
+    })
+}
+
+/// Updates, inserts or removes one key in a semicolon-delimited `Key=Value;`
+/// string while keeping every sibling entry in order. Returns `None` when no
+/// entries remain.
+pub fn kv_set(raw: Option<&str>, key: &str, value: Option<&str>) -> Option<String> {
+    let mut pairs: Vec<(String, String)> = raw
+        .unwrap_or_default()
+        .split(';')
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| {
+            let (k, v) = part.split_once('=')?;
+            Some((k.to_owned(), v.to_owned()))
+        })
+        .collect();
+    if let Some(val) = value {
+        if let Some((_, existing)) = pairs.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(key)) {
+            existing.clear();
+            existing.push_str(val);
+        } else {
+            pairs.push((key.to_owned(), val.to_owned()));
+        }
+    } else {
+        pairs.retain(|(k, _)| !k.eq_ignore_ascii_case(key));
+    }
+    if pairs.is_empty() {
+        None
+    } else {
+        let mut out = String::new();
+        for (k, v) in pairs {
+            out.push_str(&k);
+            out.push('=');
+            out.push_str(&v);
+            out.push(';');
+        }
+        Some(out)
+    }
+}
+
 /// One registry change after resolving catalog text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegTarget {
     pub path: RegPath,
     pub name: String,
     pub value: Option<RegValue>,
+    pub key: Option<String>,
 }
 
 /// Turns catalog text into a typed target. `None` means "delete this value".
@@ -447,7 +494,7 @@ pub fn resolve_value(entry: &RegistryEntry, text: Option<&str>, ram_kb: u64) -> 
         Some(RAM_KB_TOKEN) => Some(RegValue::DWord(u32::try_from(ram_kb).unwrap_or(u32::MAX))),
         Some(text) => Some(RegValue::parse(entry.kind, text)?),
     };
-    Ok(RegTarget { path: RegPath::parse(&entry.path)?, name: entry.name.clone(), value })
+    Ok(RegTarget { path: RegPath::parse(&entry.path)?, name: entry.name.clone(), value, key: entry.key.clone() })
 }
 
 #[cfg(test)]
@@ -561,9 +608,28 @@ mod tests {
             original: None,
             default_on: None,
             values: None,
+            key: None,
         };
         let target = resolve_value(&entry, Some("{ram_kb}"), u64::MAX).unwrap();
         assert_eq!(target.value, Some(RegValue::DWord(u32::MAX)));
         assert_eq!(resolve_value(&entry, Some("<RemoveEntry>"), 0).unwrap().value, None);
+    }
+
+    #[test]
+    fn kv_helpers_preserve_sibling_entries() {
+        let initial = "SwapEffectUpgradeEnable=1;AutoHDREnable=0;";
+        assert_eq!(kv_get(initial, "SwapEffectUpgradeEnable"), Some("1"));
+        assert_eq!(kv_get(initial, "VRROptimizeEnable"), None);
+
+        let updated = kv_set(Some(initial), "VRROptimizeEnable", Some("1")).unwrap();
+        assert_eq!(updated, "SwapEffectUpgradeEnable=1;AutoHDREnable=0;VRROptimizeEnable=1;");
+
+        let replaced = kv_set(Some(&updated), "AutoHDREnable", Some("1")).unwrap();
+        assert_eq!(replaced, "SwapEffectUpgradeEnable=1;AutoHDREnable=1;VRROptimizeEnable=1;");
+
+        let removed = kv_set(Some(&replaced), "VRROptimizeEnable", None).unwrap();
+        assert_eq!(removed, "SwapEffectUpgradeEnable=1;AutoHDREnable=1;");
+
+        assert_eq!(kv_set(Some("VRROptimizeEnable=1;"), "VRROptimizeEnable", None), None);
     }
 }

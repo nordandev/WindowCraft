@@ -46,6 +46,12 @@ pub fn targets() -> Vec<CleanTarget> {
         target("cbs-logs", "CBS and DISM logs", "System", &[r"%SystemRoot%\Logs\CBS", r"%SystemRoot%\Logs\DISM"]),
         target("minidump", "Minidump files", "System", &[r"%SystemRoot%\Minidump"]),
         target(
+            "delivery-optimization",
+            "Delivery Optimization cache",
+            "System",
+            &[r"%SystemRoot%\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache"],
+        ),
+        target(
             "shader-nvidia",
             "NVIDIA shader cache",
             "GPU Shader Caches",
@@ -57,6 +63,7 @@ pub fn targets() -> Vec<CleanTarget> {
             "GPU Shader Caches",
             &[r"%LOCALAPPDATA%\AMD\DxCache", r"%LOCALAPPDATA%\AMD\GLCache", r"%LOCALAPPDATA%\AMD\DxcCache"],
         ),
+        target("shader-intel", "Intel shader cache", "GPU Shader Caches", &[r"%LOCALAPPDATA%\Intel\ShaderCache"]),
         target("shader-d3d", "DirectX shader cache", "GPU Shader Caches", &[r"%LOCALAPPDATA%\D3DSCache"]),
         target(
             "cargo",
@@ -65,8 +72,16 @@ pub fn targets() -> Vec<CleanTarget> {
             &[r"%USERPROFILE%\.cargo\registry\cache", r"%USERPROFILE%\.cargo\git\db"],
         ),
         target("npm", "npm cache", "Developer Caches", &[r"%LOCALAPPDATA%\npm-cache"]),
+        target("pnpm", "pnpm store cache", "Developer Caches", &[r"%LOCALAPPDATA%\pnpm\store"]),
         target("pip", "pip cache", "Developer Caches", &[r"%LOCALAPPDATA%\pip\Cache"]),
+        target("uv", "uv package cache", "Developer Caches", &[r"%LOCALAPPDATA%\uv\cache"]),
         target("nuget", "NuGet package cache", "Developer Caches", &[r"%USERPROFILE%\.nuget\packages"]),
+        target(
+            "go",
+            "Go build and module cache",
+            "Developer Caches",
+            &[r"%LOCALAPPDATA%\go-build", r"%USERPROFILE%\go\pkg\mod\cache"],
+        ),
         target(ISO_TARGET, "ISO Studio work files", "WindowCraft", &[r"%LOCALAPPDATA%\WindowCraft\iso"]),
     ]
 }
