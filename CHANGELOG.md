@@ -1,6 +1,17 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 2.0.0 - 2026-12-05
+
+ISO Studio is rebuilt as an offline Windows 11 image builder with its own ISO writer. The tweak, update, display and cleaner catalogs got an audit. Details are in `docs/RELEASE-NOTES-2.0.0.md`.
+
+- ISO Studio changes the chosen edition inside the image before it writes the ISO or the USB drive, with the DISM API, offline registry hives and removal of protected files. Three modes pick from 57 removal groups: Lite (41 groups; Windows Update, Defender and recovery keep working), Core (47 groups; no updates, no antivirus, only for virtual machines) and Custom (every group, six of them only here). Groups that stop updates carry a tag, and a build with them asks first.
+- New in ISO Studio: download of the newest ISO from Microsoft, `.cab` and `.msu` updates added before any removal, portable JSON recipes, a component list of the edition, a choice of final compression (Recovery ESD, Maximum WIM, Fast WIM), Turbo, Shrink `boot.wim`, an ISO size limit, `report.json` with the SHA-256 of the ISO, and builds that resume after a failure. oscdimg and WinGet are no longer used: WindowCraft writes the UDF 1.50 ISO with BIOS and UEFI boot itself.
+- 9 new tweaks: Windows tips and ads, Search Highlights, Game DVR, Fast Startup, VBS and Memory Integrity, seconds in the taskbar clock, taskbar button combining, title bar window shake and Sudo for Windows. Revert Start menu is gone. Sticky Keys, the Modern Standby network setting, Show hidden files, Bing search, Detailed crash screen and the background services tweak write correct values now.
+- Windows Updates has a fourth mode, Stay on this Windows version, which pins Windows Update to the version installed when you apply it and keeps security updates coming.
+- System & Gaming Inspector: Auto HDR and Optimizations for windowed games join Variable refresh rate. Each of the three changes and undoes only its own pair inside `DirectXUserGlobalSettings`. The Cleaner has 5 more targets: Delivery Optimization, Intel shaders, pnpm, uv and Go.
+- Reset Windows Update re-registers 10 DLLs instead of 15, because 5 no longer exist on Windows 11 24H2.
+
 ## 1.7.0 - 2026-12-02
 
 WindowCraft checks GitHub for its own new versions and can install them.

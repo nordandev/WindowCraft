@@ -43,7 +43,7 @@ WindowCraft resolves its data directory via `LOCALAPPDATA` (`%LOCALAPPDATA%\Wind
 | Job log | `%LOCALAPPDATA%\WindowCraft\windowcraft.log` | Append-only job execution log. Rolls over to `windowcraft.log.old` once it exceeds 1 MiB. |
 | Exported profile | `%LOCALAPPDATA%\WindowCraft\profile.json` | Written when clicking **Export Profile** in the GUI. |
 | Environment report | `%LOCALAPPDATA%\WindowCraft\environment-report.json` | Written when clicking **Export Report** in the GUI (or to a custom path via `--export-report <PATH>`). |
-| ISO work directory | `%LOCALAPPDATA%\WindowCraft\iso\` | Staging area for ISO Studio (`session.json`, `media\`, `drivers\`, `mount\`, and downloaded `Win11.iso`). |
+| ISO work directory | `%LOCALAPPDATA%\WindowCraft\iso\` | Staging area for ISO Studio (`build.json`, `report.json`, `media\`, `stage\`, `mount\`, `boot_mount\`, `scratch\`, `updates\`, `drivers\`, and downloaded `Win11.iso`). |
 
 - [ ] Before running any tweaks, confirm `%LOCALAPPDATA%\WindowCraft` is created on first launch.
 
@@ -316,26 +316,27 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
 
 ---
 
-## 8. ISO Studio Pipeline
+## 8. ISO Studio Pipeline (`t08_iso_studio_build`)
 
-### Extract and configure a Windows 11 ISO
-- [ ] Open **`ISO Studio`** in the sidebar.
-- [ ] Under **`1. Source`**, enter the path to the local Windows 11 ISO (for example `C:\Test\Win11.iso`) and click **`Open`**.
-- [ ] Wait for extraction to finish and verify `%LOCALAPPDATA%\WindowCraft\iso\session.json` exists with `"step": "Extracted"` and `%LOCALAPPDATA%\WindowCraft\iso\media\` contains the extracted ISO file tree.
-- [ ] Under **`2. Edition`**, verify the editions parsed from `sources\install.wim` (or `install.esd` via `wimgapi.dll`) are listed and **`Windows 11 Pro`** (`Professional`) is selected by default if present.
-- [ ] Under **`3. Configuration`**, enable:
-  - **`Bypass hardware checks`** (TPM, Secure Boot, RAM, CPU, Storage via `LabConfig`)
-  - **`Local account setup`** (sets `BypassNRO = 1`)
-  - **`Dark mode by default`**
-  - **`Disable device encryption`** (`PreventDeviceEncryption = 1`)
-  - **`Pause updates during OOBE`** (`NoAutoUpdate = 1` during setup, removed at the end of `SetupComplete.cmd`)
-  - **`Bundle selected applications`** (first select at least one app in **`Software & Apps`** or one tweak in **`Tweaks & Privacy`** so the profile is non-empty)
-  - (Optional) **`Inject system drivers`** to export third-party host/VM drivers into `%LOCALAPPDATA%\WindowCraft\iso\drivers` and inject them into `boot.wim` (index 2, `SCSIAdapter`/`HDC` classes) and `install.wim` (selected edition index).
+### Automated VM test (`t08`)
+The live test `t08_iso_studio_build` in `crates/windowcraft-app/tests/live_vm.rs` exercises the 13-stage offline builder and keeps the work files (`%LOCALAPPDATA%\WindowCraft\iso\media`) for `t09_usb_guard_and_write`.
 
-### Build the customized ISO
-- [ ] Under **`4. Export`**, enter `C:\Test\Win11-Custom.iso` as the output path and click **`Build ISO`**.
+Set the environment variables in an elevated PowerShell session before running `t08`:
+- `WINDOWCRAFT_LIVE=1`
+- `WINDOWCRAFT_LIVE_ISO`: path to a stock Windows 11 ISO (for example `C:\Test\Win11.iso`)
+- `WINDOWCRAFT_LIVE_OUT`: output ISO path under `C:\WC\out` (for example `C:\WC\out\Win11-Custom.iso`)
+- `WINDOWCRAFT_LIVE_MODE`: `lite` (default), `core`, or a path to a recipe `.json` file
+- `WINDOWCRAFT_LIVE_COMPRESSION`: `fast` (default), `max`, or `recovery`
 
-### Verify staged artifacts and output ISO with independent commands
+### Manual GUI steps
+- [ ] Open `ISO Studio` in the sidebar.
+- [ ] Under `1. Source`, enter the path to the local Windows 11 ISO (for example `C:\Test\Win11.iso`) and click `Open`. Confirm `Open` reads the editions without copying the ISO.
+- [ ] Under `2. Edition`, verify the editions from `sources\install.wim` or `sources\install.esd` are listed and `Windows 11 Pro` (`Professional`) is selected by default when present.
+- [ ] Under `3. Build mode`, pick `Lite`, `Core` (confirm the warning banner appears and building prompts for confirmation), or `Custom` (verify ticking a group in `Lite` or `Core` switches to `Custom`).
+- [ ] Under `5. Options`, verify `Final compression`, `Compact installation`, `Local account setup`, `Dark mode by default`, `Pause updates during OOBE`, `Bundle selected applications`, and optional `Inject system drivers`.
+- [ ] Under `6. Export`, set the output path to `C:\WC\out\Win11-Custom.iso`, turn on `Keep work files` if running Section 9 next, and click `Build ISO`.
+
+### Verify staged artifacts, report, and output ISO
 - [ ] Inspect the generated files in `%LOCALAPPDATA%\WindowCraft\iso\media\`:
   ```powershell
   Get-Item "$env:LOCALAPPDATA\WindowCraft\iso\media\autounattend.xml"
@@ -344,35 +345,46 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
   Get-Item "$env:LOCALAPPDATA\WindowCraft\iso\media\sources\`$OEM`$\`$`$\Setup\Scripts\SetupComplete.cmd"
   Get-ChildItem "$env:LOCALAPPDATA\WindowCraft\iso\media\sources\`$OEM`$\`$`$\Setup\Scripts\WindowCraft"
   ```
-- [ ] **Expected result:**
-  - `autounattend.xml` exists at the media root, contains `BypassTPMCheck`, `BypassSecureBootCheck`, `BypassRAMCheck`, `BypassCPUCheck`, `BypassStorageCheck`, `BypassNRO`, `PreventDeviceEncryption`, `NoAutoUpdate`, `<Key>/IMAGE/INDEX</Key>`, and `<FirstLogonCommands>`, and **does not** contain `DiskConfiguration` or `WillWipeDisk` (so Windows Setup always prompts for disk selection interactively).
-  - `sources\ei.cfg` contains `[EditionID]` followed by the selected edition ID and `[Channel] Retail`.
-  - `sources\PID.txt` returns `False` (deleted if present).
-  - `SetupComplete.cmd` exists, mounts `C:\Users\Default\NTUSER.DAT` to `HKLM\WC_DEFAULT`, writes the privacy/dark-mode baseline, deprovisions default bloat AppX packages, disables telemetry scheduled tasks, and deletes `NoAutoUpdate` at completion.
-  - `sources\$OEM$\$$\Setup\Scripts\WindowCraft\` contains both `profile.json` and a copy of `windowcraft.exe`.
-- [ ] If **`Inject system drivers`** was enabled, verify no stale WIM mounts remain:
-  ```cmd
-  dism /Get-MountedWimInfo
-  ```
-  **Expected result:** No lingering mounts under `%LOCALAPPDATA%\WindowCraft\iso\mount`.
-- [ ] Mount the built `C:\Test\Win11-Custom.iso` in Windows to confirm the UDF/ISO9660 + El Torito image is valid:
+- [ ] Expected result:
+  - `autounattend.xml` contains `<Key>/IMAGE/INDEX</Key>`, `<Value>1</Value>`, and `HideOnlineAccountScreens`, and does not contain `DiskConfiguration`, `WillWipeDisk`, `<ProductKey>`, `<Password>`, or `AutoLogon`.
+  - `sources\ei.cfg` contains `[EditionID]` followed by the selected edition ID and `[Channel]` `Retail`.
+  - `sources\PID.txt` returns `False`.
+  - `SetupComplete.cmd` exists, deletes `NoAutoUpdate` unless `windows-update` was removed, and writes dark mode values into `Users\Default\NTUSER.DAT` when enabled.
+  - `sources\$OEM$\$$\Setup\Scripts\WindowCraft\` contains `profile.json` and `windowcraft.exe` when `Bundle selected applications` was enabled.
+- [ ] Verify `report.json` next to the ISO (and in `%LOCALAPPDATA%\WindowCraft\iso\report.json`) has `iso_sha256` equal to the SHA-256 of the built ISO:
   ```powershell
-  $m = Mount-DiskImage -ImagePath C:\Test\Win11-Custom.iso -PassThru
-  Get-Volume -DiskImage $m
-  Dismount-DiskImage -ImagePath C:\Test\Win11-Custom.iso
+  $r = Get-Content -Raw C:\WC\out\report.json | ConvertFrom-Json
+  $h = (Get-FileHash C:\WC\out\Win11-Custom.iso -Algorithm SHA256).Hash.ToLower()
+  $r.iso_sha256 -eq $h
   ```
-- [ ] Clear "ISO Studio work files" in the Cleaner while the ISO is open. The cleaner skips them and says so (KB-5, fixed in 1.0.0).
+- [ ] Verify no WIM image is left mounted and no `WC*_*` offline hive is left loaded:
+  ```powershell
+  @(Get-WindowsImage -Mounted).Count
+  @(Get-ChildItem HKLM:\ | Where-Object PSChildName -like 'WC*_*').Count
+  ```
+  Expected result: both return `0`.
+- [ ] Mount the built ISO and confirm the volume label is `WIN11`:
+  ```powershell
+  $m = Mount-DiskImage -ImagePath C:\WC\out\Win11-Custom.iso -PassThru
+  ($m | Get-Volume).FileSystemLabel
+  Dismount-DiskImage -ImagePath C:\WC\out\Win11-Custom.iso
+  ```
+  Expected result: `WIN11`.
+- [ ] Clear "ISO Studio work files" in the Cleaner while an ISO is open. The cleaner skips them and says so.
 
 ---
 
-## 9. USB Write
+## 9. USB Write (`t09_usb_guard_and_write`)
 
 > [!CAUTION]
-> **Cannot be rolled back:** Writing to a USB drive wipes all partitions on the target disk, converts it to GPT, and formats a new FAT32 partition labeled `WIN11`. Attach only a throwaway virtual USB disk to the VM.
+> Cannot be rolled back: writing to a USB drive wipes all partitions on the target disk, converts it to GPT, and formats a new FAT32 partition labeled `WIN11`. Attach only a throwaway virtual USB disk to the VM.
+
+### Automated VM test (`t09`)
+`t09_usb_guard_and_write` runs after `t08_iso_studio_build` and writes the media tree `t08` kept in `%LOCALAPPDATA%\WindowCraft\iso\media` to the throwaway USB disk. Set `WINDOWCRAFT_LIVE_USB_MODEL` to the disk model string before running `t09`.
 
 ### Attach a throwaway virtual USB drive to the VM
 - [ ] Hyper-V has no USB controller for guests: a VHDX or a passed-through disk shows up on the `SCSI` bus, and WindowCraft writes only to `USB` disks. Run this section in VirtualBox, VMware or on a physical test PC.
-- [ ] Create a blank 16 GB virtual disk (`VDI` or `VMDK`) on the host and attach it to the VM's **USB controller** (in VirtualBox: attach via USB mass storage / `VBoxManage storageattach ... --type hdd` on a USB controller or pass through a throwaway 16 GB USB flash drive; in VMware: attach a virtual disk or loopback USB drive with bus type USB).
+- [ ] Create a blank 16 GB virtual disk (`VDI` or `VMDK`) on the host and attach it to the VM's USB controller (in VirtualBox: attach via USB mass storage / `VBoxManage storageattach ... --type hdd` on a USB controller or pass through a throwaway 16 GB USB flash drive; in VMware: attach a virtual disk or loopback USB drive with bus type USB).
 - [ ] Inside the VM, verify Windows sees the disk on the `USB` bus:
   ```powershell
   Get-Disk | Select-Object Number, FriendlyName, BusType, IsSystem, Size, PartitionStyle
@@ -380,20 +392,20 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
 
 ### Verify the USB safety guard
 WindowCraft's `usb::assess` and `usb::prepare_disk` enforce four independent checks before any destructive disk I/O:
-1. **Bus check:** Rejects any disk whose `STORAGE_BUS_TYPE` is not `BusTypeUsb` (`SATA`, `NVMe`, `SCSI`, `SAS`, `Virtual`, and `Other` are excluded).
-2. **System disk check:** Rejects any disk where `is_system` is true or whose mounted drive letters include `%SystemDrive%` (`C:`).
-3. **Shape check:** Rejects disks smaller than **8 GiB**, larger than **2048 GiB**, or having more than **8 partitions**.
-4. **Pre-write re-verification:** Immediately before locking volumes and zeroing partition signatures, `prepare_disk` re-queries `\\.\PhysicalDrive<N>`, re-runs `assess`, and confirms `disk.model == confirmed_model`.
+1. Bus check: rejects any disk whose `STORAGE_BUS_TYPE` is not `BusTypeUsb` (`SATA`, `NVMe`, `SCSI`, `SAS`, `Virtual`, and `Other` are excluded).
+2. System disk check: rejects any disk where `is_system` is true or whose mounted drive letters include `%SystemDrive%` (`C:`).
+3. Shape check: rejects disks smaller than 8 GiB, larger than 2048 GiB, or having more than 8 partitions.
+4. Pre-write re-verification: right before locking volumes and zeroing partition signatures, `prepare_disk` re-queries `\\.\PhysicalDrive<N>`, re-runs `assess`, and verifies model, size, and serial number or MBR/GPT disk ID.
 
-- [ ] In **`ISO Studio`** -> **`4. Export`**, click **`Find Drives`**.
-- [ ] **Expected result:**
-  - The VM's primary OS disk (`Disk 0` on `SATA`/`NVMe`/`SCSI` carrying `C:`) is **never** listed.
-  - Only the attached virtual USB disk (`8 GiB`–`2048 GiB`, `BusType = USB`) appears in the drive list.
-- [ ] (Optional boundary check) Create >8 small partitions on the virtual USB disk in Disk Management and click **`Find Drives`** again; confirm the drive is excluded until partitions are removed.
+- [ ] In `ISO Studio` -> `6. Export`, click `Find Drives`.
+- [ ] Expected result:
+  - The VM's primary OS disk (`Disk 0` on `SATA`/`NVMe`/`SCSI` carrying `C:`) is never listed.
+  - Only the attached virtual USB disk (`8 GiB` to `2048 GiB`, `BusType = USB`) appears in the drive list.
+- [ ] (Optional boundary check) Create more than 8 small partitions on the virtual USB disk in Disk Management and click `Find Drives` again; confirm the drive is excluded until partitions are removed.
 
 ### Erase and write the virtual USB drive
-- [ ] Click **`Erase and Write`** next to the virtual USB drive.
-- [ ] Verify the confirmation modal **`Erase disk <N>?`** appears, displays the disk number and model string, and warns that all partitions will be wiped. Click **`Erase and Write`**.
+- [ ] Click `Erase and Write` next to the virtual USB drive.
+- [ ] Verify the confirmation modal `Erase disk <N>?` appears, displays the disk number and model string, and warns that all partitions will be wiped. Click `Erase and Write`.
 - [ ] Verify job cancellation safety: closing the window during an active job prompts for confirmation, and quitting anyway cancels the job.
 
 ### Verify with independent commands
@@ -406,11 +418,11 @@ WindowCraft's `usb::assess` and `usb::prepare_disk` enforce four independent che
   Get-ChildItem "<U>:\sources\install*"
   ```
   *(Replace `<N>` with the USB disk number and `<U>` with its assigned drive letter.)*
-- [ ] **Expected result:**
+- [ ] Expected result:
   - `PartitionStyle` is `GPT` with `1` partition starting at a 1 MiB offset and capped at 32 GiB maximum.
   - `FileSystem` is `FAT32` and `FileSystemLabel` is `WIN11`.
   - `<U>:\` contains `autounattend.xml`, `setup.exe`, `sources\boot.wim`, `sources\ei.cfg`, and `sources\$OEM$\$$\Setup\Scripts\SetupComplete.cmd`.
-  - If `sources\install.wim` in the staging directory exceeded **3800 MiB** (`SWM_PART_BYTES`), `<U>:\sources\` contains split `.swm` parts (`install.swm`, `install2.swm`, ...) instead of `install.wim` so every file fits within the 4 GiB FAT32 limit, while `%LOCALAPPDATA%\WindowCraft\iso\media\sources\install.wim` remains intact for future ISO builds.
+  - If `sources\install.esd` exceeded 3800 MiB (`SWM_PART_BYTES`), it was converted to `sources\install.wim`, and if `sources\install.wim` exceeded 3800 MiB, `<U>:\sources\` contains split `.swm` parts (`install.swm`, `install2.swm`, ...) so every file fits within the 4 GiB FAT32 limit.
 
 ---
 

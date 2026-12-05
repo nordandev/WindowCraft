@@ -30,11 +30,27 @@ Note: Requires administrator rights and a restart to take effect.
 
 ### Variable refresh rate
 
-This switch turns per-user DirectX variable refresh rate optimization for games on or off.
+This switch turns per-user DirectX variable refresh rate optimization for games on or off. It edits only the `VRROptimizeEnable` key inside `DirectXUserGlobalSettings` and leaves other keys in that value untouched.
 
-Changes: Sets `HKCU\Software\Microsoft\DirectX\UserGpuPreferences\DirectXUserGlobalSettings` to `"VRROptimizeEnable=1;"` (on) or `"VRROptimizeEnable=0;"` (off).
+Changes: Sets `VRROptimizeEnable=1` (on) or `VRROptimizeEnable=0` (off) inside `HKCU\Software\Microsoft\DirectX\UserGpuPreferences\DirectXUserGlobalSettings`.
 
-Undo: Flip the switch back or roll back the session in Time Machine.
+Undo: Flip the switch back or roll back the session in Time Machine. Rollback restores only the `VRROptimizeEnable` key.
+
+### Optimizations for windowed games
+
+This switch turns flip-model presentation for DirectX 10 and DirectX 11 windowed games on or off. It edits only the `SwapEffectUpgradeEnable` key inside `DirectXUserGlobalSettings` and leaves other keys in that value untouched.
+
+Changes: Sets `SwapEffectUpgradeEnable=1` (on) or `SwapEffectUpgradeEnable=0` (off) inside `HKCU\Software\Microsoft\DirectX\UserGpuPreferences\DirectXUserGlobalSettings`.
+
+Undo: Flip the switch back or roll back the session in Time Machine. Rollback restores only the `SwapEffectUpgradeEnable` key.
+
+### Auto HDR
+
+This switch turns automatic HDR tone-mapping for SDR DirectX games on HDR displays on or off. It edits only the `AutoHDREnable` key inside `DirectXUserGlobalSettings` and leaves other keys in that value untouched.
+
+Changes: Sets `AutoHDREnable=1` (on) or `AutoHDREnable=0` (off) inside `HKCU\Software\Microsoft\DirectX\UserGpuPreferences\DirectXUserGlobalSettings`.
+
+Undo: Flip the switch back or roll back the session in Time Machine. Rollback restores only the `AutoHDREnable` key.
 
 ### Fullscreen optimizations
 
@@ -71,7 +87,7 @@ Note: Requires administrator rights for machine-wide `HKLM` keys, system tasks, 
 
 ### Scan
 
-Checks the 12 built-in cache targets and searches `%AppData%` and `%LocalAppData%` for potentially orphaned folders in parallel. Run Scan first to inspect file counts and sizes before deleting anything. WindowCraft never follows junctions or symbolic links during a scan.
+Checks the 17 built-in cache targets and searches `%AppData%` and `%LocalAppData%` for potentially orphaned folders in parallel. Run Scan first to inspect file counts and sizes before deleting anything. WindowCraft never follows junctions or symbolic links during a scan.
 
 Changes: None (read-only).
 
@@ -83,7 +99,7 @@ Changes: Deletes files inside the checked directories from the table below, plus
 
 Undo: Not reversible.
 
-The table below lists the 12 built-in targets.
+The table below lists the 17 built-in targets.
 
 | Target | Folders | Note |
 | --- | --- | --- |
@@ -91,13 +107,18 @@ The table below lists the 12 built-in targets.
 | System temporary files | `%SystemRoot%\Temp` | Requires administrator rights for protected system files |
 | CBS and DISM logs | `%SystemRoot%\Logs\CBS`, `%SystemRoot%\Logs\DISM` | Requires administrator rights |
 | Minidump files | `%SystemRoot%\Minidump` | Requires administrator rights |
+| Delivery Optimization cache | `%SystemRoot%\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache` | System group; requires administrator rights |
 | NVIDIA shader cache | `%LOCALAPPDATA%\NVIDIA\DXCache`, `%LOCALAPPDATA%\NVIDIA\GLCache` |  |
 | AMD shader cache | `%LOCALAPPDATA%\AMD\DxCache`, `%LOCALAPPDATA%\AMD\GLCache`, `%LOCALAPPDATA%\AMD\DxcCache` |  |
+| Intel shader cache | `%LOCALAPPDATA%\Intel\ShaderCache` |  |
 | DirectX shader cache | `%LOCALAPPDATA%\D3DSCache` |  |
 | Cargo registry cache | `%USERPROFILE%\.cargo\registry\cache`, `%USERPROFILE%\.cargo\git\db` |  |
 | npm cache | `%LOCALAPPDATA%\npm-cache` |  |
+| pnpm store cache | `%LOCALAPPDATA%\pnpm\store` |  |
 | pip cache | `%LOCALAPPDATA%\pip\Cache` |  |
+| uv package cache | `%LOCALAPPDATA%\uv\cache` |  |
 | NuGet package cache | `%USERPROFILE%\.nuget\packages` |  |
+| Go build and module cache | `%LOCALAPPDATA%\go-build`, `%USERPROFILE%\go\pkg\mod\cache` |  |
 | ISO Studio work files | `%LOCALAPPDATA%\WindowCraft\iso` | Skipped while an ISO is open in ISO Studio in this run of WindowCraft or a WIM image is mounted under `iso\mount`. Also deletes `Win11.iso` downloaded by ISO Studio |
 
 ### Possibly Orphaned Folders

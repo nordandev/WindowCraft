@@ -1,7 +1,8 @@
 <!-- Made by Nordan -->
 # Release Checklist
 
-Status as of 2026-12-02: 1.7.0 is the current release. It checks GitHub for new versions (Settings, New versions: Off, Notify, Install) and can install them, see `docs/RELEASE-NOTES-1.7.0.md`. An actual update to a newer release and the Install mode have not run yet and need the VM.
+Status as of 2026-12-05: 2.0.0 rebuilds ISO Studio as an offline image builder with its own ISO writer, see `docs/RELEASE-NOTES-2.0.0.md`. A Lite build ran in the Hyper-V VM, and its ISO booted with UEFI and Secure Boot and installed through OOBE to the desktop. Core and Custom builds, BIOS boot, USB media, updates and resume have not run yet.
+1.7.0 checks GitHub for new versions (Settings, New versions: Off, Notify, Install) and can install them, see `docs/RELEASE-NOTES-1.7.0.md`. An actual update to a newer release and the Install mode have not run yet and need the VM.
 1.6.0 adds link extensions (`ui.link`, run with
 `--out <folder> -- <link>`), keeps an extension's `data` folder on update, and goes with YouTube
 downloader 1.0.0 in WindowCraftExtensions, see `docs/RELEASE-NOTES-1.6.0.md`. The extension ran
@@ -141,7 +142,8 @@ The workflows have never run. Expect fixes on the first run.
 - [ ] Run the app, MSI and `setup.exe` on real ARM64 hardware. The files build and have the right
       platform, but no ARM64 binary has ever run.
 - [ ] Confirm the uninstall cleanup there. The custom action DLL is x86 and runs under emulation.
-- [ ] Confirm that ISO Studio works with `oscdimg` and `wimgapi` on ARM64.
+- [ ] Confirm that ISO Studio builds an ARM64 image on ARM64 (DISM API, `dism.exe`, the UEFI-only
+      boot record).
 
 ### Interface
 
@@ -232,8 +234,11 @@ These are intended for the release notes.
   it has its own separate Time Machine history.
 - Commands that use Time Machine, such as `--run` and `--check-drift`, fail while the app is open,
   because only one process can hold the snapshot database.
-- `oscdimg` is installed through WinGet during an ISO build and removed afterwards, so the first
-  step of every build needs a network connection unless it is already installed.
+- An ISO Studio build needs about twice the size of the source ISO free on an NTFS volume, and it
+  takes 30 to 60 minutes. Core mode leaves Windows without updates or antivirus; use it only in
+  virtual machines.
+- Microsoft can block the ISO download from some networks with code `715-123130`. A direct link
+  or a local ISO works then.
 - The DNS benchmark needs HTTP/2, because Quad9's DoH endpoint does not answer over HTTP/1.1.
 
 ## 7. Optional size work
@@ -249,7 +254,7 @@ These do not need repeating unless the code changes.
 
 | Area | Result |
 | :--- | :--- |
-| Unit and integration tests | 564 pass in 1.6.0 (558 in 1.5.2 and 1.5.1, 554 in 1.5.0, 538 in 1.3.0, 511 in 1.2.1, 504 in 1.2.0, 449 in 1.1.0, 432 in 1.0.3, 407 in 1.0.0), 4 network tests are opt-in and pass (pinned downloads, TLS, DNS benchmark), clippy clean with `-D warnings` |
+| Unit and integration tests | 650 pass in 2.0.0 (564 in 1.6.0, 558 in 1.5.2 and 1.5.1, 554 in 1.5.0, 538 in 1.3.0, 511 in 1.2.1, 504 in 1.2.0, 449 in 1.1.0, 432 in 1.0.3, 407 in 1.0.0), 4 network tests are opt-in and pass (pinned downloads, TLS, DNS benchmark), clippy clean with `-D warnings` |
 | GitHub CI | Passes on an elevated Windows Server 2025 runner, including the ARM64 compile |
 | Lockfile | `cargo check --locked` passes |
 | Console program | `windowcraft-cli` waits, passes output through, returns exit codes, and reports a missing `windowcraft.exe` |

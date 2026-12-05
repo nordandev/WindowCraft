@@ -2,13 +2,13 @@
 
 # Windows Updates
 
-Windows Updates controls how Windows downloads and installs feature updates, quality updates, and hardware drivers. Choose one of three update modes to control restarts, update delays, and driver updates.
+Windows Updates controls how Windows downloads and installs feature updates, quality updates, and hardware drivers. Choose one of four update modes to control restarts, update delays, version pinning, and driver updates.
 
 ## Page controls
 
 ### Active
 
-This read-only badge appears next to the update mode that matches your current registry policies. Check it to see which policy is in effect before switching modes. WindowCraft reads `NoAutoUpdate` under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU` and `DeferFeatureUpdatesPeriodInDays` under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate` to determine the active mode.
+This read-only badge appears next to the update mode that matches your current registry policies. Check it to see which policy is in effect before switching modes. WindowCraft reads `NoAutoUpdate` under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU`, plus `TargetReleaseVersion` and `DeferFeatureUpdatesPeriodInDays` under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate`, to determine the active mode.
 
 ### Apply
 
@@ -26,7 +26,7 @@ Note: Requires administrator rights. If Windows puts `BITS`, `wuauserv`, or `Uso
 
 Returns Windows Update to its standard schedule. Use Default when you want Windows to manage updates normally again. It removes the update policies that WindowCraft manages, restores the update services, and turns Windows Update scheduled tasks back on.
 
-Changes: Removes 11 registry values. Under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate`, removes `ExcludeWUDriversInQualityUpdate`, `DeferFeatureUpdates`, `DeferFeatureUpdatesPeriodInDays`, `DeferQualityUpdates`, and `DeferQualityUpdatesPeriodInDays`. Under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU`, removes `NoAutoUpdate` and `NoAutoRebootWithLoggedOnUsers`. Also removes `HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata\PreventDeviceMetadataFromNetwork`, `HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching\DontSearchWindowsUpdate`, and `DeferFeatureUpdatesPeriodInDays` and `DeferQualityUpdatesPeriodInDays` under `HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings`. Sets `BITS` and `wuauserv` to `Manual` and `UsoSvc` to `Automatic`. Enables scheduled tasks in `\Microsoft\Windows\InstallService`, `\Microsoft\Windows\UpdateOrchestrator`, `\Microsoft\Windows\UpdateAssistant`, `\Microsoft\Windows\WaaSMedic`, `\Microsoft\Windows\WindowsUpdate`, and `\Microsoft\WindowsUpdate`.
+Changes: Removes 14 registry values. Under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate`, removes `ExcludeWUDriversInQualityUpdate`, `DeferFeatureUpdates`, `DeferFeatureUpdatesPeriodInDays`, `DeferQualityUpdates`, `DeferQualityUpdatesPeriodInDays`, `ProductVersion`, `TargetReleaseVersion`, and `TargetReleaseVersionInfo`. Under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU`, removes `NoAutoUpdate` and `NoAutoRebootWithLoggedOnUsers`. Also removes `HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata\PreventDeviceMetadataFromNetwork`, `HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching\DontSearchWindowsUpdate`, and `DeferFeatureUpdatesPeriodInDays` and `DeferQualityUpdatesPeriodInDays` under `HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings`. Sets `BITS` and `wuauserv` to `Manual` and `UsoSvc` to `Automatic`. Enables scheduled tasks in `\Microsoft\Windows\InstallService`, `\Microsoft\Windows\UpdateOrchestrator`, `\Microsoft\Windows\UpdateAssistant`, `\Microsoft\Windows\WaaSMedic`, `\Microsoft\Windows\WindowsUpdate`, and `\Microsoft\WindowsUpdate`.
 
 Undo: Roll back the session in [Time Machine](time-machine.md), or apply another update mode.
 
@@ -36,7 +36,17 @@ Note: Requires administrator rights.
 
 Keeps security updates arriving on a 4-day delay and holds feature updates back for 365 days. Pick this mode for everyday PCs when you want security fixes without Windows Update installing hardware drivers or restarting while you are signed in. It also turns automatic updates, the update services, and the update scheduled tasks back on, so you can apply it right after Disable ALL Updates.
 
-Changes: Under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate`, sets `ExcludeWUDriversInQualityUpdate = 1`, `DeferFeatureUpdates = 1`, `DeferFeatureUpdatesPeriodInDays = 365`, `DeferQualityUpdates = 1`, and `DeferQualityUpdatesPeriodInDays = 4`. Under `HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings`, sets `DeferFeatureUpdatesPeriodInDays = 365` and `DeferQualityUpdatesPeriodInDays = 4`. Sets `HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata\PreventDeviceMetadataFromNetwork = 1`, `HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching\DontSearchWindowsUpdate = 1`, and `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoRebootWithLoggedOnUsers = 1`. Removes `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoUpdate`. Sets `BITS` and `wuauserv` to `Manual` and `UsoSvc` to `Automatic`. Enables the scheduled tasks in the six folders listed under Default.
+Changes: Under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate`, sets `ExcludeWUDriversInQualityUpdate = 1`, `DeferFeatureUpdates = 1`, `DeferFeatureUpdatesPeriodInDays = 365`, `DeferQualityUpdates = 1`, and `DeferQualityUpdatesPeriodInDays = 4`, and removes `ProductVersion`, `TargetReleaseVersion`, and `TargetReleaseVersionInfo`. Under `HKLM\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings`, sets `DeferFeatureUpdatesPeriodInDays = 365` and `DeferQualityUpdatesPeriodInDays = 4`. Sets `HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata\PreventDeviceMetadataFromNetwork = 1`, `HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching\DontSearchWindowsUpdate = 1`, and `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoRebootWithLoggedOnUsers = 1`. Removes `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoUpdate`. Sets `BITS` and `wuauserv` to `Manual` and `UsoSvc` to `Automatic`. Enables the scheduled tasks in the six folders listed under Default.
+
+Undo: Roll back the session in [Time Machine](time-machine.md), or apply Default.
+
+Note: Requires administrator rights.
+
+### Stay on this Windows version (security updates)
+
+Pins Windows Update to the Windows 11 version installed at the time you click Apply, using `DisplayVersion` from `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`. Pick this mode when you want monthly security updates without moving to a newer Windows 11 feature release, without Windows Update installing hardware drivers, and without restarts while you are signed in. It also turns automatic updates, the update services, and the update scheduled tasks back on.
+
+Changes: Under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate`, sets `ProductVersion = "Windows 11"`, `TargetReleaseVersion = 1`, `TargetReleaseVersionInfo` to the current `DisplayVersion`, and `ExcludeWUDriversInQualityUpdate = 1`, and removes `DeferFeatureUpdates` and `DeferFeatureUpdatesPeriodInDays`. Sets `HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata\PreventDeviceMetadataFromNetwork = 1`, `HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching\DontSearchWindowsUpdate = 1`, and `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoRebootWithLoggedOnUsers = 1`. Removes `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoUpdate`. Sets `BITS` and `wuauserv` to `Manual` and `UsoSvc` to `Automatic`. Enables the scheduled tasks in the six folders listed under Default.
 
 Undo: Roll back the session in [Time Machine](time-machine.md), or apply Default.
 

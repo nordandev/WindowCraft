@@ -50,7 +50,7 @@
     </td>
     <td width="25%" valign="top">
       <h3>ISO Studio</h3>
-      Open a Windows 11 ISO or download one from a link on microsoft.com, write an answer file and export a new ISO or a USB drive. It can skip the hardware checks and the online account screens and inject drivers.
+      Open a local Windows 11 ISO or download one from microsoft.com, edit the image offline in Lite, Core or Custom mode across 57 removal groups, slipstream updates, save portable recipes and write a bootable ISO or USB drive with WindowCraft's own writer.
     </td>
   </tr>
 </table>
@@ -65,7 +65,7 @@ WindowCraft has nine pages in one window, plus `windowcraft-cli.exe` for automat
 | Tweaks &amp; Privacy | 68 tweaks, 34 removable AppX packages and the presets Minimal (6), Standard (13) and Advanced (21) |
 | System Config &amp; Fixes | 33 optional features and one-click repairs, Control Panel applets, a PowerShell profile and OpenSSH Server |
 | Windows Updates | Default, Security (recommended) and Disabled update modes |
-| ISO Studio | Answer files, driver injection, ISO export and USB writing |
+| ISO Studio | Offline image builder (Lite, Core, Custom), Microsoft download, updates, recipes, native ISO writer and USB export |
 | Time Machine | Every session with its changes, rollback of a session or of one change, drift detection |
 | System &amp; Gaming Inspector | MSI interrupt mode, display timers, autoruns, a cache cleaner and a DNS benchmark over UDP, TCP and DoH |
 | Extensions | Optional extensions from the WindowCraftExtensions repository (a metadata stripper, a file converter and a YouTube downloader), none installed by default |

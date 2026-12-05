@@ -25,15 +25,16 @@ Undo: Click Clear, or uncheck individual tweaks.
 
 ### Standard preset
 
-Replaces your current tweak checkboxes with the 13 tweaks in the Standard preset.
+Replaces your current tweak checkboxes with the 14 tweaks in the Standard preset.
 
-It includes all 6 Minimal tweaks plus 7 more:
+It includes all 6 Minimal tweaks plus 8 more:
 
 - Turn off Delivery Optimization peer sharing
-- Block Microsoft Store suggestions in Start search
+- Turn off Windows tips, ads, and suggestions
+- Turn off Search Highlights
 - Turn off folder type discovery in File Explorer
 - Turn off Windows Platform Binary Table execution
-- Set services to manual start
+- Set background services to manual or disabled
 - Show End task in the taskbar menu
 - Delete temporary files
 
@@ -41,17 +42,17 @@ Undo: Click Clear, or uncheck individual tweaks.
 
 ### Advanced preset
 
-Selects all 21 tweaks in the Advanced preset and clears any other tweak checkboxes.
+Selects all 22 tweaks in the Advanced preset and clears any other tweak checkboxes.
 
-It includes all 13 Standard tweaks plus 8 more:
+It includes all 14 Standard tweaks plus 8 more:
 
 - Remove Widgets
-- Remove Windows AI components
-- Turn off Microsoft Edge promotions and diagnostic data
+- Remove Windows AI components and policies
+- Turn off Microsoft Edge promotions, AI sidebar, and background launch
 - Stop packaged apps from running in the background
+- Turn off Game DVR background recording
 - Restore the classic right-click menu
 - Hide Home and Gallery in File Explorer
-- Block automatic Razer software installation
 - Block Logitech Download Assistant
 
 Undo: Click Clear, or uncheck individual tweaks.
@@ -68,7 +69,7 @@ Unchecks every queued tweak on Essential and Advanced, and drops any pending tog
 
 ### Default Removals
 
-Replaces your current selection on the AppX Packages tab and ticks the 14 default preinstalled apps. The list is a starting point; untick what you want to keep before you click Remove.
+Replaces your current selection on the AppX Packages tab and ticks the 13 default preinstalled apps. The list is a starting point; untick what you want to keep before you click Remove.
 
 Included packages:
 
@@ -82,7 +83,6 @@ Included packages:
 - Start Experiences App
 - Solitaire Collection
 - Power Automate
-- Dev Home
 - To Do
 - Copilot
 - Quick Assist
@@ -159,16 +159,6 @@ Undo: Use Time Machine or X-Ray Inspector. Both run `winget install 9MSSGKG348SP
 
 Note: Requires administrator rights.
 
-### Restore the previous Start menu layout
-
-Switches Windows back to the earlier Start menu layout through a feature override.
-
-Changes: `HKLM\SYSTEM\ControlSet001\Control\FeatureManagement\Overrides\8\3036241548\EnabledState = 1`. WindowCraft checks for `KB5089573` and refuses to apply this tweak if that update is installed.
-
-Undo: Use Time Machine or X-Ray Inspector. Both remove `EnabledState`.
-
-Note: Requires administrator rights. Has no effect on builds that include `KB5089573` or later.
-
 ### Block Microsoft Store suggestions in Start search
 
 Blocks access to the local Microsoft Store `store.db` file so Start menu searches stop showing suggested Store apps.
@@ -176,6 +166,8 @@ Blocks access to the local Microsoft Store `store.db` file so Start menu searche
 Changes: Adds a deny rule for Everyone (`S-1-1-0`, Full access) on `%LOCALAPPDATA%\Packages\Microsoft.WindowsStore_8wekyb3d8bbwe\LocalState\store.db`.
 
 Undo: Use Time Machine or X-Ray Inspector. Both clear the deny rule for `S-1-1-0`.
+
+Note: Blocking access to `store.db` can occasionally cause errors or slow launches in the Microsoft Store app itself.
 
 ### Turn off location tracking
 
@@ -187,15 +179,15 @@ Undo: Use Time Machine or X-Ray Inspector. Both restore `"Allow"`, `1`, `1`, and
 
 Note: Requires administrator rights. Apps and system features that depend on Windows location services stop receiving coordinates.
 
-### Set services to manual start
+### Set background services to manual or disabled
 
-Changes `MapsBroker` and `StorSvc` to Manual start and disables `CscService`, `DiagTrack`, and `SharedAccess`.
+Sets `MapsBroker` to Manual start and disables `CscService`, `RemoteRegistry`, and `RetailDemo` without affecting Mobile Hotspot or Store storage. `DiagTrack` is handled by Turn off Windows telemetry instead.
 
-Changes: Services `CscService` (Disabled, skipped if absent), `DiagTrack` (Disabled), `MapsBroker` (Manual), `StorSvc` (Manual), and `SharedAccess` (Disabled).
+Changes: Services `MapsBroker` (Manual), `CscService` (Disabled, skipped if absent), `RemoteRegistry` (Disabled, skipped if absent), and `RetailDemo` (Disabled, skipped if absent).
 
 Undo: Use Time Machine or X-Ray Inspector. Both restore the prior startup types.
 
-Note: Requires administrator rights. Disabling `SharedAccess` turns off Internet Connection Sharing. Disabling `CscService` turns off Offline Files.
+Note: Requires administrator rights. Disabling `CscService` turns off Offline Files.
 
 ### Stop automatic installs of promoted apps
 
@@ -305,6 +297,26 @@ Undo: Time Machine and X-Ray Inspector remove `FolderType`. Previously deleted `
 
 Note: Sign out or restart Windows for the change to take effect.
 
+### Turn off Windows tips, ads, and suggestions
+
+Turns off CloudContent welcome tips, Start menu recommendations, File Explorer OneDrive banners, Settings suggestions, and Microsoft Store prompts in the Open with dialog.
+
+Changes: `HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent` (`DisableSoftLanding = 1`, `DisableCloudOptimizedContent = 1`, `DisableConsumerAccountStateContent = 1`), `HKCU\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager` (`SoftLandingEnabled = 0`, `SubscribedContent-338388Enabled = 0`, `SubscribedContent-338389Enabled = 0`, `SubscribedContent-353698Enabled = 0`, `SystemPaneSuggestionsEnabled = 0`), `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced` (`Start_IrisRecommendations = 0`, `ShowSyncProviderNotifications = 0`), and `HKLM\SOFTWARE\Policies\Microsoft\Windows\Explorer\NoUseStoreOpenWith = 1`.
+
+Undo: Use Time Machine or X-Ray Inspector. Both remove the four `HKLM` policy values and restore the seven `HKCU` values to `1`.
+
+Note: Requires administrator rights for the `HKLM` policy keys.
+
+### Turn off Search Highlights
+
+Turns off daily illustrations and trending content inside the Windows taskbar search box.
+
+Changes: `HKCU\Software\Microsoft\Windows\CurrentVersion\SearchSettings\IsDynamicSearchBoxEnabled = 0` and `HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Search\EnableDynamicContentInWSB = 0`.
+
+Undo: Use Time Machine or X-Ray Inspector. Both restore `IsDynamicSearchBoxEnabled = 1` and remove `EnableDynamicContentInWSB`.
+
+Note: Requires administrator rights for the `HKLM` policy key.
+
 ## Advanced
 
 Every entry on the Advanced tab shows a Caution badge.
@@ -317,7 +329,7 @@ Changes: `HKLM\SYSTEM\CurrentControlSet\Control\SvcHostSplitThresholdInKB = {ram
 
 Undo: Use Time Machine or X-Ray Inspector. Both restore the prior value, or `3670016` if no snapshot exists.
 
-Note: Requires administrator rights and a Windows restart.
+Note: Requires administrator rights and a Windows restart. On PCs with 16 GB RAM or more, memory savings are minimal and service isolation is reduced.
 
 ### Turn off Brave browser add-ons and reporting
 
@@ -339,13 +351,13 @@ Undo: Use Time Machine or X-Ray Inspector. Both remove both values.
 
 Note: Requires administrator rights for the `HKLM` policy key.
 
-### Turn off Microsoft Edge promotions and diagnostic data
+### Turn off Microsoft Edge promotions, AI sidebar, and background launch
 
-Applies Group Policy settings in Microsoft Edge to disable desktop shortcuts, diagnostic data, personalization reporting, recommendations, first-run screens, feedback, Collections, Shopping Assistant, Insider promotions, Microsoft Rewards, Web Widget, Asset Delivery, Wallet donations, and default browser prompts. It also blocks one extension ID and enables Do Not Track.
+Applies Group Policy settings in Microsoft Edge to disable desktop shortcuts, diagnostic data, personalization reporting, recommendations, first-run screens, feedback, Collections, Shopping Assistant, Insider promotions, Microsoft Rewards, Web Widget, Asset Delivery, Wallet donations, default browser prompts, Copilot sidebar, Startup Boost, and background mode. It also blocks one extension ID and enables Do Not Track.
 
-Changes: Writes `HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate\CreateDesktopShortcutDefault = 0`, `HKLM\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallBlocklist\1 = "ofefcgjbeghpigppfmkologfjadafddi"`, and 15 `DWord` values under `HKLM\SOFTWARE\Policies\Microsoft\Edge`: `PersonalizationReportingEnabled = 0`, `ShowRecommendationsEnabled = 0`, `HideFirstRunExperience = 1`, `UserFeedbackAllowed = 0`, `ConfigureDoNotTrack = 1`, `AlternateErrorPagesEnabled = 0`, `EdgeCollectionsEnabled = 0`, `EdgeShoppingAssistantEnabled = 0`, `MicrosoftEdgeInsiderPromotionEnabled = 0`, `ShowMicrosoftRewards = 0`, `WebWidgetAllowed = 0`, `DiagnosticData = 0`, `EdgeAssetDeliveryServiceEnabled = 0`, `WalletDonationEnabled = 0`, `DefaultBrowserSettingsCampaignEnabled = 0`.
+Changes: Writes `HKLM\SOFTWARE\Policies\Microsoft\EdgeUpdate\CreateDesktopShortcutDefault = 0`, `HKLM\SOFTWARE\Policies\Microsoft\Edge\ExtensionInstallBlocklist\1 = "ofefcgjbeghpigppfmkologfjadafddi"`, and 19 `DWord` values under `HKLM\SOFTWARE\Policies\Microsoft\Edge`: `PersonalizationReportingEnabled = 0`, `ShowRecommendationsEnabled = 0`, `HideFirstRunExperience = 1`, `UserFeedbackAllowed = 0`, `ConfigureDoNotTrack = 1`, `AlternateErrorPagesEnabled = 0`, `EdgeCollectionsEnabled = 0`, `EdgeShoppingAssistantEnabled = 0`, `MicrosoftEdgeInsiderPromotionEnabled = 0`, `ShowMicrosoftRewards = 0`, `WebWidgetAllowed = 0`, `DiagnosticData = 0`, `EdgeAssetDeliveryServiceEnabled = 0`, `WalletDonationEnabled = 0`, `DefaultBrowserSettingsCampaignEnabled = 0`, `HubsSidebarEnabled = 0`, `StartupBoostEnabled = 0`, `BackgroundModeEnabled = 0`, `CopilotCDPPageContext = 0`.
 
-Undo: Use Time Machine or X-Ray Inspector. Both remove all 17 values.
+Undo: Use Time Machine or X-Ray Inspector. Both remove all 21 values.
 
 Note: Requires administrator rights.
 
@@ -357,7 +369,7 @@ Changes: Writes `%SystemRoot%\SystemApps\Microsoft.MicrosoftEdge_8wekyb3d8bbwe\M
 
 Undo: Rolling back the session in Time Machine runs `winget install Microsoft.Edge` and leaves the session partly rolled back. That brings back the browser only; deleted profile data cannot be restored. X-Ray Inspector shows no undo button for this tweak.
 
-Note: Requires administrator rights. Run Tweaks asks for confirmation before running this tweak.
+Note: Requires administrator rights. Run Tweaks asks for confirmation before running this tweak. Microsoft patched `--force-uninstall` on recent Windows 11 builds outside the EEA; if Edge stays installed, use the Edge policy tweak to disable its background launch instead.
 
 ### Use UTC for the hardware clock
 
@@ -413,13 +425,13 @@ Changes: `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\StorageSense\Parameters
 
 Undo: Use Time Machine or X-Ray Inspector. Both restore `1`.
 
-### Remove Windows AI components
+### Remove Windows AI components and policies
 
-Removes built-in Windows AI packages, hides the AI components page in Settings, turns off AI in Notepad, disables `WSAIFabricSvc`, and disables Recall.
+Applies Windows AI policies to turn off Recall snapshots, Click to Do, Paint AI, Copilot, and Notepad AI, disables `WSAIFabricSvc`, removes built-in Copilot and CoreAI packages, and disables Recall.
 
-Changes: `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer\SettingsPageVisibility = "hide:aicomponents"`, `HKLM\SOFTWARE\Policies\WindowsNotepad\DisableAIFeatures = 1`, service `WSAIFabricSvc` (Disabled, skipped if absent), adds an entry for `MicrosoftWindows.Client.CoreAI` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\EndOfLife`, removes `*Copilot*`, `Microsoft.MicrosoftOfficeHub`, and `MicrosoftWindows.Client.CoreAI` for all users, and disables the `Recall` optional feature.
+Changes: Under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI`, sets `DisableAIDataAnalysis = 1`, `DisableClickToDo = 1`, `DisableCocreator = 1`, `DisableGenerativeFill = 1`, and `DisableImageCreator = 1`. Sets `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot\TurnOffWindowsCopilot = 1` and `HKLM\SOFTWARE\Policies\WindowsNotepad\DisableAIFeatures = 1`. Sets service `WSAIFabricSvc` to Disabled (skipped if absent), adds an entry for `MicrosoftWindows.Client.CoreAI` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\EndOfLife`, removes `*Copilot*`, `Microsoft.MicrosoftOfficeHub`, and `MicrosoftWindows.Client.CoreAI` for all users, and disables the `Recall` optional feature.
 
-Undo: Not reversible automatically. Rolling back the session in Time Machine restores the two registry values and `WSAIFabricSvc`, then leaves the session partly rolled back. It does not restore removed packages, the `EndOfLife` key, or `Recall`. X-Ray Inspector shows no undo button for this tweak.
+Undo: Not reversible automatically. Rolling back the session in Time Machine removes the 7 policy values and restores `WSAIFabricSvc`, then leaves the session partly rolled back. It does not restore removed packages, the `EndOfLife` key, or `Recall`. X-Ray Inspector shows no undo button for this tweak.
 
 Note: Requires administrator rights. Run Tweaks asks for confirmation before running this tweak.
 
@@ -431,7 +443,7 @@ Changes: `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching\SearchO
 
 Undo: Use Time Machine or X-Ray Inspector. Both restore both registry values and remove the deny rule for `S-1-1-0` on `%SystemRoot%\Installer\Razer`.
 
-Note: Requires administrator rights. Deleted files inside `%SystemRoot%\Installer\Razer` are not restored. Turning off `SearchOrderConfig` and `DisableCoInstallers` also affects driver and co-installer behavior for other hardware.
+Note: Requires administrator rights. Deleted files inside `%SystemRoot%\Installer\Razer` are not restored. Turning off `SearchOrderConfig` and `DisableCoInstallers` disables automatic Windows driver searching and device co-installers for all newly connected hardware, including non-Razer devices.
 
 ### Block Logitech Download Assistant
 
@@ -497,7 +509,7 @@ Changes: `HKLM\SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\DisabledCompo
 
 Undo: Use Time Machine or X-Ray Inspector. Both restore `0` and re-enable `ms_tcpip6`.
 
-Note: Requires administrator rights and a Windows restart.
+Note: Requires administrator rights and a Windows restart. Fully disabling IPv6 is not recommended by Microsoft and can break Microsoft Store, WSL, or Hyper-V; use Prefer IPv4 over IPv6 instead.
 
 ### Stop packaged apps from running in the background
 
@@ -506,6 +518,36 @@ Blocks Microsoft Store and UWP apps from running background tasks for your accou
 Changes: `HKCU\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications\GlobalUserDisabled = 1`.
 
 Undo: Use Time Machine or X-Ray Inspector. Both restore `0`.
+
+### Turn off Game DVR background recording
+
+Disables Windows Game DVR background clip capture through group policy and user settings to reduce gaming overhead.
+
+Changes: `HKLM\SOFTWARE\Policies\Microsoft\Windows\GameDVR\AllowGameDVR = 0`, `HKCU\System\GameConfigStore\GameDVR_Enabled = 0`, and `HKCU\Software\Microsoft\Windows\CurrentVersion\GameDVR\AppCaptureEnabled = 0`.
+
+Undo: Use Time Machine or X-Ray Inspector. Both remove `AllowGameDVR` and restore `GameDVR_Enabled = 1` and `AppCaptureEnabled = 1`.
+
+Note: Requires administrator rights for the `HKLM` policy key.
+
+### Turn off Fast Startup
+
+Sets `HiberbootEnabled` to `0` so Windows performs a full kernel shutdown instead of a hybrid boot, while keeping manual hibernation from the power menu available.
+
+Changes: `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power\HiberbootEnabled = 0`.
+
+Undo: Use Time Machine or X-Ray Inspector. Both restore `1`.
+
+Note: Requires administrator rights.
+
+### Turn off Virtualization-Based Security (VBS) and Memory Integrity
+
+Disables Virtualization-Based Security (VBS) and Hypervisor-Protected Code Integrity (HVCI) through DeviceGuard registry settings.
+
+Changes: `HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\EnableVirtualizationBasedSecurity = 0` and `HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity\Enabled = 0`.
+
+Undo: Use Time Machine or X-Ray Inspector. Both restore both values to `1`.
+
+Note: Requires administrator rights and a Windows restart. Reduces kernel exploit protection in exchange for lower gaming overhead.
 
 ### Run O&O ShutUp10++
 
@@ -544,9 +586,9 @@ Every control on the Preferences tab applies as soon as you switch or select it,
 
 ### Detailed stop error screen
 
-Shows bugcheck parameters on the stop error screen and hides the sad face emoticon.
+Shows the four hexadecimal stop code parameters on the Windows crash screen.
 
-Changes: `HKLM\SYSTEM\CurrentControlSet\Control\CrashControl\DisplayParameters = 1` (off: `0`) and `DisableEmoticon = 1` (off: `0`).
+Changes: `HKLM\SYSTEM\CurrentControlSet\Control\CrashControl\DisplayParameters = 1` (off: `0`).
 
 Undo: Turn off the switch, or use Time Machine or X-Ray Inspector.
 
@@ -580,7 +622,7 @@ Undo: Turn off the switch, or use Time Machine or X-Ray Inspector.
 
 Reveals files and folders that have the hidden attribute in File Explorer, then restarts File Explorer.
 
-Changes: `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\Hidden = 1` (off: `0`) and restarts `explorer.exe`.
+Changes: `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\Hidden = 1` (off: `2`) and restarts `explorer.exe`.
 
 Undo: Turn off the switch, or use Time Machine or X-Ray Inspector.
 
@@ -654,11 +696,13 @@ Undo: Toggle the switch, or use Time Machine or X-Ray Inspector.
 
 ### Network connectivity during Modern Standby
 
-Keeps network adapters connected on AC power while the PC is in S0 Modern Standby.
+Controls whether network adapters stay connected on AC and battery power while the PC is in S0 Modern Standby.
 
-Changes: `HKCU\SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9\ACSettingIndex = 1` (off: `0`).
+Changes: `HKLM\SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9\ACSettingIndex = 1` (off: `0`) and `DCSettingIndex = 1` (off: `0`).
 
 Undo: Toggle the switch, or use Time Machine or X-Ray Inspector.
+
+Note: Requires administrator rights.
 
 ### Traditional S3 sleep mode
 
@@ -680,9 +724,9 @@ Undo: Toggle the switch, or use Time Machine or X-Ray Inspector.
 
 ### Bing web results in Start menu search
 
-Includes or removes Bing web results when you search from the Start menu or taskbar.
+Includes or removes Bing web results when you search from the Start menu or taskbar, then restarts File Explorer.
 
-Changes: `HKCU\Software\Microsoft\Windows\CurrentVersion\Search\BingSearchEnabled = 1` (off: `0`).
+Changes: `HKCU\Software\Microsoft\Windows\CurrentVersion\Search\BingSearchEnabled = 1` (off: `0`), removes `HKCU\Software\Policies\Microsoft\Windows\Explorer\DisableSearchBoxSuggestions` when on (off: `1`), and restarts `explorer.exe`.
 
 Undo: Toggle the switch, or use Time Machine or X-Ray Inspector.
 
@@ -720,7 +764,7 @@ Note: Requires administrator rights. Turning this off also disables lock screen 
 
 Controls whether pressing Shift five times opens the Sticky Keys accessibility prompt.
 
-Changes: `HKCU\Control Panel\Accessibility\StickyKeys\Flags = 506` (off: `58`).
+Changes: `HKCU\Control Panel\Accessibility\StickyKeys\Flags = "506"` (off: `"58"`, `String`).
 
 Undo: Toggle the switch, or use Time Machine or X-Ray Inspector.
 
@@ -765,6 +809,53 @@ Changes: `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled = 1`
 Undo: Turn off the switch, or use Time Machine or X-Ray Inspector.
 
 Note: Requires administrator rights.
+
+### Seconds in the taskbar clock
+
+Shows seconds next to hours and minutes in the system tray clock.
+
+Changes: `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\ShowSecondsInSystemClock = 1` (off: `0`).
+
+Undo: Turn off the switch, or use Time Machine or X-Ray Inspector.
+
+### Taskbar button combining
+
+Controls when open windows are grouped into one taskbar button using a three-option selector, then restarts File Explorer.
+
+Options:
+
+- Always: removes `TaskbarGlomLevel` so Windows always combines buttons and hides window titles.
+- When Full: sets `TaskbarGlomLevel = 1` so buttons combine only when the taskbar runs out of space.
+- Never: sets `TaskbarGlomLevel = 2` so each open window has its own labeled button.
+
+Changes: `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarGlomLevel` (`DWord`) and restarts `explorer.exe`.
+
+Undo: Select Always, or use Time Machine or X-Ray Inspector.
+
+### Title bar window shake
+
+Minimizes all other open windows when you grab a title bar and shake it.
+
+Changes: `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\DisallowShaking = 0` (off: `1`).
+
+Undo: Toggle the switch, or use Time Machine or X-Ray Inspector.
+
+### Sudo for Windows
+
+Configures the native `sudo` command elevation mode on Windows 11 24H2 and newer using a four-option selector.
+
+Options:
+
+- Disabled: removes `Enabled` so the `sudo` command is off.
+- New Window: sets `Enabled = 1` to run elevated commands in a separate console window.
+- Input Closed: sets `Enabled = 2` to run inline with standard input closed.
+- Inline: sets `Enabled = 3` to run elevated commands directly in the current terminal.
+
+Changes: `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo\Enabled` (`DWord`).
+
+Undo: Select Disabled, or use Time Machine or X-Ray Inspector.
+
+Note: Requires administrator rights. Requires Windows 11 24H2 or newer.
 
 ## Performance
 
