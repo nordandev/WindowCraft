@@ -144,9 +144,6 @@ struct SkuEntry {
     language: String,
     #[serde(default)]
     localized_language: String,
-    #[serde(default)]
-    #[allow(dead_code)]
-    friendly_file_names: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -174,9 +171,6 @@ struct DownloadOption {
     uri: String,
     #[serde(default)]
     download_type: Option<DownloadType>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    language: String,
     #[serde(default)]
     name: String,
 }

@@ -8,14 +8,21 @@
 //! The hover tint fades in and out over a short time. A row inside a grouped
 //! list is wrapped in `corners`, which tells the row which of its corners
 //! meet the rounded edge of the group, so the tint follows that edge.
+//!
+//! Tab and Shift+Tab move keyboard focus between surfaces that have an
+//! action (the app sends the focus operations). Enter or Space activates the
+//! focused one, and a ring in the accent color marks it. A mouse press
+//! anywhere clears the ring, so it shows only while the keyboard is in use.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
 use iced::advanced::renderer::{self, Quad};
+use iced::advanced::widget::operation::Focusable;
 use iced::advanced::widget::{Operation, Tree, Widget, tree};
 use iced::advanced::{Clipboard, Renderer as _, Shell};
 use iced::border::Radius;
 use iced::mouse::{self, Cursor};
+use iced::keyboard::{self, key};
 use iced::{Border, Color, Element, Event, Length, Rectangle, Renderer, Size, Theme, Transformation, Vector, window};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -23,10 +30,18 @@ use windowcraft_physics::PressTracker;
 
 const PRESSED_SCALE: f32 = 0.98;
 const HOVER_FADE: Duration = Duration::from_millis(110);
+const RING_WIDTH: f32 = 2.0;
 
 thread_local! {
     /// Bounds and corner radii of the `corners` slot being drawn right now.
     static SLOT: Cell<Option<(Rectangle, Radius)>> = const { Cell::new(None) };
+    /// Color of the keyboard focus ring, set from the palette on every view.
+    static RING: Cell<Color> = const { Cell::new(Color::from_rgb(0.04, 0.52, 1.0)) };
+}
+
+/// Sets the focus ring color for the next draw. Called once per view.
+pub fn set_ring_color(color: Color) {
+    RING.with(|ring| ring.set(color));
 }
 
 pub struct Press<'a, Message> {
@@ -44,6 +59,21 @@ struct State {
     /// Tint level when the hover last changed, and when that was.
     fade_from: f32,
     fade_start: Option<Instant>,
+    focused: bool,
+}
+
+impl Focusable for State {
+    fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    fn focus(&mut self) {
+        self.focused = true;
+    }
+
+    fn unfocus(&mut self) {
+        self.focused = false;
+    }
 }
 
 impl State {
@@ -149,6 +179,9 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
+        if self.on_press.is_some() {
+            operation.focusable(None, layout.bounds(), tree.state.downcast_mut::<State>());
+        }
         self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
     }
 
@@ -201,7 +234,27 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
             }
         }
 
+        if self.on_press.is_none() && state.focused {
+            state.focused = false;
+        }
+
         match event {
+            Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(named), .. })
+                if state.focused && matches!(named, key::Named::Enter | key::Named::Space) =>
+            {
+                if let Some(message) = &self.on_press {
+                    shell.publish(message.clone());
+                    shell.capture_event();
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(button)) if state.focused => {
+                state.focused = false;
+                shell.request_redraw();
+                if *button == mouse::Button::Left && over && self.on_press.is_some() && !shell.is_event_captured() {
+                    state.press.pointer_down();
+                    shell.capture_event();
+                }
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if over && self.on_press.is_some() && !shell.is_event_captured() {
                     state.press.pointer_down();
@@ -276,6 +329,15 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
             renderer.with_transformation(transform, |renderer| paint(renderer));
         } else {
             paint(renderer);
+        }
+
+        // Drawn last and inside the bounds, so filled content cannot cover it
+        // and a group that clips its rows keeps it.
+        if state.focused {
+            renderer.fill_quad(
+                Quad { bounds, border: Border { color: RING.with(Cell::get), width: RING_WIDTH, radius }, ..Quad::default() },
+                Color::TRANSPARENT,
+            );
         }
     }
 

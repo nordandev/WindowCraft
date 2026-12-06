@@ -975,15 +975,14 @@ fn run_from(
         let started = Instant::now();
         pipeline::report_step(context, 0.90, IsoStep::BuildingIso);
 
-        let publish_existing_oversized = state.oversized_iso.as_ref().is_some_and(|path| {
+        let limit = state.recipe.iso_size_limit_bytes;
+        let publishable = state.oversized_iso.take_if(|path| {
             path.is_file()
-                && fs::metadata(path).is_ok_and(|meta| {
-                    decide_size_limit(meta.len(), state.recipe.iso_size_limit_bytes) == SizeLimitDecision::Publish
-                })
+                && fs::metadata(&*path)
+                    .is_ok_and(|meta| decide_size_limit(meta.len(), limit) == SizeLimitDecision::Publish)
         });
 
-        if publish_existing_oversized {
-            let oversized = state.oversized_iso.take().expect("checked above");
+        if let Some(oversized) = publishable {
             move_file_across_volumes(&oversized, &state.output)?;
             state.oversized_bytes = None;
             state.status = BuildStatus::InProgress;

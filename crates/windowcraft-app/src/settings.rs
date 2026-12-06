@@ -52,6 +52,9 @@ pub struct Settings {
     pub last_check: u64,
     /// Windows build and UBR seen by the last check, for example `26300.7171`.
     pub last_build: String,
+    /// Fingerprint of the drift list whose banner the user closed. The banner
+    /// comes back when the list changes.
+    pub drift_dismissed: String,
     /// First-start questions and page tips, under the `onboarding` key.
     pub onboarding: Onboarding,
     /// What WindowCraft does about its own new versions, under `app_update`.
@@ -103,6 +106,7 @@ impl Default for Settings {
             after_updates: false,
             last_check: 0,
             last_build: String::new(),
+            drift_dismissed: String::new(),
             onboarding: Onboarding::new(),
             update_mode: UpdateMode::Notify,
             update_last_run: 0,
@@ -166,6 +170,7 @@ impl Settings {
             after_updates: check["after_updates"].as_bool().unwrap_or(false),
             last_check: state["last_run"].as_u64().unwrap_or(0),
             last_build: state["build"].as_str().unwrap_or_default().to_owned(),
+            drift_dismissed: state["dismissed"].as_str().unwrap_or_default().to_owned(),
             onboarding: onboarding_from(&value["onboarding"]),
             update_mode: UpdateMode::from_tag(value["app_update"]["mode"].as_str()),
             update_last_run: value["app_update"]["last_run"].as_u64().unwrap_or(0),
@@ -178,7 +183,7 @@ impl Settings {
     fn merge_into(&self, value: &mut Value) {
         value["appearance"] = json!(appearance_tag(self.appearance));
         value["drift_check"] = json!({ "interval_days": self.interval.days(), "after_updates": self.after_updates });
-        value["drift_check_state"] = json!({ "last_run": self.last_check, "build": self.last_build });
+        value["drift_check_state"] = json!({ "last_run": self.last_check, "build": self.last_build, "dismissed": self.drift_dismissed });
         value["onboarding"] = self.onboarding.to_value();
         value["app_update"] = json!({
             "mode": self.update_mode.tag(),
@@ -292,6 +297,7 @@ mod tests {
             after_updates: true,
             last_check: 1_700_000_000,
             last_build: "26300.7171".into(),
+            drift_dismissed: "9c0d2f1e7a3b4c5d".into(),
             onboarding: Onboarding::quiet(),
             update_mode: UpdateMode::Install,
             update_last_run: 1_700_000_100,

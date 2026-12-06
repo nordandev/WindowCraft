@@ -190,7 +190,6 @@ pub enum Msg {
     // Global Search & Common Actions
     SearchPlaceholder,
     Cancel,
-    Dismiss,
     RestartAsAdministrator,
     ReApply,
     Run,
@@ -804,7 +803,6 @@ impl Msg {
         Self::TabDns,
         Self::SearchPlaceholder,
         Self::Cancel,
-        Self::Dismiss,
         Self::RestartAsAdministrator,
         Self::ReApply,
         Self::Run,
@@ -1729,7 +1727,6 @@ fn en(msg: Msg) -> &'static str {
 
         Msg::SearchPlaceholder => "Search apps, tweaks, registry keys, services and fixes",
         Msg::Cancel => "Cancel",
-        Msg::Dismiss => "Dismiss",
         Msg::RestartAsAdministrator => "Restart as Administrator",
         Msg::ReApply => "Re-apply",
         Msg::Run => "Run",
@@ -2324,7 +2321,6 @@ fn pl(msg: Msg) -> &'static str {
 
         Msg::SearchPlaceholder => "Szukaj aplikacji, optymalizacji, rejestru, usług i napraw",
         Msg::Cancel => "Anuluj",
-        Msg::Dismiss => "Odrzuć",
         Msg::RestartAsAdministrator => "Uruchom jako administrator",
         Msg::ReApply => "Zastosuj ponownie",
         Msg::Run => "Uruchom",
@@ -2919,7 +2915,6 @@ fn de(msg: Msg) -> &'static str {
 
         Msg::SearchPlaceholder => "Apps, Tweaks, Registrierung, Dienste und Reparaturen suchen",
         Msg::Cancel => "Abbrechen",
-        Msg::Dismiss => "Verwerfen",
         Msg::RestartAsAdministrator => "Als Administrator neu starten",
         Msg::ReApply => "Erneut anwenden",
         Msg::Run => "Ausführen",
@@ -3514,7 +3509,6 @@ fn fr(msg: Msg) -> &'static str {
 
         Msg::SearchPlaceholder => "Rechercher apps, réglages, registre, services et correctifs",
         Msg::Cancel => "Annuler",
-        Msg::Dismiss => "Ignorer",
         Msg::RestartAsAdministrator => "Redémarrer en administrateur",
         Msg::ReApply => "Réappliquer",
         Msg::Run => "Exécuter",
@@ -4109,7 +4103,6 @@ fn es(msg: Msg) -> &'static str {
 
         Msg::SearchPlaceholder => "Buscar apps, ajustes, registro, servicios y reparaciones",
         Msg::Cancel => "Cancelar",
-        Msg::Dismiss => "Descartar",
         Msg::RestartAsAdministrator => "Reiniciar como administrador",
         Msg::ReApply => "Volver a aplicar",
         Msg::Run => "Ejecutar",
@@ -4704,7 +4697,6 @@ fn it(msg: Msg) -> &'static str {
 
         Msg::SearchPlaceholder => "Cerca app, ottimizzazioni, registro, servizi e correzioni",
         Msg::Cancel => "Annulla",
-        Msg::Dismiss => "Ignora",
         Msg::RestartAsAdministrator => "Riavvia come amministratore",
         Msg::ReApply => "Riapplica",
         Msg::Run => "Esegui",
@@ -5299,7 +5291,6 @@ fn pt_br(msg: Msg) -> &'static str {
 
         Msg::SearchPlaceholder => "Pesquisar apps, ajustes, registro, serviços e correções",
         Msg::Cancel => "Cancelar",
-        Msg::Dismiss => "Descartar",
         Msg::RestartAsAdministrator => "Reiniciar como administrador",
         Msg::ReApply => "Reaplicar",
         Msg::Run => "Executar",
@@ -5894,7 +5885,6 @@ fn uk(msg: Msg) -> &'static str {
 
         Msg::SearchPlaceholder => "Пошук програм, налаштувань, реєстру, служб і виправлень",
         Msg::Cancel => "Скасувати",
-        Msg::Dismiss => "Відхилити",
         Msg::RestartAsAdministrator => "Перезапустити від імені адміністратора",
         Msg::ReApply => "Повторно застосувати",
         Msg::Run => "Запустити",

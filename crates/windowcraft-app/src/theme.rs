@@ -12,10 +12,13 @@ pub const MONO: Font = Font { weight: iced::font::Weight::Medium, ..Font::with_n
 
 pub const SIDEBAR_WIDTH: f32 = 220.0;
 pub const INSPECTOR_WIDTH: f32 = 340.0;
-pub const ROW_HEIGHT: f32 = 42.0;
+/// Tall enough for two lines of text or a 32 px control with room around it.
+pub const ROW_HEIGHT: f32 = 48.0;
 pub const NAV_ROW_HEIGHT: f32 = 34.0;
 pub const GROUP_RADIUS: f32 = 9.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
+/// Height of buttons, text fields, lists and segmented tabs, as in Windows 11.
+pub const CONTROL_HEIGHT: f32 = 32.0;
 pub const ROW_INSET: f32 = 14.0;
 
 const fn hex(value: u32) -> Color {
@@ -45,6 +48,9 @@ pub struct Palette {
     pub ink_secondary: Color,
     pub ink_tertiary: Color,
     pub accent: Color,
+    /// Fill under `on_accent` text. Darker than `accent` where white text
+    /// on `accent` falls below 4.5:1.
+    pub accent_fill: Color,
     pub on_accent: Color,
     pub green: Color,
     pub amber: Color,
@@ -67,6 +73,7 @@ impl Palette {
         ink_secondary: hex(0xAEB4BD),
         ink_tertiary: hex(0x7E8592),
         accent: hex(0x0A84FF),
+        accent_fill: hex(0x0A6FE0),
         on_accent: hex(0xFFFFFF),
         green: hex(0x30D158),
         amber: hex(0xFF9F0A),
@@ -86,10 +93,11 @@ impl Palette {
         specular: white(0.70),
         ink: hex(0x1C1C1E),
         ink_secondary: hex(0x4A4D54),
-        ink_tertiary: hex(0x74777E),
-        accent: hex(0x007AFF),
+        ink_tertiary: hex(0x686B72),
+        accent: hex(0x0068D6),
+        accent_fill: hex(0x0068D6),
         on_accent: hex(0xFFFFFF),
-        green: hex(0x248A3D),
+        green: hex(0x1F7A35),
         amber: hex(0xB25000),
         red: hex(0xD70015),
         dark: false,
@@ -109,6 +117,7 @@ impl Palette {
         ink_secondary: hex(0xFFFFFF),
         ink_tertiary: hex(0xE0E0E0),
         accent: hex(0x4CC2FF),
+        accent_fill: hex(0x4CC2FF),
         on_accent: hex(0x000000),
         green: hex(0x7CFC00),
         amber: hex(0xFFD400),
@@ -147,7 +156,7 @@ mod tests {
         assert_eq!(Palette::DARK.elevated, Color::from_rgb8(0x18, 0x1B, 0x20));
         assert_eq!(Palette::DARK.selected, Color::from_rgb8(0x1F, 0x23, 0x2A));
         assert_eq!(Palette::DARK.accent, Color::from_rgb8(0x0A, 0x84, 0xFF));
-        assert_eq!(Palette::LIGHT.accent, Color::from_rgb8(0x00, 0x7A, 0xFF));
+        assert_eq!(Palette::LIGHT.accent, Color::from_rgb8(0x00, 0x68, 0xD6));
         assert_eq!(Palette::DARK.green, Color::from_rgb8(0x30, 0xD1, 0x58));
     }
 }

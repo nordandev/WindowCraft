@@ -1,0 +1,84 @@
+// Made by Nordan
+//! Messages of the Applications page.
+
+use super::*;
+
+/// Messages of the Applications page.
+#[derive(Debug, Clone)]
+pub enum AppsMessage {
+    Toggled(String),
+    Category(String),
+    Manager(PackageManager),
+    Clear,
+    ShowInstalled,
+    InstalledLoaded(Vec<InstalledProgram>),
+    UpgradesLoaded(Vec<(String, String)>),
+    Install,
+    Uninstall,
+    UpgradeAll,
+}
+
+impl App {
+    pub(super) fn update_apps(&mut self, message: AppsMessage) -> Task<Message> {
+        match message {
+            AppsMessage::Toggled(id) => {
+                toggle(&mut self.selected_apps, id);
+                self.update_dock();
+            }
+            AppsMessage::Category(name) => {
+                if self.modifiers.control() {
+                    toggle(&mut self.categories, name);
+                } else if self.categories.len() == 1 && self.categories.contains(&name) {
+                    self.categories.clear();
+                } else {
+                    self.categories = BTreeSet::from([name]);
+                }
+            }
+            AppsMessage::Manager(manager) => {
+                self.manager = manager;
+                self.animate(TAB, manager_index(manager));
+            }
+            AppsMessage::Clear => {
+                self.selected_apps.clear();
+                self.update_dock();
+            }
+            AppsMessage::ShowInstalled => {
+                // The registry scan is instant and WinGet takes seconds, so
+                // installed versions appear first and latest versions follow.
+                self.checking_upgrades = true;
+                return Task::batch([
+                    self.blocking(|_| packages::installed_programs(), |value| Message::Apps(AppsMessage::InstalledLoaded(value))),
+                    self.blocking(
+                        |_| packages::available_upgrades(&CancelToken::new()).unwrap_or_default(),
+                        |value| Message::Apps(AppsMessage::UpgradesLoaded(value)),
+                    ),
+                ]);
+            }
+            AppsMessage::InstalledLoaded(programs) => {
+                self.installed = self
+                    .catalog
+                    .apps
+                    .iter()
+                    .filter_map(|app| {
+                        packages::match_installed(app, &programs).map(|found| (app.id.clone(), found.version.clone()))
+                    })
+                    .collect();
+            }
+            AppsMessage::UpgradesLoaded(upgrades) => {
+                self.upgrades = upgrades.into_iter().collect();
+                self.checking_upgrades = false;
+            }
+            AppsMessage::Install => return self.package_job(t(self.language, Msg::JobInstallingApps), true),
+            AppsMessage::Uninstall => return self.package_job(t(self.language, Msg::JobUninstallingApps), false),
+            AppsMessage::UpgradeAll => {
+                let manager = self.manager;
+                let lang = self.language;
+                return self.start_job(t(lang, Msg::JobUpgradingAllPackages), move |context| {
+                    packages::upgrade_all(manager, &context.cancel, &mut |line| context.log(line))?;
+                    Ok(t(lang, Msg::NoticeAllPackagesUpgraded).to_owned())
+                });
+            }
+        }
+        Task::none()
+    }
+}

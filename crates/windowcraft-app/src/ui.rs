@@ -47,20 +47,17 @@ fn press_tint(p: Palette) -> Color {
     p.selected
 }
 
-/// One-pixel row divider.
-fn line<'a>(color: Color, left_inset: f32) -> El<'a> {
-    container(
-        container(Space::new().width(Length::Fill).height(1))
-            .width(Length::Fill)
-            .height(1)
-            .style(move |_| container::background(color)),
-    )
-    .padding(Padding { left: left_inset, ..Padding::ZERO })
-    .into()
+/// One-pixel row divider across the whole group.
+fn line<'a>(color: Color) -> El<'a> {
+    container(Space::new().width(Length::Fill).height(1))
+        .width(Length::Fill)
+        .height(1)
+        .style(move |_| container::background(color))
+        .into()
 }
 
-/// Grouped inset list with hairlines aligned to the row text.
-pub fn group<'a>(p: Palette, rows: Vec<El<'a>>, inset: f32) -> El<'a> {
+/// Grouped list with hairlines from edge to edge.
+pub fn group<'a>(p: Palette, rows: Vec<El<'a>>) -> El<'a> {
     // No highlight line along the top: drawn straight across, it ran past the
     // rounded corners and read as a bar above every group.
     let mut list = Column::new();
@@ -69,7 +66,7 @@ pub fn group<'a>(p: Palette, rows: Vec<El<'a>>, inset: f32) -> El<'a> {
     let edge = GROUP_RADIUS - 1.0;
     for (index, item) in rows.into_iter().enumerate() {
         if index > 0 {
-            list = list.push(line(p.hairline, inset));
+            list = list.push(line(p.hairline));
         }
         let top = if index == 0 { edge } else { 0.0 };
         let bottom = if index == last { edge } else { 0.0 };
@@ -87,20 +84,20 @@ pub fn group<'a>(p: Palette, rows: Vec<El<'a>>, inset: f32) -> El<'a> {
         .into()
 }
 
-pub fn group_titled<'a>(p: Palette, title: impl IntoFragment<'a>, rows: Vec<El<'a>>, inset: f32) -> El<'a> {
+pub fn group_titled<'a>(p: Palette, title: impl IntoFragment<'a>, rows: Vec<El<'a>>) -> El<'a> {
     column![
         container(section(title, p.ink_secondary)).padding(Padding { left: 4.0, bottom: 6.0, ..Padding::ZERO }),
-        group(p, rows, inset)
+        group(p, rows)
     ]
     .into()
 }
 
 /// A titled group with a badge after the title.
-pub fn group_titled_badged<'a>(p: Palette, title: impl IntoFragment<'a>, tag: El<'a>, rows: Vec<El<'a>>, inset: f32) -> El<'a> {
+pub fn group_titled_badged<'a>(p: Palette, title: impl IntoFragment<'a>, tag: El<'a>, rows: Vec<El<'a>>) -> El<'a> {
     column![
         container(row![section(title, p.ink_secondary), tag].spacing(8).align_y(Alignment::Center))
             .padding(Padding { left: 4.0, bottom: 6.0, ..Padding::ZERO }),
-        group(p, rows, inset)
+        group(p, rows)
     ]
     .into()
 }
@@ -133,7 +130,7 @@ pub fn list_row<'a>(
 
 pub fn check<'a>(p: Palette, checked: bool, on_toggle: Message) -> El<'a> {
     checkbox(checked)
-        .size(15)
+        .size(16)
         .on_toggle(move |_| on_toggle.clone())
         .style(move |_, _| checkbox::Style {
             background: if checked { p.accent.into() } else { Background::Color(Color::TRANSPARENT) },
@@ -172,11 +169,29 @@ pub fn dot<'a>(color: Color) -> El<'a> {
         .into()
 }
 
+/// Height of a badge, with its label centered both ways.
+const BADGE_HEIGHT: f32 = 20.0;
+/// Status badge that stands in for a button, so it gets close to its height.
+pub const STATUS_BADGE_HEIGHT: f32 = 28.0;
+pub const STATUS_BADGE_TEXT: f32 = 13.0;
+pub const STATUS_BADGE_PADDING: f32 = 10.0;
+
 pub fn badge<'a>(p: Palette, label: &'a str, color: Color) -> El<'a> {
-    container(mono(label, color))
-        .padding([1.0, 5.0])
+    badge_sized(p, label, color, BADGE_HEIGHT, 11.0, 6.0, 4.0)
+}
+
+/// Larger badge for a row's trailing slot, where the other rows show a button.
+pub fn status_badge<'a>(p: Palette, label: &'a str, color: Color) -> El<'a> {
+    badge_sized(p, label, color, STATUS_BADGE_HEIGHT, STATUS_BADGE_TEXT, STATUS_BADGE_PADDING, 6.0)
+}
+
+fn badge_sized<'a>(p: Palette, label: &'a str, color: Color, height: f32, size: f32, padding: f32, radius: f32) -> El<'a> {
+    container(mono(label, color).size(size).line_height(LineHeight::Absolute(height.into())))
+        .height(height)
+        .center_y(height)
+        .padding([0.0, padding])
         .style(move |_| container::Style {
-            border: Border { color: Color { a: 0.35, ..color }, width: 1.0, radius: 4.0.into() },
+            border: Border { color: Color { a: 0.35, ..color }, width: 1.0, radius: radius.into() },
             background: Some(p.elevated.into()),
             ..container::Style::default()
         })
@@ -190,21 +205,45 @@ pub enum Tone {
     Destructive,
 }
 
+/// Height, text, icon and side padding of a button.
+#[derive(Debug, Clone, Copy)]
+struct ButtonSize {
+    height: f32,
+    text: f32,
+    icon: f32,
+    padding: f32,
+    gap: f32,
+}
+
+const BUTTON_REGULAR: ButtonSize = ButtonSize { height: CONTROL_HEIGHT, text: 13.0, icon: 15.0, padding: 14.0, gap: 7.0 };
+const BUTTON_SMALL: ButtonSize = ButtonSize { height: 28.0, text: 12.0, icon: 13.0, padding: 11.0, gap: 6.0 };
+
 pub fn button<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, on_press: Option<Message>) -> El<'a> {
+    button_sized(p, label, icon, tone, on_press, BUTTON_REGULAR)
+}
+
+/// Smaller button for rows that already carry a lot, such as the extension list.
+pub fn small_button<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, on_press: Option<Message>) -> El<'a> {
+    button_sized(p, label, icon, tone, on_press, BUTTON_SMALL)
+}
+
+fn button_sized<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, on_press: Option<Message>, size: ButtonSize) -> El<'a> {
     let enabled = on_press.is_some();
     let (fill, ink, border) = match tone {
-        Tone::Primary => (p.accent, p.on_accent, p.accent),
+        Tone::Primary => (p.accent_fill, p.on_accent, p.accent_fill),
         Tone::Secondary => (p.elevated, p.ink, p.border),
         Tone::Destructive => (p.elevated, p.red, p.border),
     };
-    let ink = if enabled { ink } else { p.ink_tertiary };
-    let fill = if enabled { fill } else { p.elevated };
-    let mut content = row![].spacing(6).align_y(Alignment::Center);
+    // A disabled button fades as a whole, so it does not read as a
+    // secondary button that happens to have grey text.
+    let (fill, ink, border) =
+        if enabled { (fill, ink, border) } else { (Color { a: 0.5, ..p.elevated }, p.ink_tertiary, p.hairline) };
+    let mut content = row![].spacing(size.gap).align_y(Alignment::Center);
     if let Some(icon) = icon {
-        content = content.push(icon.view(14.0, ink));
+        content = content.push(icon.view(size.icon, ink));
     }
-    content = content.push(text(label).size(12).color(ink).font(SANS_STRONG));
-    press(container(content).padding([6.0, 11.0]).style(move |_| container::Style {
+    content = content.push(text(label).size(size.text).color(ink).font(SANS_STRONG));
+    press(container(content).height(size.height).center_y(size.height).padding([0.0, size.padding]).style(move |_| container::Style {
         background: Some(fill.into()),
         border: Border { color: border, width: 1.0, radius: CONTROL_RADIUS.into() },
         ..container::Style::default()
@@ -214,15 +253,15 @@ pub fn button<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, on
 }
 
 pub fn icon_button<'a>(p: Palette, icon: Icon, on_press: Message) -> El<'a> {
-    press(container(icon.view(15.0, p.ink_secondary)).padding(5))
+    press(container(icon.view(16.0, p.ink_secondary)).padding(8))
         .colors(hover_tint(p), press_tint(p))
         .on_press(on_press)
         .into()
 }
 
 pub fn chip<'a>(p: Palette, label: String, active: bool, on_press: Message) -> El<'a> {
-    let (fill, ink) = if active { (p.accent, p.on_accent) } else { (p.elevated, p.ink_secondary) };
-    press(container(text(label).size(12).color(ink).font(SANS)).padding([4.0, 10.0]).style(move |_| {
+    let (fill, ink) = if active { (p.accent_fill, p.on_accent) } else { (p.elevated, p.ink_secondary) };
+    press(container(text(label).size(13).color(ink).font(SANS)).height(CONTROL_HEIGHT).center_y(CONTROL_HEIGHT).padding([0.0, 12.0]).style(move |_| {
         container::Style {
             background: Some(fill.into()),
             border: Border { color: p.border, width: 1.0, radius: CONTROL_RADIUS.into() },
@@ -233,20 +272,42 @@ pub fn chip<'a>(p: Palette, label: String, active: bool, on_press: Message) -> E
     .into()
 }
 
-/// Segmented control whose highlight slides on a spring.
 /// Width of each tab in a segmented control, wide enough for the longest
-/// label on one line. Labels are 12 px text, which averages under 6 px per
-/// character in Latin and Cyrillic; 6.6 leaves room for wide letters.
+/// label on one line. The labels are shaped with the real font, so a long
+/// German or Ukrainian label gets the room it needs.
 pub fn tab_width(labels: &[&str], minimum: f32) -> f32 {
-    labels.iter().map(|label| label.chars().count() as f32 * 6.6 + 20.0).fold(minimum, f32::max).ceil()
+    labels.iter().map(|label| text_width(label, 13.0, SANS) + TAB_PADDING).fold(minimum, f32::max).ceil()
 }
 
+/// Space on both sides of a tab label together.
+const TAB_PADDING: f32 = 24.0;
+
+/// Width of one line of text in `font` at `size` pixels.
+pub fn text_width(content: &str, size: f32, font: iced::Font) -> f32 {
+    use iced::advanced::graphics::text::Paragraph;
+    use iced::advanced::text::{self as core_text, Paragraph as _};
+    Paragraph::with_text(core_text::Text {
+        content,
+        bounds: iced::Size::INFINITE,
+        size: size.into(),
+        line_height: LineHeight::default(),
+        font,
+        align_x: core_text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: core_text::Shaping::Advanced,
+        wrapping: Wrapping::None,
+    })
+    .min_width()
+}
+
+/// Segmented control whose highlight slides on a spring.
 pub fn tabs<'a>(p: Palette, labels: Vec<&'a str>, position: f64, width: f32, select: impl Fn(usize) -> Message) -> El<'a> {
     let total = width * labels.len() as f32;
     let pill = container(
-        container(Space::new().width(width - 4.0).height(24.0)).style(move |_| container::Style {
+        container(Space::new().width(width - 4.0).height(CONTROL_HEIGHT - 4.0)).style(move |_| container::Style {
             background: Some(p.selected.into()),
-            border: Border { color: p.border, width: 1.0, radius: 5.0.into() },
+            // Inset 2 px inside the frame, so 2 px less rounding keeps the curves parallel.
+            border: Border { color: p.border, width: 1.0, radius: (CONTROL_RADIUS - 2.0).into() },
             ..container::Style::default()
         }),
     )
@@ -256,18 +317,18 @@ pub fn tabs<'a>(p: Palette, labels: Vec<&'a str>, position: f64, width: f32, sel
     for (index, label) in labels.into_iter().enumerate() {
         buttons = buttons.push(
             press(
-                container(text(label).size(12).color(p.ink).font(SANS))
+                container(text(label).size(13).color(p.ink).font(SANS))
                     .width(width)
-                    .height(28)
+                    .height(CONTROL_HEIGHT)
                     .center_x(width)
-                    .center_y(28),
+                    .center_y(CONTROL_HEIGHT),
             )
             .on_press(select(index)),
         );
     }
     container(stack![buttons].push_under(pill))
         .width(total)
-        .height(28)
+        .height(CONTROL_HEIGHT)
         .style(move |_| container::Style {
             background: Some(p.elevated.into()),
             border: Border { color: p.border, width: 1.0, radius: CONTROL_RADIUS.into() },
@@ -286,9 +347,9 @@ where
     T: ToString + PartialEq + Clone + 'a,
 {
     pick_list(options, selected, on_selected)
-        .text_size(12)
+        .text_size(13)
         .font(SANS)
-        .padding([4.0, 8.0])
+        .padding([7.0, 10.0])
         .style(move |_, _| pick_list::Style {
             text_color: p.ink,
             placeholder_color: p.ink_tertiary,
@@ -301,7 +362,7 @@ where
             border: Border { color: p.border, width: 1.0, radius: CONTROL_RADIUS.into() },
             text_color: p.ink,
             selected_text_color: p.on_accent,
-            selected_background: p.accent.into(),
+            selected_background: p.accent_fill.into(),
             shadow: Shadow::default(),
         })
         .into()
@@ -364,6 +425,7 @@ pub fn scroll_area<'a>(p: Palette, content: impl Into<El<'a>>) -> El<'a> {
     .align_x(Alignment::End);
     let content = column![content.into(), credit].spacing(14);
     let body = scrollable(container(content).padding(Padding { top: 8.0, right: 22.0, bottom: 96.0, left: 22.0 }).width(Length::Fill))
+        .id(crate::app::page_scroll_id())
         .width(Length::Fill)
         .height(Length::Fill)
         .style(scroll_style(p));
