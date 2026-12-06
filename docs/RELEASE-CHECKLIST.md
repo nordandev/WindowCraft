@@ -1,7 +1,7 @@
 <!-- Made by Nordan -->
 # Release Checklist
 
-Status as of 2026-12-06: 2.1.0 changes the controls (32 px buttons, chips and tabs, 48 px rows, a deeper fill on primary buttons), adds keyboard focus with Tab and Shift+Tab, lets the drift banner and notices be closed with an X, and fixes pages that opened scrolled down, see `docs/RELEASE-NOTES-2.1.0.md`. Every page was checked from screenshots on the development PC. No VM pass ran, the keyboard focus was not tried with Narrator, and the light and high-contrast themes were not checked by eye.
+Status as of 2026-12-06: 2.1.0 changes the controls (32 px buttons, chips and tabs, 48 px rows, a deeper fill on primary buttons), adds keyboard focus with Tab and Shift+Tab, lets the drift banner and notices be closed with an X, and fixes pages that opened scrolled down, see `docs/RELEASE-NOTES-2.1.0.md`. Every page was checked from screenshots on the development PC. The owner tested the install and the update to 2.1.0 by hand, and both worked. No scripted VM pass ran, the keyboard focus was not tried with Narrator, and the light and high-contrast themes were not checked by eye.
 2.0.0 rebuilds ISO Studio as an offline image builder with its own ISO writer, see `docs/RELEASE-NOTES-2.0.0.md`. A Lite build ran in the Hyper-V VM, and its ISO booted with UEFI and Secure Boot and installed through OOBE to the desktop. Core and Custom builds, BIOS boot, USB media, updates and resume have not run yet.
 1.7.0 checks GitHub for new versions (Settings, New versions: Off, Notify, Install) and can install them, see `docs/RELEASE-NOTES-1.7.0.md`. An actual update to a newer release and the Install mode have not run yet and need the VM.
 1.6.0 adds link extensions (`ui.link`, run with
