@@ -6,6 +6,8 @@ Time Machine records changes from tweaks, Windows features, update modes, startu
 
 ## Configuration Drift
 
+When WindowCraft finds tweaks that were reset since they were applied, it shows the Configuration Drift banner above every page. Its X button hides the banner until the set of reset tweaks changes. WindowCraft keeps a fingerprint of that set in `settings.json` under `drift_check_state.dismissed`. The banner on the Time Machine page itself has no X button.
+
 ### Re-apply
 
 Writes back the expected registry values and service startup types for every tweak listed under Configuration Drift. Tweaks are listed there when a Windows update or another program has reset them. WindowCraft records the repair in a new session. Your original pre-tweak session stays unchanged, so a later rollback still restores the settings from before the first run.

@@ -44,9 +44,9 @@ Undo: Turn off the switch. The scheduled task is deleted once Check automaticall
 
 ### Check now
 
-Compares all applied tweaks in the snapshot store against the live system right away. Click Check now after a Windows update or system change to check immediately. If any tweak changed, WindowCraft updates the Configuration Drift banner and records the current timestamp and OS build.
+Compares all applied tweaks in the snapshot store against the live system right away. Click Check now after a Windows update or system change to check immediately. If any tweak changed, WindowCraft updates the Configuration Drift banner and records the current timestamp and OS build. Clicking the X button on the Configuration Drift banner hides it until the set of reset tweaks changes; WindowCraft keeps a fingerprint of that set in `drift_check_state.dismissed`.
 
-Changes: Updates `drift_check_state.last_run` and `drift_check_state.build` in `settings.json`.
+Changes: Updates `drift_check_state.last_run`, `drift_check_state.build`, and (when the banner is closed) `drift_check_state.dismissed` in `settings.json`.
 
 ## Introduction and tips
 
@@ -70,7 +70,7 @@ Undo: Click Don't show again on any page tip card.
 
 ### New versions
 
-Controls what WindowCraft does when a new release comes out: Off, Notify (the default), or Install. Keep Notify to be told about updates, choose Install so an installed copy updates itself, or choose Off to stop automatic checks. In Notify or Install mode, WindowCraft queries `https://api.github.com/repos/nordandev/WindowCraft/releases/latest` at each start. The scheduled task checks at most once a day and shows one Windows notification per new version. Drafts and pre-releases are never shown. When a newer release is available, a banner shows Install now in a copy installed in `%ProgramFiles%\WindowCraft`, or Download (opening the release page) in a portable copy. In Install mode, an installed copy starts the update automatically at startup when no job is running. It tries each version once.
+Controls what WindowCraft does when a new release comes out: Off, Notify (the default), or Install. Keep Notify to be told about updates, choose Install so an installed copy updates itself, or choose Off to stop automatic checks. In Notify or Install mode, WindowCraft queries `https://api.github.com/repos/nordandev/WindowCraft/releases/latest` at each start. The scheduled task checks at most once a day and shows one Windows notification per new version. Drafts and pre-releases are never shown. When a newer release is available, a banner shows Install now in a copy installed in `%ProgramFiles%\WindowCraft`, or Download (opening the release page) in a portable copy, and closes with its X button. In Install mode, an installed copy starts the update automatically at startup when no job is running. It tries each version once.
 
 To install an update, WindowCraft fetches `SHA256SUMS.txt` from GitHub, downloads `WindowCraft-<version>-<arch>-setup.exe` into `updates` in the data folder, and checks its SHA-256 hash. When WindowCraft runs elevated, it locks `updates` to `Administrators` and `SYSTEM` first. It then runs the setup with `/passive /norestart`, closes WindowCraft, and starts WindowCraft again after setup finishes. The next start deletes the `updates` folder.
 
