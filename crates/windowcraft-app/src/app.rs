@@ -2573,6 +2573,73 @@ mod tests {
     }
 
     #[test]
+    fn drift_fingerprint_is_stable_and_changes_with_tweaks_or_entries() {
+        let entry = |target: &str, expected: &str, live: &str| (target.to_owned(), expected.to_owned(), live.to_owned());
+        let drift = |id: &str, entries: Vec<(String, String, String)>| Drift {
+            tweak_id: id.to_owned(),
+            tweak_name: id.to_owned(),
+            entries,
+            after_update: false,
+        };
+
+        let empty = drift_fingerprint(&[]);
+        assert_eq!(empty.len(), 16);
+        assert_eq!(empty, drift_fingerprint(&[]));
+
+        let base = vec![drift("telemetry", vec![entry("HKLM\\AllowTelemetry", "0", "3")])];
+        let same = vec![drift("telemetry", vec![entry("HKLM\\AllowTelemetry", "0", "3")])];
+        assert_eq!(drift_fingerprint(&base), drift_fingerprint(&same));
+        assert_ne!(drift_fingerprint(&base), empty);
+
+        let other_tweak = vec![drift("activity", vec![entry("HKLM\\AllowTelemetry", "0", "3")])];
+        let extra_tweak = vec![
+            drift("telemetry", vec![entry("HKLM\\AllowTelemetry", "0", "3")]),
+            drift("activity", Vec::new()),
+        ];
+        let other_entry = vec![drift("telemetry", vec![entry("HKLM\\AllowTelemetry", "0", "1")])];
+        assert_ne!(drift_fingerprint(&base), drift_fingerprint(&other_tweak));
+        assert_ne!(drift_fingerprint(&base), drift_fingerprint(&extra_tweak));
+        assert_ne!(drift_fingerprint(&base), drift_fingerprint(&other_entry));
+    }
+
+    #[test]
+    fn drift_banner_hides_when_dismissed_and_returns_when_drift_changes() {
+        let mut rig = rig("uidriftbanner");
+        let first = Drift {
+            tweak_id: "telemetry".to_owned(),
+            tweak_name: "Telemetry".to_owned(),
+            entries: vec![("HKLM\\AllowTelemetry".to_owned(), "0".to_owned(), "3".to_owned())],
+            after_update: false,
+        };
+        rig.app.drift = vec![first.clone()];
+
+        let summary = i18n::drift_summary(Language::En, &rig.app.drift).unwrap();
+        let found = texts(&rig.app, headless::BOUNDS);
+        assert!(found.iter().any(|(text, _)| *text == summary), "drift banner should show before dismiss");
+        assert!(found.iter().any(|(text, _)| text == t(Language::En, Msg::ReApply)));
+
+        send(&mut rig.app, Message::DismissDrift);
+        assert_eq!(rig.app.settings.drift_dismissed, drift_fingerprint(&rig.app.drift));
+        assert_eq!(settings::load().drift_dismissed, drift_fingerprint(&rig.app.drift));
+        let found = texts(&rig.app, headless::BOUNDS);
+        assert!(!found.iter().any(|(text, _)| *text == summary), "drift banner should hide after dismiss");
+        assert!(!found.iter().any(|(text, _)| text == t(Language::En, Msg::ReApply)));
+
+        // A changed drift set brings the banner back.
+        let second = Drift {
+            tweak_id: "activity".to_owned(),
+            tweak_name: "Activity".to_owned(),
+            entries: vec![("HKLM\\PublishUserActivities".to_owned(), "0".to_owned(), "1".to_owned())],
+            after_update: false,
+        };
+        rig.app.drift = vec![first, second];
+        let updated_summary = i18n::drift_summary(Language::En, &rig.app.drift).unwrap();
+        let found = texts(&rig.app, headless::BOUNDS);
+        assert!(found.iter().any(|(text, _)| *text == updated_summary), "drift banner should return when drift changes");
+        assert!(found.iter().any(|(text, _)| text == t(Language::En, Msg::ReApply)));
+    }
+
+    #[test]
     fn a_cancelled_batch_unticks_only_what_it_applied() {
         let mut rig = rig("uicancelled");
         for id in ["activity", "teredo"] {

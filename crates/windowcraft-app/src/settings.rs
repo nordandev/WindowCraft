@@ -457,4 +457,31 @@ mod tests {
         assert!(!Settings::default().wants_schedule());
         assert!(weekly.wants_schedule() && updates.wants_schedule());
     }
+
+    #[test]
+    fn drift_dismissed_round_trips_and_defaults_empty_in_older_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        use_test_file(Some(file.clone()));
+
+        let older = r#"{"appearance":"dark","drift_check_state":{"last_run":1700000000,"build":"26300.1"}}"#;
+        std::fs::write(&file, older).unwrap();
+        let loaded = load();
+        assert_eq!(loaded.last_check, 1_700_000_000);
+        assert_eq!(loaded.last_build, "26300.1");
+        assert!(loaded.drift_dismissed.is_empty());
+        assert!(Settings::parse(r#"{"appearance":"light"}"#).drift_dismissed.is_empty());
+
+        let mut updated = loaded;
+        updated.drift_dismissed = "a1b2c3d4e5f60718".into();
+        save(&updated).unwrap();
+
+        let text = std::fs::read_to_string(&file).unwrap();
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["drift_check_state"]["dismissed"], "a1b2c3d4e5f60718");
+        assert_eq!(Settings::parse(&text).drift_dismissed, "a1b2c3d4e5f60718");
+        assert_eq!(load().drift_dismissed, "a1b2c3d4e5f60718");
+
+        use_test_file(None);
+    }
 }

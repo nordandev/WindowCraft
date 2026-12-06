@@ -73,13 +73,20 @@ pub(super) fn system(app: &App, p: Palette) -> El<'_> {
     )
 }
 
+/// Width of the shared trailing column holding the Active badge or an Apply button.
+pub(super) fn updates_slot_width(lang: Language) -> f32 {
+    let apply = t(lang, Msg::Apply);
+    let active = t(lang, Msg::ActiveBadge);
+    (text_width(apply, 13.0, SANS_STRONG) + 28.0 + 2.0)
+        .max(text_width(active, STATUS_BADGE_TEXT, MONO) + 2.0 * STATUS_BADGE_PADDING + 2.0)
+        .ceil()
+}
+
 pub(super) fn updates(app: &App, p: Palette) -> El<'_> {
     // The badge and the Apply buttons share one centred column.
     let apply = t(app.language, Msg::Apply);
     let active = t(app.language, Msg::ActiveBadge);
-    let slot = (text_width(apply, 13.0, SANS_STRONG) + 28.0)
-        .max(text_width(active, STATUS_BADGE_TEXT, MONO) + 2.0 * STATUS_BADGE_PADDING + 2.0)
-        .ceil();
+    let slot = updates_slot_width(app.language);
     let rows: Vec<El<'_>> = app
         .catalog
         .updates
@@ -109,4 +116,49 @@ pub(super) fn updates(app: &App, p: Palette) -> El<'_> {
         })
         .collect();
     scroll_area(p, group(p, rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::advanced::layout;
+    use iced::advanced::widget::Tree;
+
+    fn renderer() -> iced::Renderer {
+        use iced::advanced::renderer::Headless as _;
+        use std::task::{Context, Poll, Waker};
+        let future = iced::Renderer::new(iced::Font::DEFAULT, iced::Pixels(16.0), Some("tiny-skia"));
+        let mut future = std::pin::pin!(future);
+        match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(Some(renderer)) => renderer,
+            _ => panic!("tiny-skia must be available without waiting"),
+        }
+    }
+
+    fn natural_width(mut element: El<'_>, renderer: &iced::Renderer) -> f32 {
+        let mut tree = Tree::new(element.as_widget());
+        let limits = layout::Limits::new(iced::Size::ZERO, iced::Size::INFINITE);
+        element.as_widget_mut().layout(&mut tree, renderer, &limits).size().width
+    }
+
+    #[test]
+    fn updates_slot_fits_apply_button_and_active_badge_in_every_language() {
+        let renderer = renderer();
+        let p = Palette::DARK;
+        let mut failures = Vec::new();
+        for &lang in Language::ALL {
+            let slot = updates_slot_width(lang);
+            let apply = button(p, t(lang, Msg::Apply), None, Tone::Secondary, None);
+            let active = status_badge(p, t(lang, Msg::ActiveBadge), p.green);
+            let apply_width = natural_width(apply, &renderer);
+            let active_width = natural_width(active, &renderer);
+            if slot < apply_width {
+                failures.push(format!("{lang:?}: slot {slot} px < Apply button {apply_width} px"));
+            }
+            if slot < active_width {
+                failures.push(format!("{lang:?}: slot {slot} px < Active badge {active_width} px"));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
 }

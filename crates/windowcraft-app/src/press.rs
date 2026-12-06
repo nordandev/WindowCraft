@@ -546,5 +546,116 @@ mod tests {
         assert!(state.press.pointer_up());
         assert!(!state.press.is_down());
     }
+
+    fn renderer() -> Renderer {
+        use iced::advanced::renderer::Headless as _;
+        use std::task::{Context, Poll, Waker};
+        let future = Renderer::new(iced::Font::DEFAULT, iced::Pixels(16.0), Some("tiny-skia"));
+        let mut future = std::pin::pin!(future);
+        match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(Some(renderer)) => renderer,
+            _ => panic!("tiny-skia must be available without waiting"),
+        }
+    }
+
+    fn key_pressed(named: key::Named) -> Event {
+        let key = keyboard::Key::Named(named);
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            modified_key: key.clone(),
+            key,
+            physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::default(),
+            text: None,
+            repeat: false,
+        })
+    }
+
+    struct FocusFirst(usize);
+
+    impl Operation for FocusFirst {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+
+        fn focusable(
+            &mut self,
+            _id: Option<&iced::advanced::widget::Id>,
+            _bounds: Rectangle,
+            state: &mut dyn Focusable,
+        ) {
+            self.0 += 1;
+            if self.0 == 1 {
+                state.focus();
+            }
+        }
+    }
+
+    #[test]
+    fn focused_press_activates_on_enter_and_space_and_mouse_press_clears_focus() {
+        let renderer = renderer();
+        let viewport = Rectangle::with_size(Size::new(200.0, 200.0));
+        let limits = layout::Limits::new(Size::ZERO, viewport.size());
+
+        let mut element: Element<'_, &'static str> = press(space().width(100).height(40)).on_press("hit").into();
+        let mut tree = Tree::new(element.as_widget());
+        let node = element.as_widget_mut().layout(&mut tree, &renderer, &limits);
+
+        let mut focus = FocusFirst(0);
+        element.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, &mut focus);
+        assert_eq!(focus.0, 1);
+        assert!(tree.state.downcast_ref::<State>().is_focused());
+
+        let send_event = |element: &mut Element<'_, &'static str>, tree: &mut Tree, event: &Event, cursor: Cursor| {
+            let mut messages = Vec::new();
+            let mut shell = Shell::new(&mut messages);
+            element.as_widget_mut().update(
+                tree,
+                event,
+                Layout::new(&node),
+                cursor,
+                &renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut shell,
+                &viewport,
+            );
+            let captured = shell.is_event_captured();
+            (messages, captured)
+        };
+
+        let (messages, captured) = send_event(&mut element, &mut tree, &key_pressed(key::Named::Enter), Cursor::Unavailable);
+        assert_eq!(messages, ["hit"]);
+        assert!(captured);
+        assert!(tree.state.downcast_ref::<State>().is_focused());
+
+        let (messages, captured) = send_event(&mut element, &mut tree, &key_pressed(key::Named::Space), Cursor::Unavailable);
+        assert_eq!(messages, ["hit"]);
+        assert!(captured);
+        assert!(tree.state.downcast_ref::<State>().is_focused());
+
+        // Another key does not activate.
+        let (messages, captured) = send_event(&mut element, &mut tree, &key_pressed(key::Named::Escape), Cursor::Unavailable);
+        assert!(messages.is_empty());
+        assert!(!captured);
+
+        // Any mouse press clears focus so keyboard activation stops.
+        let click = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let (messages, _) = send_event(&mut element, &mut tree, &click, Cursor::Available(iced::Point::new(150.0, 150.0)));
+        assert!(messages.is_empty());
+        assert!(!tree.state.downcast_ref::<State>().is_focused());
+
+        let (messages, captured) = send_event(&mut element, &mut tree, &key_pressed(key::Named::Enter), Cursor::Unavailable);
+        assert!(messages.is_empty());
+        assert!(!captured);
+
+        // A surface without on_press does not register as focusable.
+        let mut disabled: Element<'_, &'static str> = press(space().width(100).height(40)).into();
+        let mut disabled_tree = Tree::new(disabled.as_widget());
+        let disabled_node = disabled.as_widget_mut().layout(&mut disabled_tree, &renderer, &limits);
+        let mut disabled_focus = FocusFirst(0);
+        disabled.as_widget_mut().operate(&mut disabled_tree, Layout::new(&disabled_node), &renderer, &mut disabled_focus);
+        assert_eq!(disabled_focus.0, 0);
+        assert!(!disabled_tree.state.downcast_ref::<State>().is_focused());
+    }
 }
 
