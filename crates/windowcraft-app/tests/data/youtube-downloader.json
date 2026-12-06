@@ -22,7 +22,7 @@
     "pt-BR": "Salva um vídeo do YouTube como MP4, ou só o som como MP3. O primeiro download baixa yt-dlp, ffmpeg e Deno das versões deles no GitHub (cerca de 150 MB) e confere o SHA-256.",
     "uk": "Зберігає відео з YouTube як MP4 або лише звук як MP3. Перше завантаження бере yt-dlp, ffmpeg і Deno з їхніх випусків на GitHub (близько 150 МБ) і перевіряє їхні SHA-256."
   },
-  "author": "WindowCraft Dev Team",
+  "author": "Nordan",
   "license": "MIT",
   "min_app": "1.6.0",
   "homepage": "https://github.com/nordandev/WindowCraftExtensions/tree/main/extensions/youtube-downloader",

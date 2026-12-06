@@ -22,7 +22,7 @@
     "pt-BR": "Converte imagens, som, vídeo e arquivos de dados neste computador. O original fica como está; o novo arquivo é salvo ao lado dele.",
     "uk": "Конвертує зображення, звук, відео й файли даних на цьому комп'ютері. Оригінал лишається без змін, а новий файл зберігається поруч."
   },
-  "author": "WindowCraft Dev Team",
+  "author": "Nordan",
   "license": "MIT AND LGPL-2.0-or-later",
   "min_app": "1.5.1",
   "homepage": "https://github.com/nordandev/WindowCraftExtensions/tree/main/extensions/file-converter",

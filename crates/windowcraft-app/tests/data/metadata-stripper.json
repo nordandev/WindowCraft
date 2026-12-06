@@ -22,7 +22,7 @@
     "pt-BR": "Remove localização GPS, dados da câmera, datas, autor, comentários e miniaturas. O original fica como está; a cópia limpa recebe -clean no nome.",
     "uk": "Видаляє GPS-розташування, дані камери, дати, автора, коментарі й мініатюри. Оригінал лишається без змін, а чиста копія отримує -clean у назві."
   },
-  "author": "WindowCraft Dev Team",
+  "author": "Nordan",
   "license": "MIT",
   "min_app": "1.5.0",
   "homepage": "https://github.com/nordandev/WindowCraftExtensions/tree/main/extensions/metadata-stripper",

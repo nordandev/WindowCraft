@@ -74,7 +74,7 @@ The MIT notice for the Feather icons is:
 Extensions on the Extensions page are separate programs from
 <https://github.com/nordandev/WindowCraftExtensions>. They are not part of
 WindowCraft's files, and each extension is under the license named in its list
-entry. Metadata stripper is by WindowCraft Dev Team under the MIT License.
+entry. Metadata stripper is by Nordan under the MIT License.
 
 ## Rust Crates
 
