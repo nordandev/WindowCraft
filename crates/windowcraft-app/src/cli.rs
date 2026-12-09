@@ -52,6 +52,9 @@ pub struct Cli {
     /// Run by the scheduled task from Settings: checks for reverted tweaks and shows a notification
     #[arg(long, hide = true, conflicts_with_all = ["run", "check_drift", "export_report", "purge_data", "close_running"])]
     pub scheduled_check: bool,
+    /// Start without the intro. The relaunch as administrator passes it, so the intro plays once
+    #[arg(long, hide = true)]
+    pub no_intro: bool,
 }
 
 /// Newtype so clap can parse the app's page enum.
@@ -332,6 +335,7 @@ mod tests {
             purge_data: false,
             close_running: false,
             scheduled_check: false,
+            no_intro: false,
         };
         assert_eq!(load_profile(&cli, &catalog).unwrap().profile.tweaks, ["activity"]);
     }

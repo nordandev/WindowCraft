@@ -79,6 +79,12 @@ pub(super) fn settings_page(app: &App, p: Palette) -> El<'_> {
             t(lang, Msg::SettingsTipsAgainDetail),
             button(p, t(lang, Msg::SettingsTipsAgainButton), None, Tone::Secondary, Some(Message::Settings(SettingsMessage::ShowTipsAgain))),
         ),
+        setting_row(
+            p,
+            t(lang, Msg::SettingsIntro),
+            t(lang, Msg::SettingsIntroDetail),
+            switch(p, app.settings.intro, |value| Message::Settings(SettingsMessage::Intro(value))),
+        ),
     ];
 
     let update_status = match &app.app_update {
@@ -111,6 +117,7 @@ pub(super) fn settings_page(app: &App, p: Palette) -> El<'_> {
 
     // The addresses are not translated, so the buttons show them as they are.
     let about = vec![
+        setting_row(p, t(lang, Msg::SettingsVersion), t(lang, Msg::MadeBy), mono(APP_VERSION, p.ink_secondary).size(13).into()),
         setting_row(p, t(lang, Msg::SettingsAppUpdates), t(lang, Msg::SettingsAppUpdatesDetail), modes.into()),
         container(update_row).padding([10.0, ROW_INSET]).into(),
         setting_row(

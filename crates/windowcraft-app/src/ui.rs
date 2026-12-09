@@ -39,11 +39,11 @@ pub fn mono<'a>(content: impl IntoFragment<'a>, color: Color) -> Text<'a> {
     text(content).size(11).color(color).font(MONO).line_height(LineHeight::Relative(1.35))
 }
 
-fn hover_tint(p: Palette) -> Color {
+pub fn hover_tint(p: Palette) -> Color {
     if p.dark { Color { a: 0.04, ..Color::WHITE } } else { Color { a: 0.035, ..Color::BLACK } }
 }
 
-fn press_tint(p: Palette) -> Color {
+pub fn press_tint(p: Palette) -> Color {
     p.selected
 }
 

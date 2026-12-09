@@ -60,7 +60,9 @@ pub const DRAWER: usize = 1;
 pub const DOCK: usize = 2;
 pub const TAB: usize = 3;
 pub const ACCORDION: usize = 4;
-pub const DNS_BARS: usize = 5;
+/// How open the sidebar is: 0 is the rail of icons, 1 the full width.
+pub const RAIL: usize = 5;
+pub const DNS_BARS: usize = 6;
 
 /// Motion smaller than this, in logical pixels, is not drawn differently.
 const VISIBLE_PIXEL: f64 = 0.25;
@@ -181,11 +183,13 @@ pub struct StartView {
     /// the first-start questions and page tips may show. A deep link drives
     /// screenshots and tests, and nothing should cover what it opens.
     pub guided: bool,
+    /// Play the intro, see `crate::intro`. The settings and reduced motion can still turn it off.
+    pub intro: bool,
 }
 
 impl Default for StartView {
     fn default() -> Self {
-        Self { page: Page::Applications, inspect: None, profile: None, language: Language::En, mica: false, guided: false }
+        Self { page: Page::Applications, inspect: None, profile: None, language: Language::En, mica: false, guided: false, intro: false }
     }
 }
 
@@ -351,6 +355,12 @@ pub enum Message {
     CycleAppearance,
     SystemThemeChanged,
     Relaunch,
+    /// The intro ended or was skipped.
+    IntroDone,
+    /// Folds the sidebar to its rail or opens it again.
+    ToggleSidebar,
+    /// Opens the sidebar if it is folded and puts the cursor in the search field.
+    FocusSearch,
     CloseRequested,
     /// Opens a link or file in its default program.
     Launch(String),
@@ -570,6 +580,8 @@ pub struct App {
     pub last_log: Vec<String>,
     // Onboarding
     guided: bool,
+    /// The intro covers the window until it ends.
+    pub intro: bool,
     pub wizard: Option<Wizard>,
     pub tip: Option<Area>,
     /// What the cleaner ticks when its next scan arrives, set by "Start".
@@ -646,10 +658,10 @@ fn work_dir() -> PathBuf {
 
 impl App {
     pub fn new(catalog: Arc<Catalog>, engine: Arc<Engine>, info: SystemInfo, start: StartView) -> (Self, Task<Message>) {
-        let StartView { page, inspect, profile, language, mica, guided } = start;
+        let StartView { page, inspect, profile, language, mica, guided, intro } = start;
         let accessibility = platform::accessibility();
         apply_motion_settings(accessibility);
-        let mut timeline = Timeline::new([0.0, 0.0, 0.0, 0.0, 0.0]);
+        let mut timeline = Timeline::new([0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         // Each channel rests once it moves less than about a quarter pixel.
         for (channel, precision) in [
             (NAV, VISIBLE_PIXEL / f64::from(NAV_ROW_HEIGHT)),
@@ -657,12 +669,15 @@ impl App {
             (DOCK, VISIBLE_PIXEL / 90.0),
             (TAB, VISIBLE_PIXEL / 100.0),
             (ACCORDION, VISIBLE_PIXEL),
+            (RAIL, VISIBLE_PIXEL / f64::from(crate::theme::SIDEBAR_WIDTH - crate::theme::RAIL_WIDTH)),
         ] {
             timeline.channels[channel].set_precision(precision);
         }
         timeline.mode = if accessibility.animations { MotionMode::Spring } else { MotionMode::Reduced };
         timeline.channels[NAV].snap(page.index() as f64);
         let saved = settings::load();
+        let saved_intro = saved.intro;
+        timeline.channels[RAIL].snap(if saved.sidebar_collapsed { 0.0 } else { 1.0 });
         let ms_arch = if info.architecture == "ARM64" { msdownload::Arch::Arm64 } else { msdownload::Arch::X64 };
         let mut app = Self {
             catalog,
@@ -752,6 +767,7 @@ impl App {
             last_log_label: String::new(),
             last_log: Vec::new(),
             guided,
+            intro: intro && saved_intro && accessibility.animations,
             wizard: None,
             tip: None,
             clean_plan: None,
@@ -998,6 +1014,22 @@ impl App {
         self.timeline.channels[DOCK].animate_to(target, mode);
     }
 
+    /// The search field lives in the sidebar, so a folded sidebar opens first.
+    fn focus_search(&mut self) -> Task<Message> {
+        if self.settings.sidebar_collapsed {
+            self.settings.sidebar_collapsed = false;
+            self.animate(RAIL, 1.0);
+            self.save_settings();
+        }
+        Task::batch([widget::operation::focus(search_id()), widget::operation::select_all(search_id())])
+    }
+
+    /// Width of the sidebar this frame, between the rail and the full width.
+    pub fn sidebar_width(&self) -> f32 {
+        let open = self.timeline.channels[RAIL].value().clamp(0.0, 1.05) as f32;
+        crate::theme::RAIL_WIDTH + (crate::theme::SIDEBAR_WIDTH - crate::theme::RAIL_WIDTH) * open
+    }
+
     fn animate(&mut self, channel: usize, target: f64) {
         let mode = self.timeline.mode;
         self.timeline.channels[channel].animate_to(target, mode);
@@ -1007,6 +1039,7 @@ impl App {
         self.page = page;
         self.query.clear();
         self.hits.clear();
+        // Settings is a button at the foot of the sidebar, so the highlight stays put.
         if page != Page::Settings {
             self.animate(NAV, page.index() as f64);
         }
@@ -1414,7 +1447,14 @@ impl App {
                     platform::apply_backdrop(handle, self.palette().dark, self.translucent());
                 }
             }
-            Message::Relaunch => match sysinfo::relaunch_elevated("") {
+            Message::IntroDone => self.intro = false,
+            Message::ToggleSidebar => {
+                self.settings.sidebar_collapsed = !self.settings.sidebar_collapsed;
+                self.animate(RAIL, if self.settings.sidebar_collapsed { 0.0 } else { 1.0 });
+                self.save_settings();
+            }
+            Message::FocusSearch => return self.focus_search(),
+            Message::Relaunch => match sysinfo::relaunch_elevated("--no-intro") {
                 Ok(()) => return iced::exit(),
                 Err(error) => self.notice = Some(error.to_string()),
             },
@@ -1662,12 +1702,7 @@ impl App {
         match event {
             keyboard::Event::ModifiersChanged(modifiers) => self.modifiers = modifiers,
             keyboard::Event::KeyPressed { key, modifiers, .. } => match key.as_ref() {
-                Key::Character("k" | "f") if modifiers.control() && self.wizard.is_none() => {
-                    return Task::batch([
-                        widget::operation::focus(search_id()),
-                        widget::operation::select_all(search_id()),
-                    ]);
-                }
+                Key::Character("k" | "f") if modifiers.control() && self.wizard.is_none() => return self.focus_search(),
                 // On a question screen 1 to 4 pick the answer with that number, and
                 // Enter on the summary starts. Nothing else listens while it is open.
                 Key::Character(digit) if self.wizard.is_some() && self.confirm.is_none() => {
@@ -3514,6 +3549,42 @@ mod tests {
         let (width, height) = (size.width as u32, size.height as u32);
         let pixels = renderer.screenshot(iced::Size::new(width, height), 1.0, palette.base);
         image::save_buffer(path, &pixels, width, height, image::ColorType::Rgba8).unwrap();
+    }
+
+    /// Writes review images of the sidebar into target/sidebar-preview. Not part
+    /// of the normal run: `cargo test -p windowcraft-app render_sidebar -- --ignored`.
+    #[test]
+    #[ignore = "writes PNG files into target/sidebar-preview"]
+    fn render_sidebar() {
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/sidebar-preview");
+        std::fs::create_dir_all(&out).unwrap();
+        let size = iced::Size::new(1280.0, 800.0);
+        for (appearance, suffix) in [(Appearance::Dark, "dark"), (Appearance::Light, "light")] {
+            let mut rig = toured("sidebar");
+            rig.app.language = Language::Pl;
+            rig.app.appearance = appearance;
+            rig.app.upgrades.insert("Mozilla.Firefox".into(), "140.0".into());
+            rig.app.upgrades.insert("7zip.7zip".into(), "25.01".into());
+            rig.app.upgrades.insert("Git.Git".into(), "2.52.0".into());
+            for (page, name) in [(Page::Applications, "apps"), (Page::Tweaks, "tweaks"), (Page::Settings, "settings")] {
+                send(&mut rig.app, Message::Navigate(page));
+                send(&mut rig.app, Message::TipDismiss);
+                settle(&mut rig.app);
+                render(&rig.app, size, &out.join(format!("{name}-{suffix}.png")));
+            }
+            send(&mut rig.app, Message::Navigate(Page::Tweaks));
+            send(&mut rig.app, Message::ToggleSidebar);
+            settle(&mut rig.app);
+            render(&rig.app, size, &out.join(format!("rail-{suffix}.png")));
+            // Half way open, with the labels still resolving.
+            send(&mut rig.app, Message::ToggleSidebar);
+            let start = Instant::now();
+            for frame in 1..=6 {
+                drop(rig.app.update(Message::Frame(start + std::time::Duration::from_millis(frame * 16))));
+            }
+            render(&rig.app, size, &out.join(format!("opening-{suffix}.png")));
+            settle(&mut rig.app);
+        }
     }
 
     /// Writes the review images in docs/screenshots/onboarding. Not part of

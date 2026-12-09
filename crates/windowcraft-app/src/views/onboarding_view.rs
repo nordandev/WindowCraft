@@ -58,7 +58,7 @@ pub(super) fn tip_card(app: &App, p: Palette, area: Area, drawer_width: f32) -> 
             top: 16.0,
             right: drawer_width + 22.0,
             bottom: 22.0 + dock * 84.0,
-            left: SIDEBAR_WIDTH + 16.0,
+            left: app.sidebar_width() + 16.0,
         })
         .into()
 }

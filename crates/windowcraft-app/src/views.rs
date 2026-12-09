@@ -32,6 +32,7 @@ mod page_time_machine;
 mod page_inspector;
 mod page_settings;
 mod drawer;
+mod sidebar;
 
 use onboarding_view::*;
 use page_apps::*;
@@ -43,6 +44,7 @@ use page_time_machine::*;
 use page_inspector::*;
 use page_settings::*;
 use drawer::*;
+use sidebar::sidebar;
 
 /// Wider than the visible hairline, so the edge is easy to grab.
 const DRAWER_GRIP: f32 = 14.0;
@@ -50,21 +52,16 @@ const LOG_LINES_SHOWN: usize = 40;
 /// The running version, compared with what an extension asks for.
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Sidebar icons, in the order of `Page::ALL`.
-const PAGE_ICONS: [Icon; 8] = [
-    Icon::Apps,
-    Icon::Tweaks,
-    Icon::Wrench,
-    Icon::Refresh,
-    Icon::Disc,
-    Icon::Clock,
-    Icon::Gauge,
-    Icon::Layers,
-];
 
 pub fn view(app: &App) -> El<'_> {
     let p = app.palette();
     crate::press::set_ring_color(p.accent);
+    // The intro is the whole window while it plays. Nothing is drawn under it:
+    // dialogs keep layers of their own that tiny-skia would put on top, and
+    // the page gets its entrance once the intro is over.
+    if app.intro {
+        return crate::intro::intro(p, Message::IntroDone).into();
+    }
     let drawer_width = app.timeline.channels[DRAWER].value().max(0.0) as f32;
 
     // Only the center and drawer paint opaque surfaces. The sidebar stays
@@ -105,98 +102,17 @@ pub fn view(app: &App) -> El<'_> {
 /// The width a tip card takes when there is room for it.
 pub const TIP_WIDTH: f32 = 340.0;
 
-fn sidebar(app: &App, p: Palette) -> El<'_> {
-    let elevation: El<'_> = if app.info.elevated {
-        badge(p, t(app.language, Msg::Administrator), p.green)
-    } else {
-        press(badge(p, t(app.language, Msg::StandardUser), p.amber)).on_press(Message::Relaunch).into()
-    };
-    let header = column![
-        strong("WindowCraft", p.ink),
-        mono(format_1(t(app.language, Msg::BuildFormat), &app.info.full_build()), p.ink_tertiary),
-        space().height(6),
-        elevation,
-    ]
-    .spacing(1);
-
-    let indicator_y = app.timeline.channels[NAV].value() as f32 * NAV_ROW_HEIGHT;
-    let on_settings = app.page == Page::Settings;
-    let highlight = container(
-        container(space().width(Length::Fill).height(NAV_ROW_HEIGHT - 2.0)).style(move |_| container::Style {
-            background: (!on_settings).then(|| p.selected.into()),
-            border: Border { radius: CONTROL_RADIUS.into(), ..Border::default() },
-            ..container::Style::default()
-        }),
-    )
-    .padding(Padding { top: indicator_y + 1.0, ..Padding::ZERO });
-
-    let mut items = Column::new();
-    for (page, icon) in Page::ALL.into_iter().zip(PAGE_ICONS) {
-        let active = app.page == page;
-        let ink = if active { p.ink } else { p.ink_secondary };
-        items = items.push(
-            press(
-                container(row![icon.view(16.0, ink), caption(page.title_in(app.language), ink)].spacing(10).align_y(Alignment::Center))
-                    .width(Length::Fill)
-                    .height(NAV_ROW_HEIGHT)
-                    .padding([0.0, 10.0])
-                    .center_y(NAV_ROW_HEIGHT),
-            )
-            .on_press(Message::Navigate(page)),
-        );
-    }
-
-    let appearance_icon = if p.dark { Icon::Moon } else { Icon::Sun };
-    container(column![
-        container(header).padding(Padding { top: 18.0, right: 14.0, bottom: 16.0, left: 14.0 }),
-        container(stack![items].push_under(highlight)).padding([0.0, 8.0]),
-        space().height(Length::Fill),
-        container(
-            row![
-                icon_button(p, appearance_icon, Message::CycleAppearance),
-                selected_icon_button(p, Icon::Gear, on_settings, Message::Navigate(Page::Settings)),
-                mono(concat!("v", env!("CARGO_PKG_VERSION")), p.ink_tertiary)
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
-        )
-        .padding(10),
-    ])
-    .width(SIDEBAR_WIDTH)
-    .height(Length::Fill)
-    .style(move |_| container::background(p.sidebar))
-    .into()
-}
-
 fn center(app: &App, p: Palette) -> El<'_> {
-    let search = text_input(t(app.language, Msg::SearchPlaceholder), &app.query)
-        .id(search_id())
-        .on_input(Message::Query)
-        .size(13)
-        .font(SANS)
-        .padding([6.0, 10.0])
-        .width(Length::Fill)
-        .style(move |_, _| text_input::Style {
-            background: p.elevated.into(),
-            border: Border { color: p.border, width: 1.0, radius: CONTROL_RADIUS.into() },
-            icon: p.ink_secondary,
-            placeholder: p.ink_tertiary,
-            value: p.ink,
-            selection: Color { a: 0.35, ..p.accent },
-        });
-
     let toolbar = container(
         column![
-            // The field takes the room the heading leaves, up to 460 px, so
-            // the longer placeholders fit in a wide window and it still
-            // shrinks with the inspector open.
+            // The search field is in the sidebar; the heading shares its line
+            // only with whether WindowCraft runs as administrator.
             row![
-                heading(app.page.title_in(app.language), p.ink),
-                container(container(search).max_width(460)).width(Length::Fill).align_x(Alignment::End),
-                mono("Ctrl+K", p.ink_tertiary)
+                heading(app.page.title_in(app.language), p.ink).width(Length::Fill),
+                elevation_badge(app, p),
             ]
-                .spacing(10)
-                .align_y(Alignment::Center),
+            .height(CONTROL_HEIGHT)
+            .align_y(Alignment::Center),
             page_toolbar(app, p),
         ]
         .spacing(10),
@@ -278,6 +194,16 @@ fn center(app: &App, p: Palette) -> El<'_> {
         layers = layers.push(dock(app, p, dock_progress));
     }
     layers.width(Length::Fill).height(Length::Fill).into()
+}
+
+/// Administrator in green, or standard user in amber; a press on the amber
+/// one restarts WindowCraft as administrator.
+fn elevation_badge(app: &App, p: Palette) -> El<'_> {
+    if app.info.elevated {
+        badge(p, t(app.language, Msg::Administrator), p.green)
+    } else {
+        press(badge(p, t(app.language, Msg::StandardUser), p.amber)).on_press(Message::Relaunch).into()
+    }
 }
 
 /// A banner, or nothing, in a container that stays in the tree either way.
@@ -579,19 +505,6 @@ fn input<'a>(p: Palette, placeholder: &'a str, value: &'a str, on_input: fn(Stri
 /// A full-width caption row inside a group.
 fn note_row<'a>(text: &'a str, color: Color) -> El<'a> {
     container(caption(text, color)).width(Length::Fill).padding([10.0, ROW_INSET]).into()
-}
-
-/// Icon button that keeps a filled background while its page is open.
-fn selected_icon_button<'a>(p: Palette, icon: Icon, selected: bool, on_press: Message) -> El<'a> {
-    let ink = if selected { p.ink } else { p.ink_secondary };
-    press(container(icon.view(15.0, ink)).padding(5).style(move |_| container::Style {
-        background: selected.then(|| p.selected.into()),
-        border: Border { radius: CONTROL_RADIUS.into(), ..Border::default() },
-        ..container::Style::default()
-    }))
-    .colors(Color { a: 0.06, ..p.ink }, p.selected)
-    .on_press(on_press)
-    .into()
 }
 
 /// Settings row: a title with a wrapped explanation and a control on the right.

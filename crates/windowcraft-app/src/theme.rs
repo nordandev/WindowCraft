@@ -10,7 +10,9 @@ pub const SANS_STRONG: Font =
     Font { weight: iced::font::Weight::Semibold, ..Font::with_name("Segoe UI Variable Text") };
 pub const MONO: Font = Font { weight: iced::font::Weight::Medium, ..Font::with_name("Cascadia Mono") };
 
-pub const SIDEBAR_WIDTH: f32 = 220.0;
+pub const SIDEBAR_WIDTH: f32 = 244.0;
+/// The folded sidebar: icons only.
+pub const RAIL_WIDTH: f32 = 68.0;
 pub const INSPECTOR_WIDTH: f32 = 340.0;
 /// Tall enough for two lines of text or a 32 px control with room around it.
 pub const ROW_HEIGHT: f32 = 48.0;

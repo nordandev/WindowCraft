@@ -10,6 +10,7 @@ pub enum SettingsMessage {
     Appearance(Appearance),
     Interval(CheckInterval),
     AfterUpdates(bool),
+    Intro(bool),
     /// The outcome and whether the task was made to exist.
     ScheduleApplied(Result<(), String>, bool),
     CheckDriftNow,
@@ -33,6 +34,10 @@ impl App {
             SettingsMessage::Interval(interval) => {
                 self.settings.interval = interval;
                 return self.save_schedule();
+            }
+            SettingsMessage::Intro(on) => {
+                self.settings.intro = on;
+                self.save_settings();
             }
             SettingsMessage::AfterUpdates(on) => {
                 self.settings.after_updates = on;
