@@ -8,7 +8,7 @@ use crate::smooth::smooth;
 use crate::theme::*;
 use iced::widget::text::{IntoFragment, LineHeight, Wrapping};
 use iced::widget::{
-    Column, Space, Text, checkbox, column, container, pick_list, progress_bar, row, scrollable, space, stack, text, toggler,
+    Column, Space, Text, column, container, pick_list, progress_bar, row, scrollable, space, stack, text,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Vector};
 use windowcraft_config::NativeOp;
@@ -28,7 +28,7 @@ pub fn heading<'a>(content: impl IntoFragment<'a>, color: Color) -> Text<'a> {
 }
 
 pub fn section<'a>(content: impl IntoFragment<'a>, color: Color) -> Text<'a> {
-    text(content).size(13).color(color).font(SANS).line_height(LineHeight::Relative(1.3))
+    text(content).size(13).color(color).font(SANS_STRONG).line_height(LineHeight::Relative(1.3))
 }
 
 pub fn caption<'a>(content: impl IntoFragment<'a>, color: Color) -> Text<'a> {
@@ -47,26 +47,19 @@ pub fn press_tint(p: Palette) -> Color {
     p.selected
 }
 
-/// One-pixel row divider across the whole group.
-fn line<'a>(color: Color) -> El<'a> {
-    container(Space::new().width(Length::Fill).height(1))
-        .width(Length::Fill)
-        .height(1)
-        .style(move |_| container::background(color))
-        .into()
-}
-
-/// Grouped list with hairlines from edge to edge.
+/// Card holding grouped rows with inset dividers.
 pub fn group<'a>(p: Palette, rows: Vec<El<'a>>) -> El<'a> {
-    // No highlight line along the top: drawn straight across, it ran past the
-    // rounded corners and read as a bar above every group.
     let mut list = Column::new();
     let last = rows.len().saturating_sub(1);
     // The hover tint of the first and last rows follows the rounded border.
     let edge = GROUP_RADIUS - 1.0;
     for (index, item) in rows.into_iter().enumerate() {
         if index > 0 {
-            list = list.push(line(p.hairline));
+            list = list.push(
+                container(container(space().width(Length::Fill).height(1)).style(move |_| container::background(p.hairline)))
+                    .width(Length::Fill)
+                    .padding(Padding { left: 48.0, right: ROW_INSET, ..Padding::ZERO }),
+            );
         }
         let top = if index == 0 { edge } else { 0.0 };
         let bottom = if index == last { edge } else { 0.0 };
@@ -75,13 +68,16 @@ pub fn group<'a>(p: Palette, rows: Vec<El<'a>>) -> El<'a> {
     }
     // The rows sit inside the 1 px border, so a tinted row never covers the
     // edge, and its corners (GROUP_RADIUS - 1) run parallel to the border.
-    container(list)
+    let border_color = if p.hairline.a > 0.3 { p.border } else { p.hairline };
+    // A soft accent glow follows the cursor behind the rows; none in high contrast.
+    let glow = if p.hairline.a > 0.3 { Color::TRANSPARENT } else { Color { a: if p.dark { 0.09 } else { 0.06 }, ..p.accent } };
+    container(crate::spotlight::spotlight(list, glow, 200.0))
         .width(Length::Fill)
         .padding(1)
         .clip(true)
         .style(move |_| container::Style {
-            background: Some(p.surface.into()),
-            border: Border { color: p.hairline, width: 1.0, radius: GROUP_RADIUS.into() },
+            background: Some(p.elevated.into()),
+            border: Border { color: border_color, width: 1.0, radius: GROUP_RADIUS.into() },
             ..container::Style::default()
         })
         .into()
@@ -89,7 +85,7 @@ pub fn group<'a>(p: Palette, rows: Vec<El<'a>>) -> El<'a> {
 
 pub fn group_titled<'a>(p: Palette, title: impl IntoFragment<'a>, rows: Vec<El<'a>>) -> El<'a> {
     column![
-        container(section(title, p.ink_tertiary)).padding(Padding { left: 4.0, bottom: 8.0, ..Padding::ZERO }),
+        container(section(title, p.ink_secondary)).padding(Padding { left: 4.0, bottom: 8.0, ..Padding::ZERO }),
         group(p, rows)
     ]
     .into()
@@ -98,7 +94,7 @@ pub fn group_titled<'a>(p: Palette, title: impl IntoFragment<'a>, rows: Vec<El<'
 /// A titled group with a badge after the title.
 pub fn group_titled_badged<'a>(p: Palette, title: impl IntoFragment<'a>, tag: El<'a>, rows: Vec<El<'a>>) -> El<'a> {
     column![
-        container(row![section(title, p.ink_tertiary), tag].spacing(8).align_y(Alignment::Center))
+        container(row![section(title, p.ink_secondary), tag].spacing(8).align_y(Alignment::Center))
             .padding(Padding { left: 4.0, bottom: 8.0, ..Padding::ZERO }),
         group(p, rows)
     ]
@@ -131,35 +127,14 @@ pub fn list_row<'a>(
         .into()
 }
 
+/// The animated checkbox, see `crate::check`.
 pub fn check<'a>(p: Palette, checked: bool, on_toggle: Message) -> El<'a> {
-    checkbox(checked)
-        .size(16)
-        .on_toggle(move |_| on_toggle.clone())
-        .style(move |_, _| checkbox::Style {
-            background: if checked { p.accent.into() } else { Background::Color(Color::TRANSPARENT) },
-            icon_color: p.on_accent,
-            border: Border { color: if checked { p.accent } else { p.ink_tertiary }, width: 1.0, radius: 4.0.into() },
-            text_color: None,
-        })
-        .into()
+    crate::check::check(p, checked, on_toggle).into()
 }
 
+/// The animated switch, see `crate::toggle`.
 pub fn switch<'a>(p: Palette, on: bool, message: impl Fn(bool) -> Message + 'a) -> El<'a> {
-    toggler(on)
-        .size(16)
-        .on_toggle(message)
-        .style(move |_, _| toggler::Style {
-            background: if on { p.accent.into() } else { p.selected.into() },
-            background_border_width: 0.0,
-            background_border_color: Color::TRANSPARENT,
-            foreground: Color::WHITE.into(),
-            foreground_border_width: 0.0,
-            foreground_border_color: Color::TRANSPARENT,
-            text_color: None,
-            border_radius: None,
-            padding_ratio: 0.12,
-        })
-        .into()
+    crate::toggle::toggle(p, on, message).into()
 }
 
 pub fn dot<'a>(color: Color) -> El<'a> {
@@ -223,6 +198,8 @@ pub enum Tone {
     Primary,
     Secondary,
     Destructive,
+    /// No fill and no edge until hovered: actions that support the main ones.
+    Quiet,
 }
 
 /// Height, text, icon and side padding of a button.
@@ -249,28 +226,67 @@ pub fn small_button<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: To
 
 fn button_sized<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, on_press: Option<Message>, size: ButtonSize) -> El<'a> {
     let enabled = on_press.is_some();
-    let (fill, ink, border) = match tone {
-        Tone::Primary => (p.accent_fill, p.on_accent, p.accent_fill),
-        Tone::Secondary => (p.surface, p.ink, p.border),
-        Tone::Destructive => (Color { a: 0.10, ..p.red }, p.red, Color { a: 0.30, ..p.red }),
+    let (fill, ink, border): (Background, Color, Color) = if !enabled {
+        // A disabled button fades as a whole, so it does not read as a
+        // secondary button that happens to have grey text.
+        if tone == Tone::Quiet {
+            (Color::TRANSPARENT.into(), p.ink_tertiary, Color::TRANSPARENT)
+        } else {
+            (Color { a: 0.5, ..p.elevated }.into(), p.ink_tertiary, p.hairline)
+        }
+    } else {
+        match tone {
+            Tone::Primary => {
+                // Radians::PI points straight down in iced: stop 0 is top, stop 1 is bottom.
+                let gradient = iced::gradient::Linear::new(iced::Radians::PI)
+                    .add_stop(0.0, mix(p.accent_fill, Color::WHITE, 0.10))
+                    .add_stop(1.0, p.accent_fill);
+                (gradient.into(), p.on_accent, mix(p.accent_fill, Color::BLACK, 0.12))
+            }
+            Tone::Secondary => (p.elevated.into(), p.ink, p.border),
+            Tone::Destructive => (Color { a: 0.10, ..p.red }.into(), p.red, Color { a: 0.30, ..p.red }),
+            Tone::Quiet => (Color::TRANSPARENT.into(), p.ink_secondary, Color::TRANSPARENT),
+        }
     };
     let weight = if tone == Tone::Primary { SANS_STRONG } else { SANS };
-    // A disabled button fades as a whole, so it does not read as a
-    // secondary button that happens to have grey text.
-    let (fill, ink, border) =
-        if enabled { (fill, ink, border) } else { (Color { a: 0.5, ..p.elevated }, p.ink_tertiary, p.hairline) };
     let mut content = row![].spacing(size.gap).align_y(Alignment::Center);
     if let Some(icon) = icon {
         content = content.push(icon.view(size.icon, ink));
     }
     content = content.push(text(label).size(size.text).color(ink).font(weight));
     press(container(content).height(size.height).center_y(size.height).padding([0.0, size.padding]).style(move |_| container::Style {
-        background: Some(fill.into()),
+        background: Some(fill),
         border: Border { color: border, width: 1.0, radius: CONTROL_RADIUS.into() },
         ..container::Style::default()
     }))
+    .colors(hover_tint(p), press_tint(p))
+    .radius(CONTROL_RADIUS)
     .on_press_maybe(on_press)
     .into()
+}
+
+/// Buttons joined into one control, for a set of alternatives such as presets.
+pub fn button_group<'a>(p: Palette, items: Vec<(&'a str, Message)>) -> El<'a> {
+    let mut joined = row![].height(CONTROL_HEIGHT).align_y(Alignment::Center);
+    let last = items.len().saturating_sub(1);
+    for (index, (label, message)) in items.into_iter().enumerate() {
+        joined = joined.push(
+            press(container(text(label).size(13).color(p.ink).font(SANS)).height(CONTROL_HEIGHT).center_y(CONTROL_HEIGHT).padding([0.0, 14.0]))
+                .colors(hover_tint(p), press_tint(p))
+                .radius(CONTROL_RADIUS - 1.0)
+                .on_press(message),
+        );
+        if index < last {
+            joined = joined.push(container(Space::new().width(1).height(16)).style(move |_| container::background(p.border)));
+        }
+    }
+    container(joined)
+        .style(move |_| container::Style {
+            background: Some(p.elevated.into()),
+            border: Border { color: p.border, width: 1.0, radius: CONTROL_RADIUS.into() },
+            ..container::Style::default()
+        })
+        .into()
 }
 
 pub fn icon_button<'a>(p: Palette, icon: Icon, on_press: Message) -> El<'a> {
@@ -289,14 +305,14 @@ pub const FILTER_HEIGHT: f32 = 26.0;
 
 /// A compact chip for filters over a list, so a row of them takes little room.
 pub fn filter_chip<'a>(p: Palette, label: String, active: bool, on_press: Message) -> El<'a> {
-    chip_sized(p, label, active, on_press, FILTER_HEIGHT, 11.0)
+    chip_sized(p, label, active, on_press, FILTER_HEIGHT, 10.0)
 }
 
 fn chip_sized<'a>(p: Palette, label: String, active: bool, on_press: Message, height: f32, padding: f32) -> El<'a> {
     let (fill, ink, edge) = if active {
         (Color { a: if p.dark { 0.16 } else { 0.10 }, ..p.accent }, p.accent, Color { a: 0.45, ..p.accent })
     } else {
-        (Color::TRANSPARENT, p.ink_secondary, p.border)
+        (p.elevated, p.ink_secondary, p.hairline)
     };
     press(container(text(label).size(13).color(ink).font(SANS).wrapping(Wrapping::None)).height(height).center_y(height).padding([0.0, padding]).style(move |_| {
         container::Style {
@@ -344,7 +360,7 @@ pub fn tabs<'a>(p: Palette, labels: Vec<&'a str>, position: f64, width: f32, sel
     let total = width * labels.len() as f32;
     let pill = container(
         container(Space::new().width(width - 4.0).height(CONTROL_HEIGHT - 4.0)).style(move |_| container::Style {
-            background: Some(p.elevated.into()),
+            background: Some(p.selected.into()),
             // Inset 2 px inside the frame, so 2 px less rounding keeps the curves parallel.
             border: Border { color: p.border, width: 1.0, radius: (CONTROL_RADIUS - 2.0).into() },
             shadow: Shadow { color: Color { a: if p.dark { 0.35 } else { 0.08 }, ..Color::BLACK }, offset: Vector::new(0.0, 1.0), blur_radius: 3.0 },
@@ -370,7 +386,7 @@ pub fn tabs<'a>(p: Palette, labels: Vec<&'a str>, position: f64, width: f32, sel
         .width(total)
         .height(CONTROL_HEIGHT)
         .style(move |_| container::Style {
-            background: Some(p.surface.into()),
+            background: Some(p.elevated.into()),
             border: Border { color: p.hairline, width: 1.0, radius: CONTROL_RADIUS.into() },
             ..container::Style::default()
         })
@@ -394,7 +410,7 @@ where
             text_color: p.ink,
             placeholder_color: p.ink_tertiary,
             handle_color: p.ink_secondary,
-            background: p.surface.into(),
+            background: p.elevated.into(),
             border: Border { color: p.border, width: 1.0, radius: CONTROL_RADIUS.into() },
         })
         .menu_style(move |_| iced::overlay::menu::Style {
@@ -415,12 +431,12 @@ const FADE_BAND_HEIGHT: f32 = 2.0;
 /// Soft fade over scroll edges, replacing hard header borders. It is drawn
 /// as solid bands of falling opacity: tiny-skia paints a gradient through its
 /// slow high-precision pipeline, and this runs on every scrolled frame.
-fn fade<'a>(p: Palette, top: bool) -> El<'a> {
+fn fade<'a>(surface: Color, top: bool) -> El<'a> {
     let mut bands = Column::new().width(Length::Fill);
     for index in 0..FADE_BANDS {
         let step = if top { index } else { FADE_BANDS - 1 - index };
         let alpha = 1.0 - (step as f32 + 0.5) / FADE_BANDS as f32;
-        let color = Color { a: alpha * p.base.a, ..p.base };
+        let color = Color { a: alpha * surface.a, ..surface };
         bands = bands.push(
             container(space()).width(Length::Fill).height(FADE_BAND_HEIGHT).style(move |_| container::background(color)),
         );
@@ -471,7 +487,7 @@ pub fn scroll_area<'a>(p: Palette, content: impl Into<El<'a>>) -> El<'a> {
         .style(scroll_style(p));
     stack![
         smooth(body),
-        column![fade(p, true), space().height(Length::Fill), fade(p, false)].width(Length::Fill).height(Length::Fill)
+        column![fade(p.surface, true), space().height(Length::Fill), fade(p.surface, false)].width(Length::Fill).height(Length::Fill)
     ]
     .into()
 }
@@ -493,4 +509,37 @@ pub fn progress<'a>(p: Palette, fraction: f32) -> El<'a> {
 
 pub fn describe_ops(ops: &[NativeOp]) -> Vec<String> {
     ops.iter().map(NativeOp::describe).collect()
+}
+
+/// A centered empty state: an icon in a soft circle, one sentence, and an optional action.
+pub fn empty_state<'a>(p: Palette, icon: Icon, sentence: impl IntoFragment<'a>, action: Option<El<'a>>) -> El<'a> {
+    let badge = container(icon.view(20.0, p.ink_tertiary))
+        .width(48)
+        .height(48)
+        .center_x(48)
+        .center_y(48)
+        .style(move |_| container::Style {
+            background: Some(p.elevated.into()),
+            border: Border { color: p.hairline, width: 1.0, radius: 24.0.into() },
+            ..container::Style::default()
+        });
+    let message = container(
+        text(sentence)
+            .size(14)
+            .color(p.ink_secondary)
+            .font(SANS)
+            .line_height(LineHeight::Relative(1.45))
+            .align_x(Alignment::Center)
+            .wrapping(Wrapping::Word),
+    )
+    .max_width(420);
+    let mut stack = column![badge, space().height(14), message].align_x(Alignment::Center);
+    if let Some(action) = action {
+        stack = stack.push(space().height(16)).push(action);
+    }
+    container(stack)
+        .width(Length::Fill)
+        .center_x(Length::Fill)
+        .padding(Padding { top: 56.0, right: 0.0, bottom: 40.0, left: 0.0 })
+        .into()
 }

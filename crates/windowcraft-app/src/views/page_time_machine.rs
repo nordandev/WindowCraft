@@ -76,7 +76,7 @@ pub(super) fn time_machine(app: &App, p: Palette) -> El<'_> {
     }
 
     if app.sessions.is_empty() {
-        sections = sections.push(body(t(app.language, Msg::NoChangesRecorded), p.ink_secondary));
+        sections = sections.push(empty_state(p, Icon::Clock, t(app.language, Msg::NoChangesRecorded), None));
     } else {
         let mut rows: Vec<El<'_>> = Vec::new();
         for session in &app.sessions {

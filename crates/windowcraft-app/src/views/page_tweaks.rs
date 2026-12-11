@@ -3,14 +3,6 @@
 
 use super::*;
 
-pub(super) fn status_color(p: Palette, detection: Option<&Detection>) -> Color {
-    match detection {
-        Some(Detection::Applied) => p.green,
-        Some(Detection::Partial { .. }) => p.amber,
-        _ => p.ink_tertiary,
-    }
-}
-
 pub(super) fn tweak_detail(lang: Language, tweak: &Tweak) -> String {
     tweak.registry.first().map_or_else(
         || {
@@ -67,8 +59,13 @@ pub(super) fn tweak_row<'a>(app: &'a App, p: Palette, tweak: &'a Tweak) -> El<'a
     if tweak.group == TweakGroup::Advanced {
         trailing = trailing.push(badge(p, t(app.language, Msg::CautionBadge), p.amber));
     }
+    // Said in words, and only when something is applied; an untouched tweak shows nothing.
     if tweak.is_detectable() {
-        trailing = trailing.push(dot(status_color(p, detection)));
+        match detection {
+            Some(Detection::Applied) => trailing = trailing.push(caption(t(app.language, Msg::StatusApplied), p.green).size(13)),
+            Some(Detection::Partial { .. }) => trailing = trailing.push(caption(t(app.language, Msg::StatusPartly), p.amber).size(13)),
+            _ => {}
+        }
     }
     trailing = trailing.push(control).push(inspect);
     list_row(p, leading, tweak.name.as_str(), tweak_detail(app.language, tweak), trailing.into(), on_press)

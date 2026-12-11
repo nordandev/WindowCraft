@@ -172,7 +172,7 @@ pub(super) fn sidebar(app: &App, p: Palette) -> El<'_> {
             row![
                 Icon::Search.view(16.0, p.ink_tertiary),
                 field,
-                container(mono("Ctrl K", fade(p.ink_tertiary, label_alpha)).wrapping(Wrapping::None))
+                container(text("Ctrl K").size(12).font(SANS).color(fade(p.ink_tertiary, label_alpha)).wrapping(Wrapping::None))
                     .padding([1.0, 5.0])
                     .style(move |_| container::Style {
                         border: Border { color: fade(p.border, label_alpha), width: 1.0, radius: 4.0.into() },
@@ -206,23 +206,13 @@ pub(super) fn sidebar(app: &App, p: Palette) -> El<'_> {
     let tops = page_tops(&lines);
     let top = highlight_top(&tops, app.timeline.channels[NAV].value());
     let on_settings = app.page == Page::Settings;
-    let highlight = container(
-        row![
-            container(space().width(3).height(16)).style(move |_| container::Style {
-                background: Some(p.accent.into()),
-                border: Border { radius: 2.0.into(), ..Border::default() },
-                ..container::Style::default()
-            }),
-            container(space().width(Length::Fill).height(NAV_ROW_HEIGHT - 2.0)).style(move |_| container::Style {
-                background: Some(p.selected.into()),
-                border: Border { radius: CONTROL_RADIUS.into(), ..Border::default() },
-                ..container::Style::default()
-            }),
-        ]
-        .spacing(LIST_INSET - 3.0)
-        .align_y(Alignment::Center),
-    )
-    .padding(Padding { top: top + 1.0, right: LIST_INSET, ..Padding::ZERO });
+    // The open page is a quiet tint behind its row; no bar down its side.
+    let highlight = container(container(space().width(Length::Fill).height(NAV_ROW_HEIGHT - 2.0)).style(move |_| container::Style {
+        background: Some(p.selected.into()),
+        border: Border { radius: CONTROL_RADIUS.into(), ..Border::default() },
+        ..container::Style::default()
+    }))
+    .padding(Padding { top: top + 1.0, right: LIST_INSET, left: LIST_INSET, ..Padding::ZERO });
 
     let mut items = Column::new();
     for (seed, line) in lines.iter().enumerate() {
@@ -327,11 +317,6 @@ pub(super) fn sidebar(app: &App, p: Palette) -> El<'_> {
         .style(move |_| container::Style {
             background: Some(fill.into()),
             border: Border { color: p.border, width: 1.0, radius: PANEL_RADIUS.into() },
-            shadow: iced::Shadow {
-                color: Color { a: if p.dark { 0.45 } else { 0.08 }, ..Color::BLACK },
-                offset: iced::Vector::new(0.0, 4.0),
-                blur_radius: 18.0,
-            },
             ..container::Style::default()
         });
     container(panel)

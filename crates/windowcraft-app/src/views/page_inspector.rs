@@ -17,7 +17,7 @@ pub(super) fn inspector_page(app: &App, p: Palette) -> El<'_> {
 
 pub(super) fn interrupts(app: &App, p: Palette) -> El<'_> {
     if app.devices.is_empty() {
-        return body(t(app.language, Msg::NoPcieDevicesFound), p.ink_secondary).into();
+        return empty_state(p, Icon::Gauge, t(app.language, Msg::NoPcieDevicesFound), None);
     }
     let rows: Vec<El<'_>> = app
         .devices
@@ -76,7 +76,7 @@ pub(super) fn display(app: &App, p: Palette) -> El<'_> {
 
 pub(super) fn autoruns_view(app: &App, p: Palette) -> El<'_> {
     if app.autoruns.is_empty() {
-        return body(t(app.language, Msg::ScanningStartupEntries), p.ink_secondary).into();
+        return empty_state(p, Icon::Gauge, t(app.language, Msg::ScanningStartupEntries), None);
     }
     let mut sections = Column::new().spacing(16);
     for source in [EntrySource::RunKey, EntrySource::StartupFolder, EntrySource::Task, EntrySource::Service] {

@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod app;
 pub mod background;
+pub mod check;
 pub mod cli;
 pub mod i18n;
 pub mod icons;
@@ -15,7 +16,9 @@ pub mod remote;
 pub mod reveal;
 pub mod settings;
 pub mod smooth;
+pub mod spotlight;
 pub mod theme;
+pub mod toggle;
 pub mod ui;
 pub mod views;
 pub mod vsync;

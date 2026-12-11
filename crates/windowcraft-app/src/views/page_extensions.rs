@@ -176,12 +176,12 @@ pub(super) fn extensions_page(app: &App, p: Palette) -> El<'_> {
     match &app.extensions {
         ExtensionList::NotFetched => {}
         ExtensionList::Fetching => list.push(note_row(t(lang, Msg::ExtFetching), p.ink_tertiary)),
-        ExtensionList::Failed(sentence) => list.push(note_row(sentence, p.amber)),
-        ExtensionList::Fetched(listings) if listings.is_empty() => list.push(note_row(t(lang, Msg::ExtNoneYet), p.ink_tertiary)),
+        ExtensionList::Failed(sentence) => list.push(empty_state(p, Icon::Alert, sentence.as_str(), None)),
+        ExtensionList::Fetched(listings) if listings.is_empty() => list.push(empty_state(p, Icon::Layers, t(lang, Msg::ExtNoneYet), None)),
         ExtensionList::Fetched(listings) => {
             let mut shown = listings.iter().filter(|listing| app.installed_extension(&listing.id).is_none()).peekable();
             if shown.peek().is_none() {
-                list.push(note_row(t(lang, Msg::ExtAllInstalled), p.ink_tertiary));
+                list.push(empty_state(p, Icon::Layers, t(lang, Msg::ExtAllInstalled), None));
             }
             list.extend(shown.map(|listing| listing_row(app, p, listing)));
         }

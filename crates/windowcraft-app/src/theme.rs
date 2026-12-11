@@ -36,6 +36,12 @@ const fn black(alpha: f32) -> Color {
     Color { r: 0.0, g: 0.0, b: 0.0, a: alpha }
 }
 
+/// Linearly blends `a` toward `b` by `k` (0..=1).
+pub fn mix(a: Color, b: Color, k: f32) -> Color {
+    let k = k.clamp(0.0, 1.0);
+    Color { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k, a: a.a + (b.a - a.a) * k }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
     pub base: Color,

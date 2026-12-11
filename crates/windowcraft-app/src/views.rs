@@ -64,23 +64,30 @@ pub fn view(app: &App) -> El<'_> {
     }
     let drawer_width = app.timeline.channels[DRAWER].value().max(0.0) as f32;
 
-    // Only the center and drawer paint opaque surfaces. The sidebar stays
+    // Only the stage and drawer paint opaque surfaces. The sidebar stays
     // translucent so the window backdrop shows through it.
-    let workspace = container(center(app, p))
+    let stage = container(center(app, p))
         .width(Length::Fill)
         .height(Length::Fill)
+        .clip(true)
+        .style(move |_| container::Style {
+            background: Some(p.surface.into()),
+            border: Border { color: p.border, width: 1.0, radius: PANEL_RADIUS.into() },
+            ..container::Style::default()
+        });
+    let workspace = container(stage)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(Padding { top: PANEL_MARGIN, right: PANEL_MARGIN, bottom: PANEL_MARGIN, left: 0.0 })
         .style(move |_| container::background(p.base));
     let mut columns = Row::new().push(sidebar(app, p)).push(workspace);
     if drawer_width > 0.5 {
         // A floating panel like the sidebar, inset from the window edge.
+        // The stage already ends with PANEL_MARGIN on its right, so left stays 0
+        // to keep an 8 px gap between stage and drawer with no jump while animating.
         let panel = container(inspector(app, p)).width(Length::Fill).height(Length::Fill).clip(true).style(move |_| container::Style {
             background: Some(p.surface.into()),
             border: Border { color: p.border, width: 1.0, radius: PANEL_RADIUS.into() },
-            shadow: iced::Shadow {
-                color: Color { a: if p.dark { 0.45 } else { 0.08 }, ..Color::BLACK },
-                offset: iced::Vector::new(0.0, 4.0),
-                blur_radius: 18.0,
-            },
             ..container::Style::default()
         });
         columns = columns.push(
@@ -115,25 +122,23 @@ pub fn view(app: &App) -> El<'_> {
 pub const TIP_WIDTH: f32 = 340.0;
 
 fn center(app: &App, p: Palette) -> El<'_> {
-    // A slim bar names the group and the page, like a path; the controls of
-    // the page sit under its hairline.
+    // Stage header: group / page title on one line, elevation badge on the right.
     let mut trail = Row::new().spacing(8).align_y(Alignment::Center);
     if let Some(group) = page_group(app.page) {
         trail = trail
-            .push(body(t(app.language, group), p.ink_tertiary).wrapping(iced::widget::text::Wrapping::None))
-            .push(body("/", p.ink_tertiary));
+            .push(body(t(app.language, group), p.ink_tertiary).size(14).wrapping(iced::widget::text::Wrapping::None))
+            .push(body("/", p.ink_tertiary).size(14).wrapping(iced::widget::text::Wrapping::None));
     }
-    trail = trail.push(iced::widget::text(app.page.title_in(app.language)).size(15).font(SANS_STRONG).color(p.ink).wrapping(iced::widget::text::Wrapping::None));
+    trail = trail.push(iced::widget::text(app.page.title_in(app.language)).size(18).font(SANS_STRONG).color(p.ink).wrapping(iced::widget::text::Wrapping::None));
     let bar = container(row![container(trail).width(Length::Fill).clip(true), elevation_badge(app, p)].spacing(12).align_y(Alignment::Center))
         .height(HEADER_BAR_HEIGHT)
         .center_y(HEADER_BAR_HEIGHT)
         .padding([0.0, 22.0]);
-    let bar = container(bar).padding(Padding { top: PANEL_MARGIN, ..Padding::ZERO });
     let hairline = container(space().width(Length::Fill).height(1)).style(move |_| container::background(p.hairline));
     let toolbar = column![
         bar,
         hairline,
-        container(page_toolbar(app, p)).padding(Padding { top: 10.0, right: 22.0, bottom: 6.0, left: 22.0 }),
+        container(page_toolbar(app, p)).padding(Padding { top: 12.0, right: 22.0, bottom: 8.0, left: 22.0 }),
     ];
 
     let body: El<'_> = if !app.query.trim().is_empty() {
@@ -213,9 +218,8 @@ fn center(app: &App, p: Palette) -> El<'_> {
     layers.width(Length::Fill).height(Length::Fill).into()
 }
 
-/// Height of the bar over each page and the gap above it, the same as the
-/// sidebar header, so the page name lines up with "WindowCraft" and the
-/// hairline with the bottom of the sidebar header.
+/// Height of the stage header, the same as the sidebar header, so the page
+/// title lines up with "WindowCraft".
 const HEADER_BAR_HEIGHT: f32 = 64.0;
 /// Inset and rounding of the floating panels, the same as the sidebar's.
 const PANEL_MARGIN: f32 = 8.0;
@@ -259,7 +263,19 @@ fn banner<'a>(
     actions: Vec<(&'a str, Message)>,
     close: Option<Message>,
 ) -> El<'a> {
-    let mut line = row![icon.view(15.0, color), body(content, p.ink).width(Length::Fill)]
+    let neutral = color == p.ink_secondary;
+    let icon_fill = if neutral { p.selected } else { Color { a: 0.14, ..color } };
+    let glyph = container(icon.view(15.0, color))
+        .width(28)
+        .height(28)
+        .center_x(28)
+        .center_y(28)
+        .style(move |_| container::Style {
+            background: Some(icon_fill.into()),
+            border: Border { radius: 14.0.into(), ..Border::default() },
+            ..container::Style::default()
+        });
+    let mut line = row![glyph, body(content, p.ink).width(Length::Fill)]
         .spacing(10)
         .align_y(Alignment::Center);
     for (label, message) in actions {
@@ -268,14 +284,13 @@ fn banner<'a>(
     if let Some(message) = close {
         line = line.push(icon_button(p, Icon::Close, message));
     }
-    // Tinted with the color of what it says; a plain notice stays on the surface.
-    let neutral = color == p.ink_secondary;
+    let edge = if neutral { p.hairline } else { Color { a: 0.25, ..color } };
     container(line)
-        .padding([6.0, 12.0])
+        .padding([8.0, 12.0])
         .width(Length::Fill)
         .style(move |_| container::Style {
-            background: Some(if neutral { p.surface } else { Color { a: if p.dark { 0.08 } else { 0.06 }, ..color } }.into()),
-            border: Border { color: if neutral { p.hairline } else { Color { a: 0.30, ..color } }, width: 1.0, radius: GROUP_RADIUS.into() },
+            background: Some(p.elevated.into()),
+            border: Border { color: edge, width: 1.0, radius: GROUP_RADIUS.into() },
             ..container::Style::default()
         })
         .into()
@@ -284,7 +299,7 @@ fn banner<'a>(
 fn page_toolbar(app: &App, p: Palette) -> El<'_> {
     match app.page {
         Page::Applications => {
-            let mut chips = Row::new().spacing(6);
+            let mut chips = Row::new().spacing(5);
             for category in app.catalog.app_categories() {
                 let active = app.categories.contains(category);
                 chips = chips.push(filter_chip(p, category.to_owned(), active, Message::Apps(AppsMessage::Category(category.to_owned()))));
@@ -329,21 +344,29 @@ fn page_toolbar(app: &App, p: Palette) -> El<'_> {
             let bar = tabs(p, labels, app.timeline.channels[TAB].value(), width, |index| Message::Tweaks(TweaksMessage::Tab(TweakTab::ALL[index])));
             // The tabs get their own line and the actions a line under them,
             // so no single button is left to wrap onto a line of its own.
-            let mut controls = row![].spacing(8).align_y(Alignment::Center);
+            // The presets are one joined control; the other actions are quiet
+            // and step back, so the line has one thing to look at first.
+            let mut controls = row![].spacing(4).align_y(Alignment::Center);
             if app.tab != TweakTab::Appx {
                 controls = controls
-                    .push(button(p, t(app.language, Msg::PresetMinimal), None, Tone::Secondary, Some(Message::Tweaks(TweaksMessage::Preset(windowcraft_config::PresetName::Minimal)))))
-                    .push(button(p, t(app.language, Msg::PresetStandard), None, Tone::Secondary, Some(Message::Tweaks(TweaksMessage::Preset(windowcraft_config::PresetName::Standard)))))
-                    .push(button(p, t(app.language, Msg::PresetAdvanced), None, Tone::Secondary, Some(Message::Tweaks(TweaksMessage::Preset(windowcraft_config::PresetName::Advanced)))))
-                    .push(button(p, t(app.language, Msg::DetectApplied), None, Tone::Secondary, Some(Message::Tweaks(TweaksMessage::DetectApplied))))
-                    .push(button(p, t(app.language, Msg::Clear), None, Tone::Secondary, Some(Message::Tweaks(TweaksMessage::Clear))));
+                    .push(button_group(
+                        p,
+                        vec![
+                            (t(app.language, Msg::PresetMinimal), Message::Tweaks(TweaksMessage::Preset(windowcraft_config::PresetName::Minimal))),
+                            (t(app.language, Msg::PresetStandard), Message::Tweaks(TweaksMessage::Preset(windowcraft_config::PresetName::Standard))),
+                            (t(app.language, Msg::PresetAdvanced), Message::Tweaks(TweaksMessage::Preset(windowcraft_config::PresetName::Advanced))),
+                        ],
+                    ))
+                    .push(space().width(8))
+                    .push(button(p, t(app.language, Msg::DetectApplied), Some(Icon::Search), Tone::Quiet, Some(Message::Tweaks(TweaksMessage::DetectApplied))))
+                    .push(button(p, t(app.language, Msg::Clear), Some(Icon::Close), Tone::Quiet, Some(Message::Tweaks(TweaksMessage::Clear))));
             } else {
                 controls = controls.push(button(p, t(app.language, Msg::DefaultRemovals), None, Tone::Secondary, Some(Message::Tweaks(TweaksMessage::AppxDefaults))));
             }
             // Wraps instead of clipping when the inspector narrows this column.
             let controls = controls
-                .push(button(p, t(app.language, Msg::Import), None, Tone::Secondary, Some(Message::Tweaks(TweaksMessage::ImportProfile))))
-                .push(button(p, t(app.language, Msg::Export), None, Tone::Secondary, Some(Message::Tweaks(TweaksMessage::ExportProfile))))
+                .push(button(p, t(app.language, Msg::Import), Some(Icon::Folder), Tone::Quiet, Some(Message::Tweaks(TweaksMessage::ImportProfile))))
+                .push(button(p, t(app.language, Msg::Export), Some(Icon::Download), Tone::Quiet, Some(Message::Tweaks(TweaksMessage::ExportProfile))))
                 .wrap()
                 .vertical_spacing(8);
             column![bar, controls].spacing(10).into()
@@ -452,20 +475,19 @@ fn dock<'a>(app: &'a App, p: Palette, progress_value: f32) -> El<'a> {
     let lift = (1.0 - progress_value) * 90.0;
     container(
         container(opaque(content))
-            .width(560)
+            .width(Length::Fill)
             .padding([10.0, 14.0])
             .style(move |_| container::Style {
                 background: Some(p.elevated.into()),
-                border: Border { color: p.specular, width: 1.0, radius: GROUP_RADIUS.into() },
+                border: Border { color: p.border, width: 1.0, radius: PANEL_RADIUS.into() },
                 shadow: floating_shadow(),
                 ..container::Style::default()
             }),
     )
     .width(Length::Fill)
     .height(Length::Fill)
-    .align_x(Alignment::Center)
     .align_y(Alignment::End)
-    .padding(Padding { bottom: 16.0 - lift, ..Padding::ZERO })
+    .padding(Padding { top: 0.0, right: 16.0, bottom: 16.0 - lift, left: 16.0 })
     .into()
 }
 
@@ -495,7 +517,7 @@ fn search_results(app: &App, p: Palette) -> El<'_> {
         })
         .collect();
     let content: El<'_> = if rows.is_empty() {
-        body(t(app.language, Msg::NoMatches), p.ink_secondary).into()
+        empty_state(p, Icon::Search, t(app.language, Msg::NoMatches), None)
     } else {
         group(p, rows)
     };
