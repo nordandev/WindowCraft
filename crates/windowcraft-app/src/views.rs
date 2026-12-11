@@ -72,12 +72,24 @@ pub fn view(app: &App) -> El<'_> {
         .style(move |_| container::background(p.base));
     let mut columns = Row::new().push(sidebar(app, p)).push(workspace);
     if drawer_width > 0.5 {
+        // A floating panel like the sidebar, inset from the window edge.
+        let panel = container(inspector(app, p)).width(Length::Fill).height(Length::Fill).clip(true).style(move |_| container::Style {
+            background: Some(p.surface.into()),
+            border: Border { color: p.border, width: 1.0, radius: PANEL_RADIUS.into() },
+            shadow: iced::Shadow {
+                color: Color { a: if p.dark { 0.45 } else { 0.08 }, ..Color::BLACK },
+                offset: iced::Vector::new(0.0, 4.0),
+                blur_radius: 18.0,
+            },
+            ..container::Style::default()
+        });
         columns = columns.push(
-            container(inspector(app, p))
+            container(panel)
                 .width(drawer_width)
                 .height(Length::Fill)
+                .padding(Padding { top: PANEL_MARGIN, right: PANEL_MARGIN, bottom: PANEL_MARGIN, left: 0.0 })
                 .clip(true)
-                .style(move |_| container::background(p.surface)),
+                .style(move |_| container::background(p.base)),
         );
     }
 
@@ -103,21 +115,26 @@ pub fn view(app: &App) -> El<'_> {
 pub const TIP_WIDTH: f32 = 340.0;
 
 fn center(app: &App, p: Palette) -> El<'_> {
-    let toolbar = container(
-        column![
-            // The search field is in the sidebar; the heading shares its line
-            // only with whether WindowCraft runs as administrator.
-            row![
-                heading(app.page.title_in(app.language), p.ink).width(Length::Fill),
-                elevation_badge(app, p),
-            ]
-            .height(CONTROL_HEIGHT)
-            .align_y(Alignment::Center),
-            page_toolbar(app, p),
-        ]
-        .spacing(10),
-    )
-    .padding(Padding { top: 16.0, right: 22.0, bottom: 8.0, left: 22.0 });
+    // A slim bar names the group and the page, like a path; the controls of
+    // the page sit under its hairline.
+    let mut trail = Row::new().spacing(8).align_y(Alignment::Center);
+    if let Some(group) = page_group(app.page) {
+        trail = trail
+            .push(body(t(app.language, group), p.ink_tertiary).wrapping(iced::widget::text::Wrapping::None))
+            .push(body("/", p.ink_tertiary));
+    }
+    trail = trail.push(iced::widget::text(app.page.title_in(app.language)).size(15).font(SANS_STRONG).color(p.ink).wrapping(iced::widget::text::Wrapping::None));
+    let bar = container(row![container(trail).width(Length::Fill).clip(true), elevation_badge(app, p)].spacing(12).align_y(Alignment::Center))
+        .height(HEADER_BAR_HEIGHT)
+        .center_y(HEADER_BAR_HEIGHT)
+        .padding([0.0, 22.0]);
+    let bar = container(bar).padding(Padding { top: PANEL_MARGIN, ..Padding::ZERO });
+    let hairline = container(space().width(Length::Fill).height(1)).style(move |_| container::background(p.hairline));
+    let toolbar = column![
+        bar,
+        hairline,
+        container(page_toolbar(app, p)).padding(Padding { top: 10.0, right: 22.0, bottom: 6.0, left: 22.0 }),
+    ];
 
     let body: El<'_> = if !app.query.trim().is_empty() {
         search_results(app, p)
@@ -196,13 +213,30 @@ fn center(app: &App, p: Palette) -> El<'_> {
     layers.width(Length::Fill).height(Length::Fill).into()
 }
 
+/// Height of the bar over each page and the gap above it, the same as the
+/// sidebar header, so the page name lines up with "WindowCraft" and the
+/// hairline with the bottom of the sidebar header.
+const HEADER_BAR_HEIGHT: f32 = 64.0;
+/// Inset and rounding of the floating panels, the same as the sidebar's.
+const PANEL_MARGIN: f32 = 8.0;
+const PANEL_RADIUS: f32 = 14.0;
+
+/// The sidebar group a page sits in, shown before its name over the page.
+fn page_group(page: Page) -> Option<Msg> {
+    match page {
+        Page::Applications | Page::Tweaks | Page::System | Page::Updates | Page::Iso => Some(Msg::SidebarModules),
+        Page::TimeMachine | Page::Inspector | Page::Extensions => Some(Msg::SidebarTools),
+        Page::Settings => None,
+    }
+}
+
 /// Administrator in green, or standard user in amber; a press on the amber
 /// one restarts WindowCraft as administrator.
 fn elevation_badge(app: &App, p: Palette) -> El<'_> {
     if app.info.elevated {
-        badge(p, t(app.language, Msg::Administrator), p.green)
+        role_badge(p, t(app.language, Msg::Administrator), p.green)
     } else {
-        press(badge(p, t(app.language, Msg::StandardUser), p.amber)).on_press(Message::Relaunch).into()
+        press(role_badge(p, t(app.language, Msg::StandardUser), p.amber)).on_press(Message::Relaunch).into()
     }
 }
 
@@ -234,12 +268,14 @@ fn banner<'a>(
     if let Some(message) = close {
         line = line.push(icon_button(p, Icon::Close, message));
     }
+    // Tinted with the color of what it says; a plain notice stays on the surface.
+    let neutral = color == p.ink_secondary;
     container(line)
         .padding([6.0, 12.0])
         .width(Length::Fill)
         .style(move |_| container::Style {
-            background: Some(p.surface.into()),
-            border: Border { color: p.border, width: 1.0, radius: GROUP_RADIUS.into() },
+            background: Some(if neutral { p.surface } else { Color { a: if p.dark { 0.08 } else { 0.06 }, ..color } }.into()),
+            border: Border { color: if neutral { p.hairline } else { Color { a: 0.30, ..color } }, width: 1.0, radius: GROUP_RADIUS.into() },
             ..container::Style::default()
         })
         .into()
@@ -251,7 +287,7 @@ fn page_toolbar(app: &App, p: Palette) -> El<'_> {
             let mut chips = Row::new().spacing(6);
             for category in app.catalog.app_categories() {
                 let active = app.categories.contains(category);
-                chips = chips.push(chip(p, category.to_owned(), active, Message::Apps(AppsMessage::Category(category.to_owned()))));
+                chips = chips.push(filter_chip(p, category.to_owned(), active, Message::Apps(AppsMessage::Category(category.to_owned()))));
             }
             let manager = tabs(
                 p,
@@ -279,8 +315,8 @@ fn page_toolbar(app: &App, p: Palette) -> El<'_> {
                 // second line instead of breaking their labels.
                 .wrap()
                 .vertical_spacing(8),
-                // Every category stays reachable: the chips wrap instead of
-                // running off the right edge.
+                // Compact chips fit one line in a normal window; a narrow one
+                // wraps them, so every category stays visible.
                 chips.wrap().vertical_spacing(6),
             ]
             .spacing(8)

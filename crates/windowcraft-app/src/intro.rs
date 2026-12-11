@@ -18,7 +18,7 @@ use iced::advanced::svg::{Handle, Renderer as _, Svg};
 use iced::advanced::widget::{Tree, Widget, tree};
 use iced::advanced::{Clipboard, Renderer as _, Shell};
 use iced::mouse::{self, Cursor};
-use iced::{Border, Color, Element, Event, Length, Rectangle, Renderer, Shadow, Size, Theme, Vector, keyboard, window};
+use iced::{Border, Color, Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector, keyboard, window};
 use std::sync::LazyLock;
 use std::time::Instant;
 
@@ -382,18 +382,8 @@ fn paint(renderer: &mut Renderer, bounds: Rectangle, p: Palette, t: f32) {
         renderer.draw_svg(Svg::new(handle).color(fill), rect(x, y, side, side), bounds);
     } else {
         let (w, h, r) = (w * f.bump, h * f.bump, r * f.bump);
-        let glow = segment(t, 1.6, 2.2);
         renderer.fill_quad(
-            Quad {
-                bounds: rect(x, y, w, h),
-                border: Border { radius: (r * k).into(), ..Border::default() },
-                shadow: Shadow {
-                    color: Color { a: lerp(0.35, 0.12, segment(t, 1.6, 2.6)), ..p.accent },
-                    offset: Vector::new(0.0, lerp(2.0, 18.0, glow) * k),
-                    blur_radius: lerp(8.0, 48.0, glow) * k,
-                },
-                snap: false,
-            },
+            Quad { bounds: rect(x, y, w, h), border: Border { radius: (r * k).into(), ..Border::default() }, snap: false, ..Quad::default() },
             fill,
         );
         // The iguana opens from the centre like a window.

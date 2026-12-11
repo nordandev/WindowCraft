@@ -3551,6 +3551,33 @@ mod tests {
         image::save_buffer(path, &pixels, width, height, image::ColorType::Rgba8).unwrap();
     }
 
+    /// Writes review images of every page into target/pages-preview. Not part
+    /// of the normal run: `cargo test -p windowcraft-app render_pages -- --ignored`.
+    #[test]
+    #[ignore = "writes PNG files into target/pages-preview"]
+    fn render_pages() {
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pages-preview");
+        std::fs::create_dir_all(&out).unwrap();
+        let size = iced::Size::new(1280.0, 800.0);
+        let names = ["applications", "tweaks", "system", "updates", "iso", "time-machine", "inspector", "extensions"];
+        for (appearance, suffix) in [(Appearance::Dark, "dark"), (Appearance::Light, "light")] {
+            let mut rig = toured("pages");
+            rig.app.language = Language::Pl;
+            rig.app.appearance = appearance;
+            rig.app.upgrades.insert("Mozilla.Firefox".into(), "140.0".into());
+            for (page, name) in Page::ALL.iter().zip(names).chain([(&Page::Settings, "settings")]) {
+                send(&mut rig.app, Message::Navigate(*page));
+                send(&mut rig.app, Message::TipDismiss);
+                settle(&mut rig.app);
+                render(&rig.app, size, &out.join(format!("{name}-{suffix}.png")));
+            }
+            send(&mut rig.app, Message::Navigate(Page::Tweaks));
+            send(&mut rig.app, Message::Inspect(Inspected::Tweak("telemetry".to_owned())));
+            settle(&mut rig.app);
+            render(&rig.app, size, &out.join(format!("drawer-{suffix}.png")));
+        }
+    }
+
     /// Writes review images of the sidebar into target/sidebar-preview. Not part
     /// of the normal run: `cargo test -p windowcraft-app render_sidebar -- --ignored`.
     #[test]

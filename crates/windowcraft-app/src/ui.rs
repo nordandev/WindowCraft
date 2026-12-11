@@ -28,7 +28,7 @@ pub fn heading<'a>(content: impl IntoFragment<'a>, color: Color) -> Text<'a> {
 }
 
 pub fn section<'a>(content: impl IntoFragment<'a>, color: Color) -> Text<'a> {
-    text(content).size(12).color(color).font(SANS_STRONG).line_height(LineHeight::Relative(1.3))
+    text(content).size(13).color(color).font(SANS).line_height(LineHeight::Relative(1.3))
 }
 
 pub fn caption<'a>(content: impl IntoFragment<'a>, color: Color) -> Text<'a> {
@@ -40,7 +40,7 @@ pub fn mono<'a>(content: impl IntoFragment<'a>, color: Color) -> Text<'a> {
 }
 
 pub fn hover_tint(p: Palette) -> Color {
-    if p.dark { Color { a: 0.04, ..Color::WHITE } } else { Color { a: 0.035, ..Color::BLACK } }
+    if p.dark { Color { a: 0.035, ..Color::WHITE } } else { Color { a: 0.03, ..Color::BLACK } }
 }
 
 pub fn press_tint(p: Palette) -> Color {
@@ -73,12 +73,15 @@ pub fn group<'a>(p: Palette, rows: Vec<El<'a>>) -> El<'a> {
         let radius = iced::border::Radius { top_left: top, top_right: top, bottom_right: bottom, bottom_left: bottom };
         list = list.push(corners(item, radius));
     }
+    // The rows sit inside the 1 px border, so a tinted row never covers the
+    // edge, and its corners (GROUP_RADIUS - 1) run parallel to the border.
     container(list)
         .width(Length::Fill)
+        .padding(1)
         .clip(true)
         .style(move |_| container::Style {
             background: Some(p.surface.into()),
-            border: Border { color: p.border, width: 1.0, radius: GROUP_RADIUS.into() },
+            border: Border { color: p.hairline, width: 1.0, radius: GROUP_RADIUS.into() },
             ..container::Style::default()
         })
         .into()
@@ -86,7 +89,7 @@ pub fn group<'a>(p: Palette, rows: Vec<El<'a>>) -> El<'a> {
 
 pub fn group_titled<'a>(p: Palette, title: impl IntoFragment<'a>, rows: Vec<El<'a>>) -> El<'a> {
     column![
-        container(section(title, p.ink_secondary)).padding(Padding { left: 4.0, bottom: 6.0, ..Padding::ZERO }),
+        container(section(title, p.ink_tertiary)).padding(Padding { left: 4.0, bottom: 8.0, ..Padding::ZERO }),
         group(p, rows)
     ]
     .into()
@@ -95,8 +98,8 @@ pub fn group_titled<'a>(p: Palette, title: impl IntoFragment<'a>, rows: Vec<El<'
 /// A titled group with a badge after the title.
 pub fn group_titled_badged<'a>(p: Palette, title: impl IntoFragment<'a>, tag: El<'a>, rows: Vec<El<'a>>) -> El<'a> {
     column![
-        container(row![section(title, p.ink_secondary), tag].spacing(8).align_y(Alignment::Center))
-            .padding(Padding { left: 4.0, bottom: 6.0, ..Padding::ZERO }),
+        container(row![section(title, p.ink_tertiary), tag].spacing(8).align_y(Alignment::Center))
+            .padding(Padding { left: 4.0, bottom: 8.0, ..Padding::ZERO }),
         group(p, rows)
     ]
     .into()
@@ -177,22 +180,39 @@ pub const STATUS_BADGE_TEXT: f32 = 13.0;
 pub const STATUS_BADGE_PADDING: f32 = 10.0;
 
 pub fn badge<'a>(p: Palette, label: &'a str, color: Color) -> El<'a> {
-    badge_sized(p, label, color, BADGE_HEIGHT, 11.0, 6.0, 4.0)
+    badge_sized(p, label, color, BADGE_HEIGHT, 12.0, 8.0)
 }
 
 /// Larger badge for a row's trailing slot, where the other rows show a button.
 pub fn status_badge<'a>(p: Palette, label: &'a str, color: Color) -> El<'a> {
-    badge_sized(p, label, color, STATUS_BADGE_HEIGHT, STATUS_BADGE_TEXT, STATUS_BADGE_PADDING, 6.0)
+    badge_sized(p, label, color, STATUS_BADGE_HEIGHT, STATUS_BADGE_TEXT, STATUS_BADGE_PADDING)
 }
 
-fn badge_sized<'a>(p: Palette, label: &'a str, color: Color, height: f32, size: f32, padding: f32, radius: f32) -> El<'a> {
-    container(mono(label, color).size(size).line_height(LineHeight::Absolute(height.into())))
+/// The bordered monospace badge that says whether WindowCraft runs as administrator.
+pub fn role_badge<'a>(p: Palette, label: &'a str, color: Color) -> El<'a> {
+    container(mono(label, color).line_height(LineHeight::Absolute(BADGE_HEIGHT.into())))
+        .height(BADGE_HEIGHT)
+        .center_y(BADGE_HEIGHT)
+        .padding([0.0, 6.0])
+        .style(move |_| container::Style {
+            border: Border { color: Color { a: 0.35, ..color }, width: 1.0, radius: 4.0.into() },
+            background: Some(p.elevated.into()),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// A pill tinted with its color. In high contrast the tint gives way to an outline.
+fn badge_sized<'a>(p: Palette, label: &'a str, color: Color, height: f32, size: f32, padding: f32) -> El<'a> {
+    let tint = if p.hairline.a > 0.3 { Color::TRANSPARENT } else { Color { a: if p.dark { 0.16 } else { 0.12 }, ..color } };
+    let edge = if p.hairline.a > 0.3 { color } else { Color::TRANSPARENT };
+    container(text(label).size(size).color(color).font(SANS_STRONG).line_height(LineHeight::Absolute(height.into())))
         .height(height)
         .center_y(height)
         .padding([0.0, padding])
         .style(move |_| container::Style {
-            border: Border { color: Color { a: 0.35, ..color }, width: 1.0, radius: radius.into() },
-            background: Some(p.elevated.into()),
+            border: Border { color: edge, width: 1.0, radius: (height / 2.0).into() },
+            background: Some(tint.into()),
             ..container::Style::default()
         })
         .into()
@@ -231,9 +251,10 @@ fn button_sized<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, 
     let enabled = on_press.is_some();
     let (fill, ink, border) = match tone {
         Tone::Primary => (p.accent_fill, p.on_accent, p.accent_fill),
-        Tone::Secondary => (p.elevated, p.ink, p.border),
-        Tone::Destructive => (p.elevated, p.red, p.border),
+        Tone::Secondary => (p.surface, p.ink, p.border),
+        Tone::Destructive => (Color { a: 0.10, ..p.red }, p.red, Color { a: 0.30, ..p.red }),
     };
+    let weight = if tone == Tone::Primary { SANS_STRONG } else { SANS };
     // A disabled button fades as a whole, so it does not read as a
     // secondary button that happens to have grey text.
     let (fill, ink, border) =
@@ -242,7 +263,7 @@ fn button_sized<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, 
     if let Some(icon) = icon {
         content = content.push(icon.view(size.icon, ink));
     }
-    content = content.push(text(label).size(size.text).color(ink).font(SANS_STRONG));
+    content = content.push(text(label).size(size.text).color(ink).font(weight));
     press(container(content).height(size.height).center_y(size.height).padding([0.0, size.padding]).style(move |_| container::Style {
         background: Some(fill.into()),
         border: Border { color: border, width: 1.0, radius: CONTROL_RADIUS.into() },
@@ -260,14 +281,32 @@ pub fn icon_button<'a>(p: Palette, icon: Icon, on_press: Message) -> El<'a> {
 }
 
 pub fn chip<'a>(p: Palette, label: String, active: bool, on_press: Message) -> El<'a> {
-    let (fill, ink) = if active { (p.accent_fill, p.on_accent) } else { (p.elevated, p.ink_secondary) };
-    press(container(text(label).size(13).color(ink).font(SANS)).height(CONTROL_HEIGHT).center_y(CONTROL_HEIGHT).padding([0.0, 12.0]).style(move |_| {
+    chip_sized(p, label, active, on_press, CONTROL_HEIGHT, 14.0)
+}
+
+/// Height of the compact chips that filter a list.
+pub const FILTER_HEIGHT: f32 = 26.0;
+
+/// A compact chip for filters over a list, so a row of them takes little room.
+pub fn filter_chip<'a>(p: Palette, label: String, active: bool, on_press: Message) -> El<'a> {
+    chip_sized(p, label, active, on_press, FILTER_HEIGHT, 11.0)
+}
+
+fn chip_sized<'a>(p: Palette, label: String, active: bool, on_press: Message, height: f32, padding: f32) -> El<'a> {
+    let (fill, ink, edge) = if active {
+        (Color { a: if p.dark { 0.16 } else { 0.10 }, ..p.accent }, p.accent, Color { a: 0.45, ..p.accent })
+    } else {
+        (Color::TRANSPARENT, p.ink_secondary, p.border)
+    };
+    press(container(text(label).size(13).color(ink).font(SANS).wrapping(Wrapping::None)).height(height).center_y(height).padding([0.0, padding]).style(move |_| {
         container::Style {
             background: Some(fill.into()),
-            border: Border { color: p.border, width: 1.0, radius: CONTROL_RADIUS.into() },
+            border: Border { color: edge, width: 1.0, radius: (height / 2.0).into() },
             ..container::Style::default()
         }
     }))
+    .colors(hover_tint(p), press_tint(p))
+    .radius(height / 2.0)
     .on_press(on_press)
     .into()
 }
@@ -305,9 +344,10 @@ pub fn tabs<'a>(p: Palette, labels: Vec<&'a str>, position: f64, width: f32, sel
     let total = width * labels.len() as f32;
     let pill = container(
         container(Space::new().width(width - 4.0).height(CONTROL_HEIGHT - 4.0)).style(move |_| container::Style {
-            background: Some(p.selected.into()),
+            background: Some(p.elevated.into()),
             // Inset 2 px inside the frame, so 2 px less rounding keeps the curves parallel.
             border: Border { color: p.border, width: 1.0, radius: (CONTROL_RADIUS - 2.0).into() },
+            shadow: Shadow { color: Color { a: if p.dark { 0.35 } else { 0.08 }, ..Color::BLACK }, offset: Vector::new(0.0, 1.0), blur_radius: 3.0 },
             ..container::Style::default()
         }),
     )
@@ -330,8 +370,8 @@ pub fn tabs<'a>(p: Palette, labels: Vec<&'a str>, position: f64, width: f32, sel
         .width(total)
         .height(CONTROL_HEIGHT)
         .style(move |_| container::Style {
-            background: Some(p.elevated.into()),
-            border: Border { color: p.border, width: 1.0, radius: CONTROL_RADIUS.into() },
+            background: Some(p.surface.into()),
+            border: Border { color: p.hairline, width: 1.0, radius: CONTROL_RADIUS.into() },
             ..container::Style::default()
         })
         .into()
@@ -354,16 +394,16 @@ where
             text_color: p.ink,
             placeholder_color: p.ink_tertiary,
             handle_color: p.ink_secondary,
-            background: p.elevated.into(),
+            background: p.surface.into(),
             border: Border { color: p.border, width: 1.0, radius: CONTROL_RADIUS.into() },
         })
         .menu_style(move |_| iced::overlay::menu::Style {
             background: p.elevated.into(),
             border: Border { color: p.border, width: 1.0, radius: CONTROL_RADIUS.into() },
             text_color: p.ink,
-            selected_text_color: p.on_accent,
-            selected_background: p.accent_fill.into(),
-            shadow: Shadow::default(),
+            selected_text_color: p.ink,
+            selected_background: p.selected.into(),
+            shadow: floating_shadow(),
         })
         .into()
 }

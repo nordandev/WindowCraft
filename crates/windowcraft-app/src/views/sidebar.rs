@@ -281,12 +281,14 @@ pub(super) fn sidebar(app: &App, p: Palette) -> El<'_> {
         .on_press(Message::Navigate(Page::Settings));
         let side = |icon: Icon, active: bool, message: Message| -> El<'_> {
             press(
-                container(icon.view(15.0, if active { p.ink } else { p.ink_tertiary }))
-                    .width(30)
-                    .height(26)
-                    .center(30)
+                container(icon.view(16.0, if active { p.ink } else { p.ink_secondary }))
+                    .width(32)
+                    .height(28)
+                    .center_x(32)
+                    .center_y(28)
                     .style(move |_| container::Style {
-                        background: active.then(|| p.elevated.into()),
+                        // The chosen side sits lighter than the track in both themes.
+                        background: active.then(|| if p.dark { Color { a: 0.12, ..Color::WHITE } } else { p.surface }.into()),
                         border: Border { radius: 5.0.into(), ..Border::default() },
                         ..container::Style::default()
                     }),
@@ -335,7 +337,7 @@ pub(super) fn sidebar(app: &App, p: Palette) -> El<'_> {
     container(panel)
         .width(width)
         .height(Length::Fill)
-        .padding(Padding { top: PANEL_MARGIN, right: 0.0, bottom: PANEL_MARGIN, left: PANEL_MARGIN })
+        .padding(PANEL_MARGIN)
         .into()
 }
 

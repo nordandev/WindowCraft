@@ -10,15 +10,15 @@ pub const SANS_STRONG: Font =
     Font { weight: iced::font::Weight::Semibold, ..Font::with_name("Segoe UI Variable Text") };
 pub const MONO: Font = Font { weight: iced::font::Weight::Medium, ..Font::with_name("Cascadia Mono") };
 
-pub const SIDEBAR_WIDTH: f32 = 244.0;
+pub const SIDEBAR_WIDTH: f32 = 252.0;
 /// The folded sidebar: icons only.
-pub const RAIL_WIDTH: f32 = 68.0;
+pub const RAIL_WIDTH: f32 = 76.0;
 pub const INSPECTOR_WIDTH: f32 = 340.0;
 /// Tall enough for two lines of text or a 32 px control with room around it.
 pub const ROW_HEIGHT: f32 = 48.0;
 pub const NAV_ROW_HEIGHT: f32 = 34.0;
-pub const GROUP_RADIUS: f32 = 9.0;
-pub const CONTROL_RADIUS: f32 = 6.0;
+pub const GROUP_RADIUS: f32 = 12.0;
+pub const CONTROL_RADIUS: f32 = 8.0;
 /// Height of buttons, text fields, lists and segmented tabs, as in Windows 11.
 pub const CONTROL_HEIGHT: f32 = 32.0;
 pub const ROW_INSET: f32 = 14.0;

@@ -1,13 +1,15 @@
 // Made by Nordan
 //! Interactive surface that responds on pointer down, not on click.
 //!
-//! The highlight and `scale(0.98)` appear on the exact frame the button goes
-//! down. Dragging past the hit padding cancels, dragging back re-engages, and
-//! losing window focus releases the press so it can never stick.
+//! The press starts on the frame the button goes down and eases in over a
+//! few frames; on release it eases back out a little slower. Dragging past
+//! the hit padding cancels, dragging back re-engages, and losing window focus
+//! releases the press so it can never stick.
 //!
-//! The hover tint fades in and out over a short time. A row inside a grouped
-//! list is wrapped in `corners`, which tells the row which of its corners
-//! meet the rounded edge of the group, so the tint follows that edge.
+//! Small controls such as buttons and chips shrink a little while pressed.
+//! A row of a grouped list never shrinks: its tint covers the whole row and
+//! takes the corners of the group edge it touches, and a press only deepens
+//! the hover tint a little, so nothing flashes. The hover fades the same way.
 //!
 //! Tab and Shift+Tab move keyboard focus between surfaces that have an
 //! action (the app sends the focus operations). Enter or Space activates the
@@ -28,8 +30,15 @@ use std::cell::Cell;
 use std::time::{Duration, Instant};
 use windowcraft_physics::PressTracker;
 
-const PRESSED_SCALE: f32 = 0.98;
+/// How far a small control shrinks while pressed.
+const PRESSED_SCALE: f32 = 0.97;
 const HOVER_FADE: Duration = Duration::from_millis(110);
+const PRESS_IN: Duration = Duration::from_millis(120);
+const PRESS_OUT: Duration = Duration::from_millis(240);
+/// Controls narrower than this shrink while pressed; wider ones are rows.
+const SMALL_CONTROL: f32 = 180.0;
+/// A pressed row is this many times its hover tint, never a different color.
+const ROW_PRESS_DEPTH: f32 = 2.0;
 const RING_WIDTH: f32 = 2.0;
 
 thread_local! {
@@ -59,6 +68,9 @@ struct State {
     /// Tint level when the hover last changed, and when that was.
     fade_from: f32,
     fade_start: Option<Instant>,
+    /// Press level when the press last changed, and when that was.
+    press_from: f32,
+    press_start: Option<Instant>,
     focused: bool,
 }
 
@@ -98,6 +110,29 @@ impl State {
         self.hovered = hovered;
         self.fade_start = motion.then_some(now);
     }
+
+    /// Press from 0 to 1 at `now`: quick in, slower out, both eased out.
+    fn press_level(&self, now: Instant) -> f32 {
+        let target = if self.press.is_pressed() { 1.0 } else { 0.0 };
+        let Some(start) = self.press_start else { return target };
+        let length = if target > self.press_from { PRESS_IN } else { PRESS_OUT };
+        let t = now.saturating_duration_since(start).as_secs_f32() / length.as_secs_f32();
+        if t >= 1.0 {
+            return target;
+        }
+        let eased = 1.0 - (1.0 - t).powi(3);
+        self.press_from + (target - self.press_from) * eased
+    }
+
+    fn pressing(&self, now: Instant) -> bool {
+        self.press_start.is_some_and(|start| now.saturating_duration_since(start) < PRESS_OUT)
+    }
+
+    /// Call after the press changed; `was` is the level drawn before it.
+    fn press_changed(&mut self, was: f32, now: Instant, motion: bool) {
+        self.press_from = was;
+        self.press_start = motion.then_some(now);
+    }
 }
 
 /// Radii for a fill drawn over `bounds`: the slot's own when the fill covers
@@ -114,6 +149,21 @@ fn radius_for(bounds: Rectangle, fallback: f32) -> Radius {
         }
         _ => fallback.into(),
     }
+}
+
+/// True when `bounds` covers the `corners` slot being drawn, that is a row of a grouped list.
+fn in_slot(bounds: Rectangle) -> bool {
+    SLOT.with(Cell::get).is_some_and(|(slot, _)| {
+        (slot.x - bounds.x).abs() < 0.5
+            && (slot.y - bounds.y).abs() < 0.5
+            && (slot.width - bounds.width).abs() < 0.5
+            && (slot.height - bounds.height).abs() < 0.5
+    })
+}
+
+fn mix(a: Color, b: Color, k: f32) -> Color {
+    let k = k.clamp(0.0, 1.0);
+    Color { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k, a: a.a + (b.a - a.a) * k }
 }
 
 pub fn press<'a, Message>(content: impl Into<Element<'a, Message>>) -> Press<'a, Message> {
@@ -209,20 +259,31 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
 
         let bounds = layout.bounds();
         let state = tree.state.downcast_mut::<State>();
+        let now = Instant::now();
+        let was_pressed = state.press.is_pressed();
+        let level_before = state.press_level(now);
+        let motion = crate::smooth::motion_enabled();
 
         if let Event::Window(window::Event::Unfocused) = event {
             if state.press.is_down() {
                 state.press.cancel();
+                state.press_changed(level_before, now, motion);
                 shell.request_redraw();
             }
             return;
         }
 
-        if let Event::Window(window::Event::RedrawRequested(now)) = event {
-            if self.hover.is_some() && state.fading(*now) {
-                shell.request_redraw_at(crate::vsync::next_redraw(*now));
-            } else {
+        if let Event::Window(window::Event::RedrawRequested(frame)) = event {
+            let hover_moving = self.hover.is_some() && state.fading(*frame);
+            let press_moving = state.pressing(*frame);
+            if hover_moving || press_moving {
+                shell.request_redraw_at(crate::vsync::next_redraw(*frame));
+            }
+            if !hover_moving {
                 state.fade_start = None;
+            }
+            if !press_moving {
+                state.press_start = None;
             }
         }
 
@@ -286,6 +347,11 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
             }
             _ => {}
         }
+
+        if state.press.is_pressed() != was_pressed {
+            state.press_changed(level_before, now, motion);
+            shell.request_redraw();
+        }
     }
 
     fn draw(
@@ -300,31 +366,44 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
     ) {
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
-        let pressed = state.press.is_pressed();
-        let fill = if pressed {
-            self.pressed
-        } else if self.on_press.is_some() {
-            let level = state.hover_level(Instant::now());
-            self.hover.filter(|_| level > 0.0).map(|color| Color { a: color.a * level, ..color })
-        } else {
-            None
+        let now = Instant::now();
+        let press = if self.on_press.is_some() { state.press_level(now) } else { 0.0 };
+        let hover = if self.on_press.is_some() { state.hover_level(now) } else { 0.0 };
+        let in_group = in_slot(bounds);
+        // A row only deepens its own hover tint; a control blends toward its pressed color.
+        let pressed = match (in_group, self.hover) {
+            (true, Some(hover_color)) => Some(Color { a: (hover_color.a * ROW_PRESS_DEPTH).min(1.0), ..hover_color }),
+            _ => self.pressed,
         };
+        let fill = match (self.hover, pressed) {
+            (Some(hover_color), Some(pressed_color)) => {
+                let resting = Color { a: hover_color.a * hover, ..hover_color };
+                let color = mix(resting, pressed_color, press);
+                (color.a > 0.001).then_some(color)
+            }
+            (None, Some(pressed_color)) if press > 0.0 => Some(Color { a: pressed_color.a * press, ..pressed_color }),
+            _ => None,
+        };
+        // A row of a grouped list takes the corners of the group edge it touches.
+        let tint_bounds = bounds;
         let radius = radius_for(bounds, self.radius);
 
         let paint = |renderer: &mut Renderer| {
             if let Some(color) = fill {
                 renderer.fill_quad(
-                    Quad { bounds, border: Border { radius, ..Border::default() }, ..Quad::default() },
+                    Quad { bounds: tint_bounds, border: Border { radius, ..Border::default() }, snap: false, ..Quad::default() },
                     color,
                 );
             }
             self.content.as_widget().draw(&tree.children[0], renderer, theme, style, layout, cursor, viewport);
         };
 
-        if pressed {
+        let shrinks = !in_group && bounds.width < SMALL_CONTROL;
+        if shrinks && press > 0.001 {
+            let scale = 1.0 - (1.0 - PRESSED_SCALE) * press;
             let center = bounds.center();
             let transform = Transformation::translate(center.x, center.y)
-                * Transformation::scale(PRESSED_SCALE)
+                * Transformation::scale(scale)
                 * Transformation::translate(-center.x, -center.y);
             renderer.with_transformation(transform, |renderer| paint(renderer));
         } else {
@@ -520,6 +599,29 @@ mod tests {
         let reversed = state.hover_level(start + HOVER_FADE / 2);
         assert!((reversed - mid).abs() < 1e-4, "leaving mid-fade starts from the current tint, not from full");
         assert_eq!(state.hover_level(start + HOVER_FADE * 2), 0.0);
+    }
+
+    #[test]
+    fn the_press_eases_in_quickly_and_out_slower() {
+        let start = Instant::now();
+        let mut state = State::default();
+        state.press.pointer_down();
+        state.press_changed(0.0, start, true);
+        let early = state.press_level(start + PRESS_IN / 3);
+        assert!(early > 0.0 && early < 1.0, "the press goes in over a few frames");
+        assert_eq!(state.press_level(start + PRESS_IN), 1.0);
+
+        let release = start + PRESS_IN;
+        assert!(state.press.pointer_up());
+        state.press_changed(1.0, release, true);
+        let half_out = state.press_level(release + PRESS_IN);
+        assert!(half_out > 0.0, "it comes back out slower than it went in");
+        assert_eq!(state.press_level(release + PRESS_OUT), 0.0);
+
+        // Without motion the level follows the press at once.
+        state.press.pointer_down();
+        state.press_changed(0.0, release, false);
+        assert_eq!(state.press_level(release), 1.0);
     }
 
     #[test]
