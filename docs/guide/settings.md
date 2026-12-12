@@ -16,11 +16,11 @@ Undo: Pick another language in the list.
 
 ### Theme
 
-Switches the window appearance between Windows, Dark, and Light. Pick Windows to follow your system light, dark, and high-contrast settings, or pick Dark or Light to keep one theme. The backdrop updates right away. The moon or sun icon button at the bottom of the sidebar cycles through the same three modes.
+Switches the window appearance between Windows, Dark, and Light. Pick Windows to follow your system light, dark, and high-contrast settings, or pick Dark or Light to keep one theme. The backdrop updates right away. The sun and moon switch at the bottom of the sidebar picks Light or Dark; Windows is only in Settings.
 
 Changes: Updates the `appearance` key in `settings.json`.
 
-Undo: Select another theme chip or cycle the sidebar appearance button.
+Undo: Select another theme chip, or use the sun and moon switch in the sidebar.
 
 Note: Window translucency (Mica) requires Windows transparency settings to be on, Windows high contrast to be off, and the tiny-skia software renderer.
 
@@ -65,6 +65,14 @@ Resets the list of seen page tips and turns tips back on when you click Reset, s
 Changes: Clears `onboarding.tips_seen` and sets `onboarding.tips_off` to `false` in `settings.json`.
 
 Undo: Click Don't show again on any page tip card.
+
+### Intro at start
+
+Plays the short logo animation, about 4.6 seconds, each time WindowCraft opens. A click or a key skips it. It does not play when Windows has animations turned off, or when WindowCraft starts with `--open`, `--inspect`, `--config` or `--preset`. The switch is on by default.
+
+Changes: Updates the `intro` key in `settings.json`.
+
+Undo: Turn the switch back on.
 
 ## About
 

@@ -1,6 +1,19 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 2.2.0 - 2026-12-12
+
+A startup intro plays when the window opens, the sidebar folds to a rail of icons, and the pages and controls are redrawn as floating panels and cards. Details are in `docs/RELEASE-NOTES-2.2.0.md`.
+
+- Opening WindowCraft plays a 4.6 s animation with no sound: an accent bar slides in and grows into the app tile, a small window glyph lands on it to open the iguana artwork, and the "WindowCraft" wordmark slides out from behind the tile. A click or a key skips it. It does not play with Windows animations off, with `--open`, `--inspect`, `--preset`, `--config` or the hidden `--no-intro` flag (which the administrator relaunch passes). Settings has an "Intro at start" switch at the bottom of "Introduction and tips", on by default and saved in `settings.json` under `intro`.
+- The sidebar is a floating panel with 14 px rounded corners. It is 252 px wide when open (up from 220 px) and folds on a spring to a 76 px icon rail, with the folded state saved in `settings.json` under `sidebar.collapsed`. Search moved into the sidebar with a `Ctrl K` hint; pressing Ctrl+K or Ctrl+F (or clicking the search icon in the rail) opens a folded sidebar and focuses the search field.
+- Sidebar pages sit in two groups: "Modules" and "Tools". The footer has only the Settings button and a light/dark switch with a redrawn sun icon, while following the Windows theme stays in Settings under General, Theme. The Administrator or Standard user badge moved to the page header, the Windows build line left the sidebar, and the version number moved to a "Version" row in Settings, About.
+- Each page and the X-Ray Inspector drawer sit in floating panels with 14 px rounded corners. Pages have a 64 px header bar with the group name, a slash and the page title on the left (Settings shows only its own title) and the role badge on the right. The bottom action bar floats across the full width of the page panel.
+- Grouped rows sit in cards with 12 px rounded corners (up from 9 px) and 1 px inset dividers (48 px on the left, 14 px on the right). Control corner rounding is 8 px (up from 6 px) and section headings are 13 px (up from 12 px). Banners are cards with an icon in a 28 px tinted circle. Empty lists in Time Machine, System & Gaming Inspector, Extensions and search results show an icon in a 48 px circle and one centred sentence.
+- Checkboxes (16 by 16 px) ease in and out over 160 ms, and switches (36 by 20 px) slide over 200 ms with a knob that stretches from 16 px to 20 px over 120 ms while pressed. Pressing a button or row eases in over 120 ms and back out over 240 ms; standalone controls narrower than 180 px shrink to 97% scale, while grouped list rows keep their size and deepen their hover tint.
+- Primary buttons have a light vertical gradient on their fill. On Tweaks & Privacy, the Minimal, Standard and Advanced presets are joined into one button group, the other toolbar actions use borderless quiet buttons with icons, and detectable tweaks show "Applied" or "Partly applied" when detected in place of the old status dots. Applications category filters are 26 px pill chips, and badges are tinted pills.
+- All 10 new interface strings are translated into all 8 languages.
+
 ## 2.1.0 - 2026-12-06
 
 Controls, colour contrast, keyboard focus and banners are reworked across the window, and switching pages starts at the top again. Details are in `docs/RELEASE-NOTES-2.1.0.md`.
