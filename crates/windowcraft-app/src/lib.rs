@@ -16,7 +16,6 @@ pub mod remote;
 pub mod reveal;
 pub mod settings;
 pub mod smooth;
-pub mod spotlight;
 pub mod theme;
 pub mod toggle;
 pub mod ui;

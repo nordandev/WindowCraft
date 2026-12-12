@@ -69,9 +69,7 @@ pub fn group<'a>(p: Palette, rows: Vec<El<'a>>) -> El<'a> {
     // The rows sit inside the 1 px border, so a tinted row never covers the
     // edge, and its corners (GROUP_RADIUS - 1) run parallel to the border.
     let border_color = if p.hairline.a > 0.3 { p.border } else { p.hairline };
-    // A soft accent glow follows the cursor behind the rows; none in high contrast.
-    let glow = if p.hairline.a > 0.3 { Color::TRANSPARENT } else { Color { a: if p.dark { 0.09 } else { 0.06 }, ..p.accent } };
-    container(crate::spotlight::spotlight(list, glow, 200.0))
+    container(list)
         .width(Length::Fill)
         .padding(1)
         .clip(true)
@@ -424,6 +422,10 @@ where
         .into()
 }
 
+/// Empty room under a scrolled page. The fade and the rows are square, so
+/// they stop above the stage's rounded bottom corners (radius 14, less the
+/// 1 px border) instead of painting past them.
+const SCROLL_FOOT: f32 = 13.0;
 /// Bands in the fade over scroll edges.
 const FADE_BANDS: usize = 9;
 const FADE_BAND_HEIGHT: f32 = 2.0;
@@ -480,16 +482,18 @@ pub fn scroll_area<'a>(p: Palette, content: impl Into<El<'a>>) -> El<'a> {
     .width(Length::Fill)
     .align_x(Alignment::End);
     let content = column![content.into(), credit].spacing(14);
-    let body = scrollable(container(content).padding(Padding { top: 8.0, right: 22.0, bottom: 96.0, left: 22.0 }).width(Length::Fill))
-        .id(crate::app::page_scroll_id())
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(scroll_style(p));
-    stack![
+    let body = scrollable(
+        container(content).padding(Padding { top: 8.0, right: 22.0, bottom: 96.0 - SCROLL_FOOT, left: 22.0 }).width(Length::Fill),
+    )
+    .id(crate::app::page_scroll_id())
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(scroll_style(p));
+    let scrolled = stack![
         smooth(body),
         column![fade(p.surface, true), space().height(Length::Fill), fade(p.surface, false)].width(Length::Fill).height(Length::Fill)
-    ]
-    .into()
+    ];
+    column![scrolled.height(Length::Fill), space().height(SCROLL_FOOT)].into()
 }
 
 pub fn floating_shadow() -> Shadow {

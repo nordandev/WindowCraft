@@ -5,11 +5,8 @@ use super::*;
 use iced::widget::{column, row};
 
 pub(super) fn inspector(app: &App, p: Palette) -> El<'_> {
-    let grip = mouse_area(
-        container(container(space()).width(1).height(Length::Fill).style(move |_| container::background(p.hairline)))
-            .width(DRAWER_GRIP)
-            .height(Length::Fill),
-    )
+    // No line of its own: the panel border already marks the edge.
+    let grip = mouse_area(space().width(DRAWER_GRIP).height(Length::Fill))
     .interaction(mouse::Interaction::ResizingHorizontally)
     .on_enter(Message::GripEnter)
     .on_exit(Message::GripExit)

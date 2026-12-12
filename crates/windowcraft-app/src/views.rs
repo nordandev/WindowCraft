@@ -66,9 +66,11 @@ pub fn view(app: &App) -> El<'_> {
 
     // Only the stage and drawer paint opaque surfaces. The sidebar stays
     // translucent so the window backdrop shows through it.
+    // Children sit inside the 1 px border, so nothing they paint covers it.
     let stage = container(center(app, p))
         .width(Length::Fill)
         .height(Length::Fill)
+        .padding(1)
         .clip(true)
         .style(move |_| container::Style {
             background: Some(p.surface.into()),
@@ -85,7 +87,7 @@ pub fn view(app: &App) -> El<'_> {
         // A floating panel like the sidebar, inset from the window edge.
         // The stage already ends with PANEL_MARGIN on its right, so left stays 0
         // to keep an 8 px gap between stage and drawer with no jump while animating.
-        let panel = container(inspector(app, p)).width(Length::Fill).height(Length::Fill).clip(true).style(move |_| container::Style {
+        let panel = container(inspector(app, p)).width(Length::Fill).height(Length::Fill).padding(1).clip(true).style(move |_| container::Style {
             background: Some(p.surface.into()),
             border: Border { color: p.border, width: 1.0, radius: PANEL_RADIUS.into() },
             ..container::Style::default()
