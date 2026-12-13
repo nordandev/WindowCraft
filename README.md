@@ -45,8 +45,8 @@
       For any tweak it lists each registry value and service it touches, with the current value, the target and the value a rollback writes back. You see it before anything runs.
     </td>
     <td width="25%" valign="top">
-      <h3>Nothing in the background</h3>
-      A native program written in Rust, with no PowerShell scripts behind it. It runs no background service, tray icon, update check or telemetry, and connects only for an action you start.
+      <h3>No telemetry</h3>
+      A native program written in Rust, with no PowerShell scripts behind it. It collects no telemetry and runs no background service or tray icon. By default, it checks GitHub for new releases at startup. Installed copies also check once a day. You can turn off automatic checks in Settings → New versions.
     </td>
     <td width="25%" valign="top">
       <h3>ISO Studio</h3>
