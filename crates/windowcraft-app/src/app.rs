@@ -2653,11 +2653,37 @@ mod tests {
         assert!(found.iter().any(|(text, _)| *text == summary), "drift banner should show before dismiss");
         assert!(found.iter().any(|(text, _)| text == t(Language::En, Msg::ReApply)));
 
-        send(&mut rig.app, Message::DismissDrift);
+        // Time Machine uses the same banner. Click the X beside Re-apply.
+        send(&mut rig.app, Message::Navigate(Page::TimeMachine));
+        settle(&mut rig.app);
+        let found = texts(&rig.app, headless::BOUNDS);
+        assert_eq!(found.iter().filter(|(text, _)| *text == summary).count(), 1);
+        assert!(found.iter().any(|(text, _)| text == "1"), "sidebar count");
+        let repair = find(&found, t(Language::En, Msg::ReApply));
+        let close = iced::Point::new(repair.x + repair.width + 40.0, repair.center().y);
+        let renderer = headless::renderer();
+        let mut tree = headless::tree(&rig.app);
+        let press = iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left));
+        let release = iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left));
+        headless::pass(&rig.app, &mut tree, &renderer, Some((press, close)));
+        let (_, messages) = headless::pass(&rig.app, &mut tree, &renderer, Some((release, close)));
+        assert!(matches!(messages.as_slice(), [Message::DismissDrift]), "{messages:?}");
+        for message in messages {
+            send(&mut rig.app, message);
+        }
+        assert_eq!(rig.app.drift, vec![first.clone()]);
         assert_eq!(rig.app.settings.drift_dismissed, drift_fingerprint(&rig.app.drift));
         assert_eq!(settings::load().drift_dismissed, drift_fingerprint(&rig.app.drift));
         let found = texts(&rig.app, headless::BOUNDS);
         assert!(!found.iter().any(|(text, _)| *text == summary), "drift banner should hide after dismiss");
+        assert!(!found.iter().any(|(text, _)| text == "1"), "sidebar count should hide too");
+        assert!(found.iter().any(|(text, _)| text == t(Language::En, Msg::ConfigurationDrift)));
+        assert!(found.iter().any(|(text, _)| text == t(Language::En, Msg::ReApply)));
+
+        rig.app = restart(&rig.app, StartView::default());
+        rig.app.drift = vec![first.clone()];
+        let found = texts(&rig.app, headless::BOUNDS);
+        assert!(!found.iter().any(|(text, _)| *text == summary), "dismissal should survive restart");
         assert!(!found.iter().any(|(text, _)| text == t(Language::En, Msg::ReApply)));
 
         // A changed drift set brings the banner back.

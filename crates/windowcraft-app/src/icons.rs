@@ -49,7 +49,7 @@ impl Icon {
             Self::Eye => r#"<path d="M2.75 12S6 5.75 12 5.75 21.25 12 21.25 12 18 18.25 12 18.25 2.75 12 2.75 12z"/><circle cx="12" cy="12" r="2.75"/>"#,
             Self::Close => r#"<path d="M6 6l12 12M18 6 6 18"/>"#,
             Self::Check => r#"<path d="M5 12.5l4.5 4.5L19 7.5"/>"#,
-            Self::Alert => r#"<path d="M12 4 2.75 19.5h18.5L12 4z"/><path d="M12 10v4.5M12 17v.25"/>"#,
+            Self::Alert => r#"<path d="M10.5 4a1.73 1.73 0 0 1 3 0l8 14a1.73 1.73 0 0 1-1.5 2.6H4A1.73 1.73 0 0 1 2.5 18Z" stroke-width="2"/><path d="M12 9v4" stroke-width="2.4"/><circle cx="12" cy="16.5" r="1.25" fill="black" stroke="none"/>"#,
             Self::Download => r#"<path d="M12 4v11M7.5 11 12 15.5 16.5 11"/><path d="M4.5 19.5h15"/>"#,
             Self::Trash => r#"<path d="M4.5 7h15M9.5 7V4.75h5V7M6.5 7l1 12.25h9L17.5 7"/>"#,
             Self::Undo => r#"<path d="M9 5 4.5 9.5 9 14"/><path d="M4.5 9.5H14a5.5 5.5 0 0 1 0 11H9"/>"#,

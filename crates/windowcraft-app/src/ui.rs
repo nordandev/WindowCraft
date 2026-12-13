@@ -58,7 +58,7 @@ pub fn group<'a>(p: Palette, rows: Vec<El<'a>>) -> El<'a> {
             list = list.push(
                 container(container(space().width(Length::Fill).height(1)).style(move |_| container::background(p.hairline)))
                     .width(Length::Fill)
-                    .padding(Padding { left: 48.0, right: ROW_INSET, ..Padding::ZERO }),
+                    .padding([0.0, ROW_INSET]),
             );
         }
         let top = if index == 0 { edge } else { 0.0 };
@@ -147,19 +147,6 @@ pub fn dot<'a>(color: Color) -> El<'a> {
 
 /// Height of a badge, with its label centered both ways.
 const BADGE_HEIGHT: f32 = 20.0;
-/// Status badge that stands in for a button, so it gets close to its height.
-pub const STATUS_BADGE_HEIGHT: f32 = 28.0;
-pub const STATUS_BADGE_TEXT: f32 = 13.0;
-pub const STATUS_BADGE_PADDING: f32 = 10.0;
-
-pub fn badge<'a>(p: Palette, label: &'a str, color: Color) -> El<'a> {
-    badge_sized(p, label, color, BADGE_HEIGHT, 12.0, 8.0)
-}
-
-/// Larger badge for a row's trailing slot, where the other rows show a button.
-pub fn status_badge<'a>(p: Palette, label: &'a str, color: Color) -> El<'a> {
-    badge_sized(p, label, color, STATUS_BADGE_HEIGHT, STATUS_BADGE_TEXT, STATUS_BADGE_PADDING)
-}
 
 /// The bordered monospace badge that says whether WindowCraft runs as administrator.
 pub fn role_badge<'a>(p: Palette, label: &'a str, color: Color) -> El<'a> {
@@ -176,15 +163,15 @@ pub fn role_badge<'a>(p: Palette, label: &'a str, color: Color) -> El<'a> {
 }
 
 /// A pill tinted with its color. In high contrast the tint gives way to an outline.
-fn badge_sized<'a>(p: Palette, label: &'a str, color: Color, height: f32, size: f32, padding: f32) -> El<'a> {
+pub fn badge<'a>(p: Palette, label: &'a str, color: Color) -> El<'a> {
     let tint = if p.hairline.a > 0.3 { Color::TRANSPARENT } else { Color { a: if p.dark { 0.16 } else { 0.12 }, ..color } };
     let edge = if p.hairline.a > 0.3 { color } else { Color::TRANSPARENT };
-    container(text(label).size(size).color(color).font(SANS_STRONG).line_height(LineHeight::Absolute(height.into())))
-        .height(height)
-        .center_y(height)
-        .padding([0.0, padding])
+    container(text(label).size(12).color(color).font(SANS_STRONG).line_height(LineHeight::Absolute(BADGE_HEIGHT.into())))
+        .height(BADGE_HEIGHT)
+        .center_y(BADGE_HEIGHT)
+        .padding([0.0, 8.0])
         .style(move |_| container::Style {
-            border: Border { color: edge, width: 1.0, radius: (height / 2.0).into() },
+            border: Border { color: edge, width: 1.0, radius: (BADGE_HEIGHT / 2.0).into() },
             background: Some(tint.into()),
             ..container::Style::default()
         })
@@ -195,6 +182,8 @@ fn badge_sized<'a>(p: Palette, label: &'a str, color: Color, height: f32, size: 
 pub enum Tone {
     Primary,
     Secondary,
+    /// Marks the active choice even though it has no action.
+    Active,
     Destructive,
     /// No fill and no edge until hovered: actions that support the main ones.
     Quiet,
@@ -214,17 +203,26 @@ const BUTTON_REGULAR: ButtonSize = ButtonSize { height: CONTROL_HEIGHT, text: 13
 const BUTTON_SMALL: ButtonSize = ButtonSize { height: 28.0, text: 12.0, icon: 13.0, padding: 11.0, gap: 6.0 };
 
 pub fn button<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, on_press: Option<Message>) -> El<'a> {
-    button_sized(p, label, icon, tone, on_press, BUTTON_REGULAR)
+    button_sized(p, label, icon, tone, on_press, BUTTON_REGULAR, Length::Shrink)
+}
+
+/// Shared width for regular text buttons, including room for rounding.
+pub fn button_width(labels: &[&str]) -> f32 {
+    let widest = labels.iter().map(|label| text_width(label, BUTTON_REGULAR.text, SANS)).fold(0.0, f32::max);
+    (widest + 2.0 * BUTTON_REGULAR.padding + 2.0).ceil()
+}
+
+pub fn fixed_button<'a>(p: Palette, label: &'a str, tone: Tone, on_press: Option<Message>, width: f32) -> El<'a> {
+    button_sized(p, label, None, tone, on_press, BUTTON_REGULAR, Length::Fixed(width))
 }
 
 /// Smaller button for rows that already carry a lot, such as the extension list.
 pub fn small_button<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, on_press: Option<Message>) -> El<'a> {
-    button_sized(p, label, icon, tone, on_press, BUTTON_SMALL)
+    button_sized(p, label, icon, tone, on_press, BUTTON_SMALL, Length::Shrink)
 }
 
-fn button_sized<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, on_press: Option<Message>, size: ButtonSize) -> El<'a> {
-    let enabled = on_press.is_some();
-    let (fill, ink, border): (Background, Color, Color) = if !enabled {
+fn button_sized<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, on_press: Option<Message>, size: ButtonSize, width: Length) -> El<'a> {
+    let (fill, ink, border): (Background, Color, Color) = if on_press.is_none() && tone != Tone::Active {
         // A disabled button fades as a whole, so it does not read as a
         // secondary button that happens to have grey text.
         if tone == Tone::Quiet {
@@ -242,6 +240,7 @@ fn button_sized<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, 
                 (gradient.into(), p.on_accent, mix(p.accent_fill, Color::BLACK, 0.12))
             }
             Tone::Secondary => (p.elevated.into(), p.ink, p.border),
+            Tone::Active => (Color { a: 0.10, ..p.green }.into(), p.green, Color { a: 0.30, ..p.green }),
             Tone::Destructive => (Color { a: 0.10, ..p.red }.into(), p.red, Color { a: 0.30, ..p.red }),
             Tone::Quiet => (Color::TRANSPARENT.into(), p.ink_secondary, Color::TRANSPARENT),
         }
@@ -252,7 +251,7 @@ fn button_sized<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, 
         content = content.push(icon.view(size.icon, ink));
     }
     content = content.push(text(label).size(size.text).color(ink).font(weight));
-    press(container(content).height(size.height).center_y(size.height).padding([0.0, size.padding]).style(move |_| container::Style {
+    press(container(content).center_x(width).center_y(size.height).padding([0.0, size.padding]).style(move |_| container::Style {
         background: Some(fill),
         border: Border { color: border, width: 1.0, radius: CONTROL_RADIUS.into() },
         ..container::Style::default()

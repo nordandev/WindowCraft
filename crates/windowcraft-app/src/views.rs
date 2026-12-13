@@ -165,8 +165,7 @@ fn center(app: &App, p: Palette) -> El<'_> {
     // in front of the body would hand the body a fresh state and throw the
     // page back to the top.
     let drift = i18n::drift_summary(app.language, &app.drift)
-        .filter(|_| app.page != Page::TimeMachine)
-        .filter(|_| app.settings.drift_dismissed != drift_fingerprint(&app.drift))
+        .filter(|_| !app.drift_dismissed())
         .map(|summary| {
             banner(p, Icon::Alert, p.amber, summary, vec![(t(app.language, Msg::ReApply), Message::RepairDrift)], Some(Message::DismissDrift))
         });
@@ -267,11 +266,11 @@ fn banner<'a>(
 ) -> El<'a> {
     let neutral = color == p.ink_secondary;
     let icon_fill = if neutral { p.selected } else { Color { a: 0.14, ..color } };
-    let glyph = container(icon.view(15.0, color))
-        .width(28)
-        .height(28)
-        .center_x(28)
-        .center_y(28)
+    // The triangle carries more ink at its base. Lift it one pixel in the circle.
+    let (size, bottom) = if icon == Icon::Alert { (18.0, 2.0) } else { (15.0, 0.0) };
+    let glyph = container(icon.view(size, color))
+        .center(28)
+        .padding(Padding { bottom, ..Padding::ZERO })
         .style(move |_| container::Style {
             background: Some(icon_fill.into()),
             border: Border { radius: 14.0.into(), ..Border::default() },

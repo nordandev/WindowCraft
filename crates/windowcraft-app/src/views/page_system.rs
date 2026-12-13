@@ -73,32 +73,22 @@ pub(super) fn system(app: &App, p: Palette) -> El<'_> {
     )
 }
 
-/// Width of the shared trailing column holding the Active badge or an Apply button.
-pub(super) fn updates_slot_width(lang: Language) -> f32 {
-    let apply = t(lang, Msg::Apply);
-    let active = t(lang, Msg::ActiveBadge);
-    (text_width(apply, 13.0, SANS_STRONG) + 28.0 + 2.0)
-        .max(text_width(active, STATUS_BADGE_TEXT, MONO) + 2.0 * STATUS_BADGE_PADDING + 2.0)
-        .ceil()
-}
-
 pub(super) fn updates(app: &App, p: Palette) -> El<'_> {
-    // The badge and the Apply buttons share one centred column.
     let apply = t(app.language, Msg::Apply);
     let active = t(app.language, Msg::ActiveBadge);
-    let slot = updates_slot_width(app.language);
+    let slot = button_width(&[apply, active]);
     let rows: Vec<El<'_>> = app
         .catalog
         .updates
         .iter()
         .map(|mode| {
             let trailing: El<'_> = if app.update_mode == mode.id {
-                status_badge(p, active, p.green)
+                fixed_button(p, active, Tone::Active, None, slot)
             } else {
                 let tone = if mode.confirm { Tone::Destructive } else { Tone::Secondary };
-                button(p, apply, None, tone, app.job.is_none().then(|| Message::System(SystemMessage::UpdateMode(mode.id.clone()))))
+                let action = app.job.is_none().then(|| Message::System(SystemMessage::UpdateMode(mode.id.clone())));
+                fixed_button(p, apply, tone, action, slot)
             };
-            let trailing = container(trailing).center_x(slot);
             press(
                 container(
                     row![
@@ -135,30 +125,26 @@ mod tests {
         }
     }
 
-    fn natural_width(mut element: El<'_>, renderer: &iced::Renderer) -> f32 {
+    fn control_size(mut element: El<'_>, renderer: &iced::Renderer) -> iced::Size {
         let mut tree = Tree::new(element.as_widget());
         let limits = layout::Limits::new(iced::Size::ZERO, iced::Size::INFINITE);
-        element.as_widget_mut().layout(&mut tree, renderer, &limits).size().width
+        element.as_widget_mut().layout(&mut tree, renderer, &limits).size()
     }
 
     #[test]
-    fn updates_slot_fits_apply_button_and_active_badge_in_every_language() {
+    fn updates_buttons_match_and_fit_both_labels_in_every_language() {
         let renderer = renderer();
         let p = Palette::DARK;
-        let mut failures = Vec::new();
         for &lang in Language::ALL {
-            let slot = updates_slot_width(lang);
-            let apply = button(p, t(lang, Msg::Apply), None, Tone::Secondary, None);
-            let active = status_badge(p, t(lang, Msg::ActiveBadge), p.green);
-            let apply_width = natural_width(apply, &renderer);
-            let active_width = natural_width(active, &renderer);
-            if slot < apply_width {
-                failures.push(format!("{lang:?}: slot {slot} px < Apply button {apply_width} px"));
-            }
-            if slot < active_width {
-                failures.push(format!("{lang:?}: slot {slot} px < Active badge {active_width} px"));
+            let apply = t(lang, Msg::Apply);
+            let active = t(lang, Msg::ActiveBadge);
+            let slot = button_width(&[apply, active]);
+            for (label, tone) in [(apply, Tone::Secondary), (apply, Tone::Destructive), (active, Tone::Active)] {
+                let natural = control_size(button(p, label, None, tone, None), &renderer);
+                assert!(slot >= natural.width, "{lang:?}: {label} needs {} px, got {slot}", natural.width);
+                let fixed = control_size(fixed_button(p, label, tone, None, slot), &renderer);
+                assert_eq!(fixed, iced::Size::new(slot, CONTROL_HEIGHT), "{lang:?}: {label}");
             }
         }
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

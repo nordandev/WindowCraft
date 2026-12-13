@@ -114,7 +114,7 @@ fn page_badge(app: &App, page: Page) -> Option<(String, Color)> {
     let p = app.palette();
     match page {
         Page::Applications if !app.upgrades.is_empty() => Some((app.upgrades.len().to_string(), p.accent)),
-        Page::TimeMachine if !app.drift.is_empty() => Some((app.drift.len().to_string(), p.amber)),
+        Page::TimeMachine if !app.drift.is_empty() && !app.drift_dismissed() => Some((app.drift.len().to_string(), p.amber)),
         _ => None,
     }
 }

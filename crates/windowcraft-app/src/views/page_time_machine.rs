@@ -59,8 +59,7 @@ pub(super) fn change_row<'a>(lang: Language, p: Palette, view: &'a ChangeView) -
 
 pub(super) fn time_machine(app: &App, p: Palette) -> El<'_> {
     let mut sections = Column::new().spacing(16);
-    if let Some(summary) = i18n::drift_summary(app.language, &app.drift) {
-        sections = sections.push(banner(p, Icon::Alert, p.amber, summary, vec![(t(app.language, Msg::ReApply), Message::RepairDrift)], None));
+    if !app.drift.is_empty() {
         let rows: Vec<El<'_>> = app
             .drift
             .iter()
@@ -72,7 +71,14 @@ pub(super) fn time_machine(app: &App, p: Palette) -> El<'_> {
                 })
             })
             .collect();
-        sections = sections.push(group_titled(p, t(app.language, Msg::ConfigurationDrift), rows));
+        // Keep manual repair available after the shared banner is closed.
+        let title = t(app.language, Msg::ConfigurationDrift);
+        sections = sections.push(if app.drift_dismissed() {
+            let repair = small_button(p, t(app.language, Msg::ReApply), None, Tone::Secondary, Some(Message::RepairDrift));
+            group_titled_badged(p, title, repair, rows)
+        } else {
+            group_titled(p, title, rows)
+        });
     }
 
     if app.sessions.is_empty() {

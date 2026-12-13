@@ -6,7 +6,9 @@ Time Machine records changes from tweaks, Windows features, update modes, startu
 
 ## Configuration Drift
 
-When WindowCraft finds tweaks that were reset since they were applied, it shows the Configuration Drift banner above every page. Its X button hides the banner until the set of reset tweaks changes. WindowCraft keeps a fingerprint of that set in `settings.json` under `drift_check_state.dismissed`. The banner on the Time Machine page itself has no X button.
+When WindowCraft finds tweaks that were reset, it shows a banner on every page, including Time Machine. Click X to hide the banner and sidebar count without changing any Windows settings. The details and Re-apply button remain available under Configuration Drift in Time Machine.
+
+The alert stays hidden across restarts until the set of reset tweaks changes. WindowCraft keeps a fingerprint of that set in `settings.json` under `drift_check_state.dismissed`.
 
 ### Re-apply
 

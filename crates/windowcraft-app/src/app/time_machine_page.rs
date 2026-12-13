@@ -14,6 +14,10 @@ pub enum TimeMachineMessage {
 }
 
 impl App {
+    pub fn drift_dismissed(&self) -> bool {
+        !self.settings.drift_dismissed.is_empty() && self.settings.drift_dismissed == drift_fingerprint(&self.drift)
+    }
+
     pub(super) fn update_time_machine(&mut self, message: TimeMachineMessage) -> Task<Message> {
         match message {
             TimeMachineMessage::Refreshed(sessions, drift) => {
