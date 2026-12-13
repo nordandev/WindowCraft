@@ -1,6 +1,16 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 2.2.1 - 2026-12-13
+
+Time Machine lets you close the Configuration Drift banner, the Active control on Windows Updates matches the Apply buttons, the warning icon is redrawn, and grouped card dividers are inset evenly on both sides. Details are in `docs/RELEASE-NOTES-2.2.1.md`.
+
+- Time Machine now shows the same Configuration Drift banner as every other page, with the X button. Before, that banner was hidden on Time Machine and the page showed its own copy without an X. Closing the banner with X also hides the amber count next to Time Machine in the sidebar. The dismissal is kept in `settings.json` under `drift_check_state.dismissed`, survives a restart and lasts until the set of reset tweaks changes. Closing the banner does not re-apply or change any Windows setting. After the banner is closed, the Configuration Drift list in Time Machine stays visible and its group header gets a small Re-apply button for manual repair.
+- On the Windows Updates page, the mode in use now shows a green "Active" control with the same 32 px height, 8 px corner rounding and width as the Apply buttons of the other modes, in place of the 28 px tinted pill badge. It cannot be clicked. All buttons in that column share one width. WindowCraft measures it from the longer of the Apply and Active labels in the current language.
+- The warning icon (the exclamation mark in a triangle) is redrawn with a rounded triangle, a thicker stroke and a filled circle for the dot. In banners it is drawn at 18 px inside the 28 px tinted circle and lifted 1 px so it looks centred. Other banner icons stay at 15 px.
+- Dividers between rows in grouped cards are now inset 14 px on both sides (in 2.2.0 they were 48 px on the left and 14 px on the right).
+- No new interface strings were added, and translations are unchanged. `docs/guide/time-machine.md` is updated for the new drift banner behaviour.
+
 ## 2.2.0 - 2026-12-12
 
 A startup intro plays when the window opens, the sidebar folds to a rail of icons, and the pages and controls are redrawn as floating panels and cards. Details are in `docs/RELEASE-NOTES-2.2.0.md`.
