@@ -1,9 +1,13 @@
 # Made by Nordan
 <#
 .SYNOPSIS
-    Regenerates every icon and installer image from assets\logo-source.jpg.
+    Regenerates every icon and installer image from the logo.
 
 .DESCRIPTION
+    The master is assets\logo.svg, traced from logo-source.jpg. PowerShell
+    cannot draw SVG, so render it first as a square PNG with the corner
+    radius set to 0, at 1061 px or more, and pass that file as -Master.
+
     Outputs into crates\windowcraft-app\assets:
       windowcraft.ico      exe, taskbar, Start menu, MSI and setup.exe
       icon-64.rgba         window icon, read by src\lib.rs
@@ -13,7 +17,9 @@
       wix-dialog.bmp       MSI welcome and finish panel, 493x312
 #>
 [CmdletBinding()]
-param()
+param(
+    [Parameter(Mandatory)] [string] $Master
+)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
@@ -156,7 +162,7 @@ public static class LogoTools {
 '@
 
 $assets = Join-Path (Split-Path -Parent $PSScriptRoot) 'crates\windowcraft-app\assets'
-$source = [System.Drawing.Bitmap]::FromFile((Join-Path $assets 'logo-source.jpg'))
+$source = [System.Drawing.Bitmap]::FromFile((Resolve-Path $Master).Path)
 $plate = [LogoTools]::FindPlate($source)
 Write-Host "Plate: $plate"
 $radius = 0.15
