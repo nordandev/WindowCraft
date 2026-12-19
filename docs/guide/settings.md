@@ -66,14 +66,6 @@ Changes: Clears `onboarding.tips_seen` and sets `onboarding.tips_off` to `false`
 
 Undo: Click Don't show again on any page tip card.
 
-### Intro at start
-
-Plays the short logo animation, about 4.6 seconds, each time WindowCraft opens. A click or a key skips it. It does not play when Windows has animations turned off, or when WindowCraft starts with `--open`, `--inspect`, `--config` or `--preset`. The switch is on by default.
-
-Changes: Updates the `intro` key in `settings.json`.
-
-Undo: Turn the switch back on.
-
 ## About
 
 ### New versions
@@ -112,7 +104,7 @@ The first-start wizard opens automatically on a first guided launch. Passing `--
 
 Step 1 records your goal and tailors the starter plan to match.
 
-- Fresh install, slimmed down: queues the 14 default AppX package removals in addition to tweaks.
+- Fresh install, slimmed down: queues the 13 default AppX package removals in addition to tweaks.
 - Privacy: queues tweaks without extra AppX or Inspector additions.
 - Games and performance: points your plan to MSI mode and interrupt priority in System & Gaming Inspector.
 - General tidy-up: opens the Cleaner tab instead of Tweaks & Privacy after you click Start.
@@ -142,8 +134,8 @@ Undo: Reopen the wizard with Show on Show the introduction again, or open ISO St
 Step 4 chooses how many tweaks the wizard queues when you click Start.
 
 - Carefully: queues the Minimal preset (6 tweaks).
-- Standard: queues the Standard preset (13 tweaks).
-- Everything: queues the Advanced preset (21 tweaks) plus the 14 default AppX package removals.
+- Standard: queues the Standard preset (14 tweaks).
+- Everything: queues the Advanced preset (22 tweaks) plus the 13 default AppX package removals.
 
 Changes: Updates `onboarding.answers.depth` in `settings.json`.
 

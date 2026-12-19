@@ -7,7 +7,16 @@ use crate::registry::{RegPath, resolve_value};
 use crate::snapshot::{Change, SessionState};
 use crate::{cleaner, tasks};
 use std::path::PathBuf;
-use windowcraft_config::{DISPLAY_VERSION_TOKEN, UpdateMode};
+use windowcraft_config::{DISPLAY_VERSION_TOKEN, ServiceRule, StartupType, UpdateMode};
+
+// Windows switches BITS between demand start and delayed automatic start
+// while transfers are active. Both are valid when updates are enabled.
+fn accepts_startup(rule: &ServiceRule, actual: StartupType) -> bool {
+    actual == rule.startup
+        || (rule.name.eq_ignore_ascii_case("BITS")
+            && rule.startup == StartupType::Manual
+            && actual == StartupType::AutomaticDelayedStart)
+}
 
 impl Engine {
     /// Applies an update mode inside one snapshot session.
@@ -46,8 +55,13 @@ impl Engine {
                 key: None,
             });
         }
+        let mut service_changes = Vec::new();
         for rule in &mode.services {
             let before = self.services.query(&rule.name)?.map(|info| info.startup);
+            if rule.startup != StartupType::Disabled && before.is_some_and(|start| accepts_startup(rule, start)) {
+                continue;
+            }
+            service_changes.push(rule);
             changes.push(Change::Service { name: rule.name.clone(), before, after: rule.startup });
         }
         self.store.record(session, owner, &changes)?;
@@ -55,7 +69,7 @@ impl Engine {
         for target in &targets {
             self.scope.write_opt(&target.path, &target.name, target.value.as_ref())?;
         }
-        for rule in &mode.services {
+        for rule in service_changes {
             if self.services.query(&rule.name)?.is_some() {
                 self.services.set_startup(&rule.name, rule.startup)?;
                 if rule.startup == windowcraft_config::StartupType::Disabled {
@@ -82,7 +96,7 @@ impl Engine {
         let mut reverted = Vec::new();
         for rule in &mode.services {
             if let Some(info) = self.services.query(&rule.name)?
-                && info.startup != rule.startup
+                && !accepts_startup(rule, info.startup)
             {
                 reverted.push(rule.name.as_str());
             }
@@ -139,7 +153,7 @@ mod tests {
     use crate::snapshot::SnapshotStore;
     use crate::testing::Sandbox;
     use std::sync::Arc;
-    use windowcraft_config::{Catalog, ServiceRule, StartupType};
+    use windowcraft_config::Catalog;
 
     struct Rig {
         engine: Engine,
@@ -201,9 +215,10 @@ mod tests {
         rig.engine.rollback_session(dis_session).unwrap();
         assert_eq!(rig.engine.current_update_mode().unwrap(), "security");
         assert_eq!(rig.services.startup("wuauserv"), Some(StartupType::Manual));
-        assert_eq!(rig.services.startup("UsoSvc"), Some(StartupType::Automatic));
+        assert_eq!(rig.services.startup("UsoSvc"), Some(StartupType::AutomaticDelayedStart));
 
         rig.engine.rollback_session(sec_session).unwrap();
+        assert_eq!(rig.services.startup("UsoSvc"), Some(StartupType::Automatic));
         assert_eq!(rig.engine.current_update_mode().unwrap(), "default");
     }
 
@@ -245,11 +260,29 @@ mod tests {
     }
 
     #[test]
+    fn enabled_modes_keep_windows_managed_bits_and_delayed_orchestrator() {
+        let rig = rig("update-delayed");
+        let version = RegPath::parse(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion").unwrap();
+        rig.engine.scope.write(&version, "DisplayVersion", &RegValue::String("26H2".into())).unwrap();
+        for bits in [StartupType::Manual, StartupType::AutomaticDelayedStart] {
+            rig.services.force("BITS", bits);
+            rig.services.force("UsoSvc", StartupType::AutomaticDelayedStart);
+            for id in ["pin-version", "security", "default"] {
+                rig.engine.apply_update_mode(rig.engine.catalog.update_mode(id).unwrap()).unwrap();
+                assert_eq!(rig.services.startup("BITS"), Some(bits), "{id}");
+                assert_eq!(rig.services.startup("UsoSvc"), Some(StartupType::AutomaticDelayedStart), "{id}");
+            }
+        }
+    }
+
+    #[test]
     fn default_mode_clears_existing_policy_values_and_restores_service_startups() {
         let rig = rig("updatedefault");
         let au = RegPath::parse(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU").unwrap();
         rig.engine.scope.write(&au, "NoAutoUpdate", &RegValue::DWord(1)).unwrap();
         rig.services.force("wuauserv", StartupType::Disabled);
+        rig.services.force("BITS", StartupType::Disabled);
+        rig.services.force("UsoSvc", StartupType::Disabled);
         assert_eq!(rig.engine.current_update_mode().unwrap(), "disabled");
 
         let default_mode = rig.engine.catalog.update_mode("default").unwrap().clone();
@@ -257,5 +290,7 @@ mod tests {
         assert_eq!(rig.engine.current_update_mode().unwrap(), "default");
         assert_eq!(rig.engine.scope.read(&au, "NoAutoUpdate").unwrap(), None);
         assert_eq!(rig.services.startup("wuauserv"), Some(StartupType::Manual));
+        assert_eq!(rig.services.startup("BITS"), Some(StartupType::Manual));
+        assert_eq!(rig.services.startup("UsoSvc"), Some(StartupType::AutomaticDelayedStart));
     }
 }

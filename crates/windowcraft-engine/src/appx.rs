@@ -54,6 +54,29 @@ pub fn installed() -> Result<Vec<InstalledPackage>> {
     Ok(collect(packages))
 }
 
+/// A successful removal request can leave a protected package registered.
+/// Staged files alone do not count as an installed app.
+pub(crate) fn still_installed(patterns: &[&str]) -> Result<Option<String>> {
+    let matches = |package: &InstalledPackage| patterns.iter().any(|pattern| wildcard_match(pattern, &package.name));
+    if !crate::sysinfo::is_elevated() {
+        return Ok(installed()?.into_iter().find(matches).map(|p| p.name));
+    }
+    let _apartment = ComApartment::enter()?;
+    let manager = PackageManager::new().map_err(|e| fail("PackageManager", "AppX", &e))?;
+    let packages = manager.FindPackages().map_err(|e| fail("FindPackages", "AppX", &e))?;
+    for package in collect(packages).into_iter().filter(matches) {
+        let users = manager.FindUsers(&HSTRING::from(&package.full_name))
+            .map_err(|e| fail("FindUsers", &package.name, &e))?;
+        for user in users {
+            let state = user.InstallState().map_err(|e| fail("InstallState", &package.name, &e))?;
+            if state == windows::Management::Deployment::PackageInstallState::Installed {
+                return Ok(Some(package.name));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Removes every matching package for all users and deprovisions it so new
 /// accounts do not receive it. Returns the number of packages removed.
 pub fn remove(pattern: &str, cancel: &CancelToken) -> Result<usize> {

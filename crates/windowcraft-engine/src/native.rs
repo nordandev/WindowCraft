@@ -33,41 +33,90 @@ fn hosts_path() -> PathBuf {
 }
 
 fn block_directory(path: &Path) -> Result<()> {
-    if path.exists() {
+    let existed = path.try_exists().map_err(|e| EngineError::io(path.display().to_string(), e))?;
+    if existed {
         clean_dir(path);
     } else {
         std::fs::create_dir_all(path).map_err(|e| EngineError::io(path.display().to_string(), e))?;
     }
-    add_deny(path, SID_EVERYONE, rights_mask(AclRights::Write))
+    let result = add_deny(path, SID_EVERYONE, rights_mask(AclRights::Write));
+    if result.is_err() && !existed {
+        let _ = remove_empty_directory(path);
+    }
+    result
 }
 
-fn find_edge_setup() -> Option<PathBuf> {
-    let root = std::env::var_os("ProgramFiles(x86)")?;
-    let application = PathBuf::from(root).join(r"Microsoft\Edge\Application");
+pub(crate) fn remove_empty_directory(path: &Path) -> Result<()> {
+    use std::io::ErrorKind;
+    match std::fs::remove_dir(path) {
+        Ok(()) => Ok(()),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty) => Ok(()),
+        Err(e) => Err(EngineError::io(path.display().to_string(), e)),
+    }
+}
+
+fn find_edge_setup(application: &Path) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = std::fs::read_dir(application)
         .ok()?
         .flatten()
         .map(|entry| entry.path().join(r"Installer\setup.exe"))
         .filter(|path| path.exists())
         .collect();
-    candidates.sort();
+    candidates.sort_by_key(|path| {
+        path.ancestors().nth(2).and_then(Path::file_name).unwrap_or_default()
+            .to_string_lossy().split('.').filter_map(|s| s.parse::<u32>().ok()).collect::<Vec<_>>()
+    });
     candidates.pop()
 }
 
-fn remove_edge(cancel: &CancelToken) -> Result<()> {
-    let Some(setup) = find_edge_setup() else {
-        return Ok(());
+fn with_edge_marker(marker: &Path, uninstall: impl FnOnce() -> Result<()>) -> Result<()> {
+    let parent = marker.parent().expect("Edge marker has a parent");
+    let created = match std::fs::create_dir(parent) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(e) => return Err(EngineError::io(parent.display().to_string(), e)),
     };
+    let result = match std::fs::File::create_new(marker) {
+        Ok(file) => {
+            drop(file);
+            let result = uninstall();
+            match std::fs::remove_file(marker) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(EngineError::io(marker.display().to_string(), e)),
+                _ => result,
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => uninstall(),
+        Err(e) => Err(EngineError::io(marker.display().to_string(), e)),
+    };
+    if created {
+        remove_empty_directory(parent)?;
+    }
+    result
+}
+
+fn remove_edge(cancel: &CancelToken) -> Result<()> {
+    let root = std::env::var_os("ProgramFiles(x86)").ok_or_else(|| EngineError::NotFound("ProgramFiles(x86)".into()))?;
+    let application = PathBuf::from(root).join(r"Microsoft\Edge\Application");
+    let browser = application.join("msedge.exe");
+    let installed = || browser.try_exists().map_err(|e| EngineError::io(browser.display().to_string(), e));
+    if !installed()? {
+        return Ok(());
+    }
+    let setup = find_edge_setup(&application).ok_or_else(|| EngineError::NotFound("Microsoft Edge uninstaller".into()))?;
     // A file at the legacy Edge path unlocks the official uninstaller.
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
     let marker = PathBuf::from(root).join(r"SystemApps\Microsoft.MicrosoftEdge_8wekyb3d8bbwe\MicrosoftEdge.exe");
-    if let Some(parent) = marker.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| EngineError::io(parent.display().to_string(), e))?;
-    }
-    std::fs::write(&marker, b"").map_err(|e| EngineError::io(marker.display().to_string(), e))?;
     let arguments = ["--uninstall", "--system-level", "--force-uninstall", "--delete-profile"];
-    run(&setup, &arguments, cancel, LONG, |_| {})?;
-    Ok(())
+    with_edge_marker(&marker, || {
+        let output = run(&setup, &arguments, cancel, LONG, |_| {})?;
+        if installed()? {
+            return Err(EngineError::Message(format!(
+                "Microsoft Edge is still installed. Setup returned code {}. Windows may block removal on this device.",
+                output.code
+            )));
+        }
+        Ok(())
+    })
 }
 
 fn onedrive_setup() -> Option<PathBuf> {
@@ -202,6 +251,10 @@ fn winget_install(id: &str, cancel: &CancelToken) -> Result<()> {
 }
 
 impl NativeRunner for SystemRunner {
+    fn remaining_appx(&self, patterns: &[&str]) -> Result<Option<String>> {
+        appx::still_installed(patterns)
+    }
+
     fn run(&self, op: &NativeOp, cancel: &CancelToken) -> Result<()> {
         cancel.check()?;
         match op {
@@ -239,7 +292,10 @@ impl NativeRunner for SystemRunner {
             },
             NativeOp::BlockDirectory { path } => block_directory(Path::new(&expand_env(path))),
             NativeOp::UnblockDirectory { path } => {
-                clear_deny(Path::new(&expand_env(path)), SID_EVERYONE).map(drop)
+                match clear_deny(Path::new(&expand_env(path)), SID_EVERYONE) {
+                    Err(error) if error.is_not_found() => Ok(()),
+                    other => other.map(drop),
+                }
             }
             NativeOp::TempCleanup => {
                 crate::cleaner::clean_temporary_files();
@@ -247,7 +303,7 @@ impl NativeRunner for SystemRunner {
             }
             NativeOp::DiskCleanup => {
                 let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
-                run(&system32("cleanmgr.exe"), &["/d", &drive, "/VERYLOWDISK"], cancel, LONG, |_| {})?;
+                crate::process::disk_cleanup(&drive, cancel, LONG)?;
                 let arguments = ["/online", "/Cleanup-Image", "/StartComponentCleanup", "/ResetBase"];
                 run_ok(&system32("Dism.exe"), &arguments, cancel, LONG).map(drop)
             }
@@ -363,6 +419,39 @@ impl NativeRunner for SystemRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edge_marker_is_temporary_even_when_uninstall_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Edge");
+        let marker = directory.join("MicrosoftEdge.exe");
+        let result = with_edge_marker(&marker, || {
+            assert!(marker.is_file());
+            Err(EngineError::Cancelled)
+        });
+        assert!(matches!(result, Err(EngineError::Cancelled)));
+        assert!(!directory.exists());
+
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(&marker, b"existing").unwrap();
+        with_edge_marker(&marker, || Ok(())).unwrap();
+        assert_eq!(std::fs::read(&marker).unwrap(), b"existing");
+    }
+
+    #[test]
+    fn directory_cleanup_keeps_new_files() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("blocked");
+        std::fs::create_dir(&directory).unwrap();
+        let file = directory.join("user.txt");
+        std::fs::write(&file, b"keep").unwrap();
+        remove_empty_directory(&directory).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"keep");
+        std::fs::remove_file(file).unwrap();
+        remove_empty_directory(&directory).unwrap();
+        remove_empty_directory(&directory).unwrap();
+        assert!(!directory.exists());
+    }
 
     #[test]
     fn the_profile_starts_with_its_marker_and_downloads_nothing() {

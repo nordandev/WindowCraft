@@ -22,6 +22,7 @@ use windows::core::{PCWSTR, PWSTR, w};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessEntry {
     pub pid: u32,
+    pub parent_pid: u32,
     pub name: String,
 }
 
@@ -36,7 +37,11 @@ pub fn processes() -> Result<Vec<ProcessEntry>> {
     // SAFETY: `entry` has dwSize set and the snapshot handle is live.
     let mut more = unsafe { Process32FirstW(snapshot.raw(), &mut entry) }.is_ok();
     while more {
-        found.push(ProcessEntry { pid: entry.th32ProcessID, name: from_wide(&entry.szExeFile) });
+        found.push(ProcessEntry {
+            pid: entry.th32ProcessID,
+            parent_pid: entry.th32ParentProcessID,
+            name: from_wide(&entry.szExeFile),
+        });
         // SAFETY: As above.
         more = unsafe { Process32NextW(snapshot.raw(), &mut entry) }.is_ok();
     }
@@ -84,8 +89,13 @@ fn same_folder(left: &Path, right: &Path) -> bool {
     normal(left) == normal(right)
 }
 
-/// Ends every process, in any session, whose executable sits directly in
-/// `folder`, other than this one, and waits up to `timeout` for each to exit
+fn calling_cli(processes: &[ProcessEntry], own_pid: u32) -> Option<u32> {
+    let parent = processes.iter().find(|p| p.pid == own_pid)?.parent_pid;
+    processes.iter().find(|p| p.pid == parent && p.name.eq_ignore_ascii_case("windowcraft-cli.exe")).map(|p| p.pid)
+}
+
+/// Ends processes in this folder except this process and its waiting CLI
+/// parent. Waits up to `timeout` for the processes to exit
 /// so its files can be deleted. The uninstaller runs this as SYSTEM before
 /// it removes files, because a window in the user's session cannot be asked
 /// to close from there. Returns how many processes were ended.
@@ -93,8 +103,10 @@ pub fn close_processes_in(folder: &Path, timeout: Duration) -> Result<usize> {
     let own_pid = std::process::id();
     let deadline = Instant::now() + timeout;
     let mut ended = Vec::new();
-    for process in processes()? {
-        if process.pid == own_pid || process.pid == 0 {
+    let processes = processes()?;
+    let caller = calling_cli(&processes, own_pid);
+    for process in processes {
+        if process.pid == own_pid || process.pid == 0 || Some(process.pid) == caller {
             continue;
         }
         let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE;
@@ -275,6 +287,19 @@ mod tests {
         if std::env::var_os("WINDOWCRAFT_SLEEPING_CHILD").is_some() {
             std::thread::sleep(Duration::from_secs(60));
         }
+    }
+
+    #[test]
+    fn close_running_spares_only_the_calling_cli() {
+        let mut processes = [
+            ProcessEntry { pid: 5, parent_pid: 3, name: "windowcraft.exe".into() },
+            ProcessEntry { pid: 2, parent_pid: 1, name: "windowcraft-cli.exe".into() },
+            ProcessEntry { pid: 3, parent_pid: 1, name: "WindowCraft-CLI.exe".into() },
+        ];
+        assert_eq!(calling_cli(&processes, 5), Some(3));
+        processes[2].name = "windowcraft.exe".into();
+        assert_eq!(calling_cli(&processes, 5), None);
+        assert_eq!(calling_cli(&processes, 7), None);
     }
 
     #[test]

@@ -132,7 +132,10 @@ pub(super) fn sidebar(app: &App, p: Palette) -> El<'_> {
 
     // ---------- header ----------
     // Scaled down beforehand: resvg shrinks an embedded picture without smoothing.
-    let tile = iced::widget::svg(iced::widget::svg::Handle::from_memory(include_bytes!("../../assets/sidebar-mark.svg").as_slice()))
+    static MARK: std::sync::LazyLock<iced::widget::svg::Handle> = std::sync::LazyLock::new(|| {
+        iced::widget::svg::Handle::from_memory(include_bytes!("../../assets/sidebar-mark.svg").as_slice())
+    });
+    let tile = iced::widget::svg(MARK.clone())
         .width(32)
         .height(32);
     let header: El<'_> = if wide {
@@ -235,7 +238,7 @@ pub(super) fn sidebar(app: &App, p: Palette) -> El<'_> {
         };
         items = items.push(row);
     }
-    let list = container(if on_settings { stack![items] } else { stack![items].push_under(highlight) }).padding(Padding { right: LIST_INSET, ..Padding::ZERO });
+    let list = container(if on_settings { stack![items] } else { stack![items].push_under(highlight).clip(true) }).padding(Padding { right: LIST_INSET, ..Padding::ZERO });
 
     // ---------- footer ----------
     // Light or dark only; following Windows stays a choice on the Settings page.
@@ -341,7 +344,7 @@ fn page_row<'a>(app: &'a App, p: Palette, page: Page, label: String, label_alpha
                 border: Border { radius: 3.0.into(), ..Border::default() },
                 ..container::Style::default()
             });
-            Stack::new()
+            Stack::new().clip(true)
                 .push(container(icon).width(20).height(20).center(20))
                 .push(container(dot).width(20).height(20).align_x(Alignment::End).align_y(Alignment::Start))
                 .into()

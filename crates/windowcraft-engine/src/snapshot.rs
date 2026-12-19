@@ -56,6 +56,9 @@ pub enum Change {
         /// other native step and for feature steps written by 0.1.0.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         feature: Option<FeatureStep>,
+        /// A block rule created this directory. Older records preserve it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        created_directory: Option<String>,
     },
 }
 
@@ -70,7 +73,7 @@ pub struct FeatureStep {
 impl Change {
     /// A native step that a rollback cannot undo by itself.
     pub fn native(description: impl Into<String>) -> Self {
-        Self::Native { description: description.into(), feature: None }
+        Self::Native { description: description.into(), feature: None, created_directory: None }
     }
 
     pub fn target(&self) -> String {
@@ -477,6 +480,7 @@ mod tests {
     fn native_change_with_feature_roundtrips_through_json() {
         let original = Change::Native {
             description: "Enable Windows feature NetFx3".into(),
+            created_directory: None,
             feature: Some(FeatureStep {
                 name: "NetFx3".into(),
                 was_on: false,
@@ -496,6 +500,7 @@ mod tests {
             Change::Native {
                 description: "Enable Windows feature NetFx3".into(),
                 feature: None,
+                created_directory: None,
             }
         );
     }

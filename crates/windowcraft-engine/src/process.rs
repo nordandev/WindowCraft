@@ -91,7 +91,19 @@ pub fn run_with_env(
     env: &[(&str, &str)],
     cancel: &CancelToken,
     timeout: Duration,
+    on_line: impl FnMut(&str),
+) -> Result<Output> {
+    run_child(program, args, env, cancel, timeout, on_line, |_| {})
+}
+
+fn run_child(
+    program: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+    cancel: &CancelToken,
+    timeout: Duration,
     mut on_line: impl FnMut(&str),
+    mut on_wait: impl FnMut(u32),
 ) -> Result<Output> {
     let name = program.file_name().map_or_else(|| program.display().to_string(), |n| n.to_string_lossy().into_owned());
     let child = Command::new(program)
@@ -141,13 +153,112 @@ pub fn run_with_env(
                 detail: format!("timed out after {} seconds", timeout.as_secs()),
             });
         }
+        on_wait(child.0.id());
         std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+#[derive(Default)]
+struct CleanupDialog {
+    direct_ui: bool,
+    link: bool,
+    progress: bool,
+    buttons: usize,
+    button_id: i32,
+}
+
+impl CleanupDialog {
+    fn observe(&mut self, class: &[u16], id: i32) {
+        if class.iter().copied().eq("Button".encode_utf16()) {
+            self.buttons += 1;
+            self.button_id = id;
+        } else if class.iter().copied().eq("SysLink".encode_utf16()) {
+            self.link = true;
+        } else if class.iter().copied().eq("DirectUIHWND".encode_utf16()) {
+            self.direct_ui = true;
+        } else if class.iter().copied().eq("msctls_progress32".encode_utf16()) {
+            self.progress = true;
+        }
+    }
+
+    fn is_report(&self) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::IDOK;
+        self.link && !self.progress && self.buttons == 1
+            && (self.button_id == IDOK.0 || (self.direct_ui && self.button_id == 0))
+    }
+}
+
+/// /VERYLOWDISK can leave its final space report open indefinitely. Only
+/// acknowledge the dialog with a link and a single OK button in our child.
+pub(crate) fn disk_cleanup(drive: &str, cancel: &CancelToken, timeout: Duration) -> Result<()> {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::Controls::TDM_CLICK_BUTTON;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumChildWindows, EnumWindows, GetClassNameW, GetDlgCtrlID, GetWindowThreadProcessId,
+        IDOK, IsWindowVisible, PostMessageW, WM_COMMAND,
+    };
+    use windows::core::{BOOL, w};
+
+    unsafe extern "system" fn check_control(control: HWND, data: LPARAM) -> BOOL {
+        let mut class = [0u16; 32];
+        // SAFETY: EnumChildWindows runs synchronously. Its caller lends the
+        // dialog to this callback for the duration of the enumeration.
+        unsafe {
+            if IsWindowVisible(control).as_bool() {
+                let len = GetClassNameW(control, &mut class);
+                let dialog = &mut *(data.0 as *mut CleanupDialog);
+                dialog.observe(&class[..len as usize], GetDlgCtrlID(control));
+            }
+        }
+        BOOL::from(true)
+    }
+
+    unsafe extern "system" fn check_window(window: HWND, pid: LPARAM) -> BOOL {
+        let mut owner = 0;
+        let mut class = [0u16; 32];
+        // SAFETY: EnumWindows supplied the handle. The output buffers and
+        // dialog outlive enumeration. Neither posted message carries a pointer.
+        unsafe {
+            GetWindowThreadProcessId(window, Some(&mut owner));
+            if owner != pid.0 as u32 || !IsWindowVisible(window).as_bool() {
+                return BOOL::from(true);
+            }
+            let len = GetClassNameW(window, &mut class);
+            if &class[..len as usize] != w!("#32770").as_wide() {
+                return BOOL::from(true);
+            }
+            let mut dialog = CleanupDialog::default();
+            let _ = EnumChildWindows(Some(window), Some(check_control), LPARAM(&raw mut dialog as isize));
+            if dialog.is_report() {
+                // TaskDialog nests the button under DirectUIHWND with control
+                // ID zero. Address the dialog's logical OK button instead.
+                let message = if dialog.direct_ui { TDM_CLICK_BUTTON.0 as u32 } else { WM_COMMAND };
+                let _ = PostMessageW(Some(window), message, WPARAM(IDOK.0 as usize), LPARAM(0));
+                return BOOL::from(false);
+            }
+        }
+        BOOL::from(true)
+    }
+
+    let program = crate::win::system32("cleanmgr.exe");
+    let mut last_check = Instant::now();
+    let output = run_child(&program, &["/d", drive, "/VERYLOWDISK"], &[], cancel, timeout, |_| {}, |pid| {
+        if last_check.elapsed() >= Duration::from_secs(1) {
+            last_check = Instant::now();
+            // SAFETY: The callback receives only the ID of the running child.
+            let _ = unsafe { EnumWindows(Some(check_window), LPARAM(pid as isize)) };
+        }
+    })?;
+    check_exit(&program, output).map(drop)
 }
 
 /// Runs a program and treats any non-zero exit as failure.
 pub fn run_ok(program: &Path, args: &[&str], cancel: &CancelToken, timeout: Duration) -> Result<String> {
     let output = run(program, args, cancel, timeout, |_| {})?;
+    check_exit(program, output)
+}
+
+fn check_exit(program: &Path, output: Output) -> Result<String> {
     if output.code != 0 {
         return Err(EngineError::Process {
             program: program.display().to_string(),
@@ -162,6 +273,26 @@ pub fn run_ok(program: &Path, args: &[&str], cancel: &CancelToken, timeout: Dura
 mod tests {
     use super::*;
     use crate::win::system32;
+
+    #[test]
+    fn cleanup_accepts_only_the_completion_report() {
+        let mut dialog = CleanupDialog::default();
+        dialog.observe(&"Button".encode_utf16().collect::<Vec<_>>(), 0);
+        dialog.observe(&"SysLink".encode_utf16().collect::<Vec<_>>(), 0);
+        assert!(!dialog.is_report());
+        dialog.observe(&"DirectUIHWND".encode_utf16().collect::<Vec<_>>(), 0);
+        assert!(dialog.is_report());
+        dialog.observe(&"Button".encode_utf16().collect::<Vec<_>>(), 2);
+        assert!(!dialog.is_report());
+
+        let mut classic = CleanupDialog::default();
+        classic.observe(&"Button".encode_utf16().collect::<Vec<_>>(), 1);
+        assert!(!classic.is_report());
+        classic.observe(&"SysLink".encode_utf16().collect::<Vec<_>>(), 0);
+        assert!(classic.is_report());
+        classic.observe(&"msctls_progress32".encode_utf16().collect::<Vec<_>>(), 1006);
+        assert!(!classic.is_report());
+    }
 
     #[test]
     fn captures_output_and_exit_code() {

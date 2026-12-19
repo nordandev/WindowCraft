@@ -2,7 +2,7 @@
   {
     "id": "default",
     "name": "Default",
-    "description": "Removes update policies managed by WindowCraft, restores BITS and wuauserv to Manual and UsoSvc to Automatic, and re-enables update scheduled tasks.",
+    "description": "Removes update policies managed by WindowCraft, restores the update services, and re-enables update scheduled tasks.",
     "registry": [
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "ExcludeWUDriversInQualityUpdate", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "DeferFeatureUpdates", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
@@ -22,7 +22,7 @@
     "services": [
       { "name": "BITS", "startup": "Manual", "original": "Manual", "optional": false },
       { "name": "wuauserv", "startup": "Manual", "original": "Manual", "optional": false },
-      { "name": "UsoSvc", "startup": "Automatic", "original": "Automatic", "optional": false }
+      { "name": "UsoSvc", "startup": "AutomaticDelayedStart", "original": "Automatic", "optional": false }
     ],
     "task_folders": [
       { "path": "\\Microsoft\\Windows\\InstallService", "enabled": true },
@@ -56,7 +56,7 @@
     "services": [
       { "name": "BITS", "startup": "Manual", "original": "Manual", "optional": false },
       { "name": "wuauserv", "startup": "Manual", "original": "Manual", "optional": false },
-      { "name": "UsoSvc", "startup": "Automatic", "original": "Automatic", "optional": false }
+      { "name": "UsoSvc", "startup": "AutomaticDelayedStart", "original": "Automatic", "optional": false }
     ],
     "task_folders": [
       { "path": "\\Microsoft\\Windows\\InstallService", "enabled": true },
@@ -86,7 +86,7 @@
     "services": [
       { "name": "BITS", "startup": "Manual", "original": "Manual", "optional": false },
       { "name": "wuauserv", "startup": "Manual", "original": "Manual", "optional": false },
-      { "name": "UsoSvc", "startup": "Automatic", "original": "Automatic", "optional": false }
+      { "name": "UsoSvc", "startup": "AutomaticDelayedStart", "original": "Automatic", "optional": false }
     ],
     "task_folders": [
       { "path": "\\Microsoft\\Windows\\InstallService", "enabled": true },

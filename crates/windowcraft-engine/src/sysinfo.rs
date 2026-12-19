@@ -124,17 +124,16 @@ pub fn is_elevated() -> bool {
 }
 
 /// Starts a new elevated instance. The UAC prompt belongs to the user.
-pub fn relaunch_elevated(arguments: &str) -> Result<()> {
+pub fn relaunch_elevated() -> Result<()> {
     let executable = std::env::current_exe().map_err(|e| EngineError::io("current executable", e))?;
     let file = wide(&executable);
-    let parameters = wide(arguments);
     // SAFETY: All strings are null-terminated and outlive the call.
     let result = unsafe {
         ShellExecuteW(
             None,
             w!("runas"),
             PCWSTR(file.as_ptr()),
-            PCWSTR(parameters.as_ptr()),
+            PCWSTR::null(),
             PCWSTR::null(),
             SW_SHOWNORMAL,
         )

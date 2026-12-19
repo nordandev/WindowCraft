@@ -13,7 +13,7 @@ use iced::advanced::widget::{Tree, Widget, tree};
 use iced::advanced::{Clipboard, Renderer as _, Shell};
 use iced::mouse::{self, Cursor};
 use iced::{
-    Border, Color, Element, Event, Length, Point, Rectangle, Renderer, Shadow, Size, Theme, Vector,
+    Border, Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme,
     window,
 };
 use std::time::{Duration, Instant};
@@ -214,11 +214,7 @@ pub(crate) fn draw_at(
                 radius: (KNOB_DIAMETER / 2.0).into(),
                 ..Border::default()
             },
-            shadow: Shadow {
-                color: Color::from_rgba(0.0, 0.0, 0.0, 0.25),
-                offset: Vector::new(0.0, 1.0),
-                blur_radius: 2.0,
-            },
+            shadow: crate::ui::shadow(0.25, 1.0, 2.0),
             snap: !moving,
         },
         Color::WHITE,

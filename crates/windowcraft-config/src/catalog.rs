@@ -128,9 +128,15 @@ impl Catalog {
 
     /// Application categories in display order.
     pub fn app_categories(&self) -> Vec<&str> {
-        let mut categories: Vec<&str> = self.apps.iter().map(|app| app.category.as_str()).collect();
-        categories.sort_unstable_by_key(|category| sort_key(category));
-        categories.dedup();
+        // Only a handful of categories need a localized sort key.
+        let mut categories = Vec::new();
+        for app in &self.apps {
+            let category = app.category.as_str();
+            if !categories.contains(&category) {
+                categories.push(category);
+            }
+        }
+        categories.sort_by_cached_key(|category| sort_key(category));
         categories
     }
 

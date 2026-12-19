@@ -155,7 +155,7 @@ Uninstalls the Widgets runtime and Windows Web Experience packages for all users
 
 Changes: Stops `*Widget*` processes, removes `Microsoft.WidgetsPlatformRuntime` and `MicrosoftWindows.Client.WebExperience` AppX packages for all users, and restarts `explorer.exe`.
 
-Undo: Use Time Machine or X-Ray Inspector. Both run `winget install 9MSSGKG348SP`.
+Undo: Time Machine and X-Ray Inspector reinstall Windows Web Experience for the current user with `winget install 9MSSGKG348SP`. This leaves the session partly rolled back. It does not restore the Widgets runtime or provision the packages for new accounts.
 
 Note: Requires administrator rights.
 
@@ -269,7 +269,7 @@ Note: Requires administrator rights.
 
 ### Run Disk Cleanup and component store reset
 
-Runs automated Disk Cleanup on the system drive and removes superseded component versions from the WinSxS store using DISM.
+Runs Disk Cleanup on the system drive and closes its final space report automatically. DISM then removes superseded component versions from the WinSxS store.
 
 Changes: Runs `cleanmgr.exe /d %SystemDrive% /VERYLOWDISK` and `Dism.exe /online /Cleanup-Image /StartComponentCleanup /ResetBase`.
 
@@ -363,9 +363,9 @@ Note: Requires administrator rights.
 
 ### Remove Microsoft Edge
 
-Uninstalls Microsoft Edge for all users and deletes its profile data (bookmarks, history, and saved passwords) for good. Queue this only if you already have another browser and do not need anything saved in Edge. WindowCraft places a zero-byte marker file in the old Edge folder so the official Edge installer permits system-level removal, then runs its uninstaller.
+Asks the Edge installer to remove the browser for all users and delete its profile data (bookmarks, history, and saved passwords) for good. Queue this only if you already have another browser and do not need anything saved in Edge. WindowCraft reports an error if the browser executable remains after setup exits.
 
-Changes: Writes `%SystemRoot%\SystemApps\Microsoft.MicrosoftEdge_8wekyb3d8bbwe\MicrosoftEdge.exe` and runs Edge `setup.exe --uninstall --system-level --force-uninstall --delete-profile`.
+Changes: Runs Edge `setup.exe --uninstall --system-level --force-uninstall --delete-profile`. WindowCraft creates a temporary marker at `%SystemRoot%\SystemApps\Microsoft.MicrosoftEdge_8wekyb3d8bbwe\MicrosoftEdge.exe` if the file is absent. It removes its own marker when setup exits.
 
 Undo: Rolling back the session in Time Machine runs `winget install Microsoft.Edge` and leaves the session partly rolled back. That brings back the browser only; deleted profile data cannot be restored. X-Ray Inspector shows no undo button for this tweak.
 
@@ -387,7 +387,7 @@ Uninstalls OneDrive, disables `OneSyncSvc`, cleans up leftover OneDrive app fold
 
 Changes: Service `OneSyncSvc` (Disabled, skipped if absent), runs `OneDriveSetup.exe /uninstall`, stops `FileCoAuth` and `explorer`, deletes `%LOCALAPPDATA%\Microsoft\OneDrive` and `%ProgramData%\Microsoft OneDrive`, removes `HKCU\Environment\OneDrive` if your `OneDrive` folder was empty, and restarts `explorer.exe`.
 
-Undo: Use Time Machine or X-Ray Inspector. Both restore `OneSyncSvc` startup and run `winget install Microsoft.OneDrive`.
+Undo: Time Machine and X-Ray Inspector restore `OneSyncSvc` startup and the user's original OneDrive sign-in command, then run `winget install Microsoft.OneDrive`.
 
 Note: Requires administrator rights.
 
@@ -427,9 +427,11 @@ Undo: Use Time Machine or X-Ray Inspector. Both restore `1`.
 
 ### Remove Windows AI components and policies
 
-Applies Windows AI policies to turn off Recall snapshots, Click to Do, Paint AI, Copilot, and Notepad AI, disables `WSAIFabricSvc`, removes built-in Copilot and CoreAI packages, and disables Recall.
+Turns off Recall snapshots, Click to Do, Paint AI, Copilot and Notepad AI through policy settings. WindowCraft also disables `WSAIFabricSvc` and Recall and asks Windows to remove the AI packages.
 
-Changes: Under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI`, sets `DisableAIDataAnalysis = 1`, `DisableClickToDo = 1`, `DisableCocreator = 1`, `DisableGenerativeFill = 1`, and `DisableImageCreator = 1`. Sets `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot\TurnOffWindowsCopilot = 1` and `HKLM\SOFTWARE\Policies\WindowsNotepad\DisableAIFeatures = 1`. Sets service `WSAIFabricSvc` to Disabled (skipped if absent), adds an entry for `MicrosoftWindows.Client.CoreAI` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\EndOfLife`, removes `*Copilot*`, `Microsoft.MicrosoftOfficeHub`, and `MicrosoftWindows.Client.CoreAI` for all users, and disables the `Recall` optional feature.
+Some builds of Windows protect `MicrosoftWindows.Client.CoreAI` from removal. If it stays installed, WindowCraft reports which package remains. The policy and service changes still take effect.
+
+Changes: Under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI`, sets `DisableAIDataAnalysis = 1`, `DisableClickToDo = 1`, `DisableCocreator = 1`, `DisableGenerativeFill = 1`, and `DisableImageCreator = 1`. Sets `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot\TurnOffWindowsCopilot = 1` and `HKLM\SOFTWARE\Policies\WindowsNotepad\DisableAIFeatures = 1`. Sets service `WSAIFabricSvc` to Disabled (skipped if absent), adds an entry for `MicrosoftWindows.Client.CoreAI` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\EndOfLife`, requests removal of `*Copilot*`, `Microsoft.MicrosoftOfficeHub` and `MicrosoftWindows.Client.CoreAI` for all users, and disables the `Recall` optional feature.
 
 Undo: Not reversible automatically. Rolling back the session in Time Machine removes the 7 policy values and restores `WSAIFabricSvc`, then leaves the session partly rolled back. It does not restore removed packages, the `EndOfLife` key, or `Recall`. X-Ray Inspector shows no undo button for this tweak.
 
@@ -441,7 +443,7 @@ Stops Windows from installing Razer software automatically when you connect Raze
 
 Changes: `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching\SearchOrderConfig = 0`, `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Device Installer\DisableCoInstallers = 1`, empties `%SystemRoot%\Installer\Razer`, and denies Write permission for Everyone (`S-1-1-0`) on that folder.
 
-Undo: Use Time Machine or X-Ray Inspector. Both restore both registry values and remove the deny rule for `S-1-1-0` on `%SystemRoot%\Installer\Razer`.
+Undo: Time Machine and X-Ray Inspector restore the two registry values and remove the deny rule. WindowCraft removes the folder only if it created it and the folder is still empty.
 
 Note: Requires administrator rights. Deleted files inside `%SystemRoot%\Installer\Razer` are not restored. Turning off `SearchOrderConfig` and `DisableCoInstallers` disables automatic Windows driver searching and device co-installers for all newly connected hardware, including non-Razer devices.
 
@@ -451,7 +453,7 @@ Ends `logi_download_assistant`, empties its folder, and blocks writes to that fo
 
 Changes: Stops `logi_download_assistant`, empties `%ProgramW6432%\LogiDownloadAssistant`, and denies Write permission for Everyone (`S-1-1-0`) on that folder.
 
-Undo: Use Time Machine or X-Ray Inspector. Both remove the deny rule for `S-1-1-0` on `%ProgramW6432%\LogiDownloadAssistant`.
+Undo: Time Machine and X-Ray Inspector remove the deny rule. WindowCraft removes the folder only if it created it and the folder is still empty.
 
 Note: Requires administrator rights. Deleted files inside `%ProgramW6432%\LogiDownloadAssistant` are not restored.
 

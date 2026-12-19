@@ -56,12 +56,6 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub fn view(app: &App) -> El<'_> {
     let p = app.palette();
     crate::press::set_ring_color(p.accent);
-    // The intro is the whole window while it plays. Nothing is drawn under it:
-    // dialogs keep layers of their own that tiny-skia would put on top, and
-    // the page gets its entrance once the intro is over.
-    if app.intro {
-        return crate::intro::intro(p, Message::IntroDone).into();
-    }
     let drawer_width = app.timeline.channels[DRAWER].value().max(0.0) as f32;
 
     // Only the stage and drawer paint opaque surfaces. The sidebar stays

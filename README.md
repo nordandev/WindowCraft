@@ -19,7 +19,7 @@
 <p align="center">
   <a href="https://windowcraft.dev"><b>windowcraft.dev</b></a> ·
   <a href="https://github.com/nordandev/WindowCraft/releases/latest">Download</a> ·
-  <a href="docs/RELEASE-NOTES-2.2.1.md">Release notes</a> ·
+  <a href="docs/RELEASE-NOTES-2.2.2.md">Release notes</a> ·
   <a href="#what-it-does">What it does</a> ·
   <a href="#install">Install</a> ·
   <a href="#privacy">Privacy</a> ·
@@ -64,12 +64,12 @@ WindowCraft has nine pages in one window, plus `windowcraft-cli.exe` for automat
 | Applications | 239 apps across 10 categories through WinGet or Chocolatey |
 | Tweaks &amp; Privacy | 76 tweaks, 34 removable AppX packages and the presets Minimal (6), Standard (14) and Advanced (22) |
 | System Config &amp; Fixes | 33 optional features and one-click repairs, Control Panel applets, a PowerShell profile and OpenSSH Server |
-| Windows Updates | Default, Security (recommended) and Disabled update modes |
+| Windows Updates | Default, Security / Recommended, Stay on this Windows version and Disable ALL Updates |
 | ISO Studio | Offline image builder (Lite, Core, Custom), Microsoft download, updates, recipes, native ISO writer and USB export |
 | Time Machine | Every session with its changes, rollback of a session or of one change, drift detection |
 | System &amp; Gaming Inspector | MSI interrupt mode, display timers, autoruns, a cache cleaner and a DNS benchmark over UDP, TCP and DoH |
 | Extensions | Optional extensions from the WindowCraftExtensions repository (a metadata stripper, a file converter and a YouTube downloader), none installed by default |
-| Settings | Eight interface languages, the theme, an optional scheduled drift check, support and website links |
+| Settings | Eight interface languages, the theme, an optional scheduled drift check, the first-start questions and page tips, WindowCraft update checks, support and website links |
 
 <table>
   <tr>
@@ -93,7 +93,7 @@ WindowCraft has nine pages in one window, plus `windowcraft-cli.exe` for automat
     <td width="50%" valign="top">
       <img src="docs/screenshots/settings.png" alt="The Settings page with language, theme, the automatic drift check and the About group" width="100%">
       <br>
-      <sub>Settings: language, theme, the drift check and the support address.</sub>
+      <sub>Settings: language, theme, the drift check and WindowCraft update checks.</sub>
     </td>
   </tr>
   <tr>
@@ -107,7 +107,7 @@ WindowCraft has nine pages in one window, plus `windowcraft-cli.exe` for automat
 
 ## Install
 
-The current release is 2.2.1 on Windows 11 (build 22000 or later). Downloads are on the [Releases page](https://github.com/nordandev/WindowCraft/releases/latest), and [docs/RELEASE-NOTES-2.2.1.md](docs/RELEASE-NOTES-2.2.1.md) lists what changed.
+WindowCraft runs on Windows 11 (build 22000 or later). The newest published build is on the [Releases page](https://github.com/nordandev/WindowCraft/releases/latest). The source in this repository is version 2.2.2, and [docs/RELEASE-NOTES-2.2.2.md](docs/RELEASE-NOTES-2.2.2.md) lists what changed in it.
 
 | File | Use it when |
 | :--- | :--- |
@@ -120,7 +120,7 @@ Checksums are in `SHA256SUMS.txt`. The builds are not code-signed, so SmartScree
 An administrator can preset the interface language for every user with `WCLANGUAGE` (`en`, `pl`, `de`, `fr`, `es`, `it`, `pt-BR` or `uk`). A user's own choice in the app wins.
 
 ```powershell
-msiexec /i WindowCraft-2.2.1-x64.msi WCLANGUAGE=pl /qn
+msiexec /i WindowCraft-2.2.2-x64.msi WCLANGUAGE=pl /qn
 ```
 
 ## Privacy

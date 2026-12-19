@@ -1,6 +1,18 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 2.2.2 - 2026-12-19
+
+WindowCraft opens without the logo animation. The switch is gone from Settings. The first-start questions and page tips are still available.
+
+- Pages reuse icons. The Applications page sorts only distinct category names, and Time Machine avoids a duplicate check at startup.
+- Disk Cleanup can finish unattended. Package names and other labels stay readable without Cascadia Mono.
+- Undo cleans up empty folders created for the Razer and Logitech blocks. OneDrive rollback restores its startup entry.
+- WindowCraft reports incomplete Edge and AI removal, partial Widgets rollback and the correct off state for New Outlook.
+- Windows Update modes preserve delayed service startup. The CLI no longer closes its own caller during `--close-running`.
+
+See the [2.2.2 release notes](docs/RELEASE-NOTES-2.2.2.md) for details.
+
 ## 2.2.1 - 2026-12-13
 
 Time Machine lets you close the Configuration Drift banner, the Active control on Windows Updates matches the Apply buttons, the warning icon is redrawn, and grouped card dividers are inset evenly on both sides. Details are in `docs/RELEASE-NOTES-2.2.1.md`.

@@ -65,8 +65,6 @@ pub struct Settings {
     pub update_notified: String,
     /// The version Install mode last started the setup for by itself.
     pub update_attempted: String,
-    /// Play the intro when the window opens, under the `intro` key.
-    pub intro: bool,
     /// The sidebar is folded to its rail of icons, under `sidebar.collapsed`.
     pub sidebar_collapsed: bool,
 }
@@ -116,7 +114,6 @@ impl Default for Settings {
             update_last_run: 0,
             update_notified: String::new(),
             update_attempted: String::new(),
-            intro: true,
             sidebar_collapsed: false,
         }
     }
@@ -182,7 +179,6 @@ impl Settings {
             update_last_run: value["app_update"]["last_run"].as_u64().unwrap_or(0),
             update_notified: value["app_update"]["notified"].as_str().unwrap_or_default().to_owned(),
             update_attempted: value["app_update"]["attempted"].as_str().unwrap_or_default().to_owned(),
-            intro: value["intro"].as_bool().unwrap_or(true),
             sidebar_collapsed: value["sidebar"]["collapsed"].as_bool().unwrap_or(false),
         }
     }
@@ -193,7 +189,9 @@ impl Settings {
         value["drift_check"] = json!({ "interval_days": self.interval.days(), "after_updates": self.after_updates });
         value["drift_check_state"] = json!({ "last_run": self.last_check, "build": self.last_build, "dismissed": self.drift_dismissed });
         value["onboarding"] = self.onboarding.to_value();
-        value["intro"] = json!(self.intro);
+        if let Some(keys) = value.as_object_mut() {
+            keys.remove("intro");
+        }
         value["sidebar"] = json!({ "collapsed": self.sidebar_collapsed });
         value["app_update"] = json!({
             "mode": self.update_mode.tag(),
@@ -313,30 +311,23 @@ mod tests {
             update_last_run: 1_700_000_100,
             update_notified: "1.7.0".into(),
             update_attempted: "1.7.0".into(),
-            intro: false,
             sidebar_collapsed: true,
         };
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
         use_test_file(Some(file.clone()));
         // PowerShell 5.1 writes UTF-8 with a byte order mark.
-        std::fs::write(&file, "\u{FEFF}{\"language\":\"pl\",\"future\":{\"x\":1}}").unwrap();
+        std::fs::write(&file, "\u{FEFF}{\"language\":\"pl\",\"intro\":false,\"future\":{\"x\":1}}").unwrap();
         save(&settings).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         let value: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["language"], "pl");
         assert_eq!(value["future"]["x"], 1);
+        assert!(value.get("intro").is_none());
         assert_eq!(Settings::parse(&text), settings);
         assert_eq!(load(), settings);
         assert!(!file.with_extension("json.bad").exists());
         use_test_file(None);
-    }
-
-    #[test]
-    fn the_intro_plays_until_the_user_turns_it_off() {
-        assert!(Settings::default().intro);
-        assert!(Settings::parse(r#"{"appearance":"dark"}"#).intro, "settings from before the intro keep it on");
-        assert!(!Settings::parse(r#"{"intro":false}"#).intro);
     }
 
     #[test]

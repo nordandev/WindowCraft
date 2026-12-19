@@ -177,6 +177,60 @@ fn a_rollback_names_what_it_cannot_restore() {
 }
 
 #[test]
+fn protected_coreai_reports_partial_application_and_keeps_policy_undo() {
+    let rig = rig("protected-coreai");
+    let ai = tweak(&rig, "windows-ai");
+    let package = "MicrosoftWindows.Client.CoreAI";
+    rig.native.installed_appx.lock().unwrap().push(package.to_owned());
+    let report = rig.engine.run("AI", &[(ai, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
+    assert!(report.applied.is_empty());
+    assert_eq!(report.failed.len(), 1);
+    assert!(report.failed[0].1.contains(package));
+    assert!(matches!(rig.engine.detect(ai).unwrap(), Detection::Partial { .. }));
+    assert_eq!(rig.engine.store.session(report.session).unwrap().unwrap().state, SessionState::Committed);
+    rig.native.installed_appx.lock().unwrap().clear();
+    assert_eq!(rig.engine.detect(ai).unwrap(), Detection::Applied);
+    rig.engine.rollback_session(report.session).unwrap();
+    assert_eq!(rig.engine.detect(ai).unwrap(), Detection::NotApplied);
+}
+
+#[test]
+fn widget_reinstall_does_not_count_as_a_full_rollback() {
+    let rig = rig("widget-rollback");
+    let widget = tweak(&rig, "widget");
+    let report = rig.engine.run("widgets", &[(widget, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
+    assert!(report.failed.is_empty());
+    rig.engine.rollback_session(report.session).unwrap();
+    assert_eq!(rig.engine.store.session(report.session).unwrap().unwrap().state, SessionState::PartlyRolledBack);
+    assert!(rig.native.ran.lock().unwrap().contains(&widget.undo[0]));
+}
+
+#[test]
+fn onedrive_undo_restores_the_original_sign_in_command() {
+    let rig = rig("onedrive-undo");
+    let onedrive = tweak(&rig, "remove-one-drive");
+    let run = RegPath::parse(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run").unwrap();
+    let command = RegValue::String(r#""C:\Apps\OneDrive.exe" /background"#.to_owned());
+    rig.sandbox.scope.write(&run, "OneDrive", &command).unwrap();
+    let report = rig.engine.run("OneDrive", &[(onedrive, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
+    assert!(report.failed.is_empty());
+    rig.sandbox.scope.write_opt(&run, "OneDrive", None).unwrap();
+    rig.engine.undo_tweak(onedrive).unwrap();
+    assert_eq!(rig.sandbox.scope.read(&run, "OneDrive").unwrap(), Some(command));
+}
+
+#[test]
+fn a_directory_block_without_registry_rules_keeps_its_undo_session() {
+    let rig = rig("directory-undo");
+    let logi = tweak(&rig, "logi-block");
+    let report = rig.engine.run("Logitech", &[(logi, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
+    assert_eq!(rig.engine.store.applied_state(&logi.id).unwrap().unwrap().undo_session(), report.session);
+    rig.engine.undo_tweak(logi).unwrap();
+    assert!(rig.engine.store.applied_state(&logi.id).unwrap().is_none());
+    assert!(rig.native.ran.lock().unwrap().contains(&logi.undo[0]));
+}
+
+#[test]
 fn a_failing_service_takes_the_update_policy_back_with_it() {
     let rig = rig("updatefault");
     // UsoSvc is missing from nothing here: BITS is present, then a protected
@@ -345,6 +399,31 @@ fn toggles_switch_both_ways_with_catalog_values() {
 
     let ran = rig.native.ran.lock().unwrap();
     assert_eq!(ran.iter().filter(|op| **op == NativeOp::RestartExplorer).count(), 2);
+}
+
+#[test]
+fn turning_a_toggle_off_clears_its_applied_status() {
+    let rig = rig("toggle-off");
+    let cancel = CancelToken::new();
+    for toggle in rig.engine.catalog.tweaks.iter().filter(|t| t.kind == TweakKind::Toggle) {
+        let session = rig.engine.store.begin_session(&toggle.id).unwrap();
+        rig.engine.apply_tweak(session, toggle, &TweakAction::Set(true), &cancel).unwrap();
+        assert_eq!(rig.engine.detect(toggle).unwrap(), Detection::Applied, "{}", toggle.id);
+        rig.engine.apply_tweak(session, toggle, &TweakAction::Set(false), &cancel).unwrap();
+        assert_eq!(rig.engine.detect(toggle).unwrap(), Detection::NotApplied, "{}", toggle.id);
+        rig.engine.rollback_session(session).unwrap();
+    }
+}
+
+#[test]
+fn outlook_defaults_and_mixed_settings_still_show_up() {
+    let rig = rig("outlook-defaults");
+    let outlook = tweak(&rig, "new-outlook");
+    assert_eq!(rig.engine.detect(outlook).unwrap(), Detection::Applied);
+
+    let path = RegPath::parse(r"HKCU\SOFTWARE\Microsoft\Office\16.0\Outlook\Preferences").unwrap();
+    rig.sandbox.scope.write(&path, "UseNewOutlook", &RegValue::DWord(0)).unwrap();
+    assert_eq!(rig.engine.detect(outlook).unwrap(), Detection::Partial { matched: 3, total: 4 });
 }
 
 #[test]

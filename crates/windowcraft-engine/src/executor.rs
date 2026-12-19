@@ -17,6 +17,7 @@ use windowcraft_config::{Catalog, Feature, NativeOp, RegistryEntry, ServiceRule,
 /// Runs non-registry operations. The real implementation lives in `native`;
 /// tests substitute a recorder that can inject failures.
 pub trait NativeRunner: Send + Sync {
+    fn remaining_appx(&self, patterns: &[&str]) -> Result<Option<String>>;
     fn run(&self, op: &NativeOp, cancel: &CancelToken) -> Result<()>;
     fn enable_feature(&self, name: &str, cancel: &CancelToken) -> Result<()>;
     fn disable_feature(&self, name: &str, cancel: &CancelToken) -> Result<()>;
@@ -27,6 +28,7 @@ pub trait NativeRunner: Send + Sync {
 #[cfg(any(test, feature = "testing"))]
 #[derive(Debug, Default)]
 pub struct RecordingRunner {
+    pub installed_appx: Mutex<Vec<String>>,
     pub ran: Mutex<Vec<NativeOp>>,
     pub features: Mutex<Vec<String>>,
     pub disabled_features: Mutex<Vec<String>>,
@@ -40,6 +42,11 @@ pub struct RecordingRunner {
 
 #[cfg(any(test, feature = "testing"))]
 impl NativeRunner for RecordingRunner {
+    fn remaining_appx(&self, patterns: &[&str]) -> Result<Option<String>> {
+        let packages = self.installed_appx.lock().unwrap();
+        Ok(packages.iter().find(|name| patterns.iter().any(|p| crate::win::wildcard_match(p, name))).cloned())
+    }
+
     fn run(&self, op: &NativeOp, _cancel: &CancelToken) -> Result<()> {
         if self.fail_on.lock().is_ok_and(|fail| fail.as_ref() == Some(op)) {
             return Err(EngineError::Process { program: "injected".into(), code: 1, detail: "fault".into() });
@@ -200,6 +207,14 @@ impl Engine {
         if matches!(action, TweakAction::Set(false)) { rule.original } else { rule.startup }
     }
 
+    fn remaining_appx(&self, tweak: &Tweak) -> Result<Option<String>> {
+        let patterns: Vec<_> = tweak.apply.iter().filter_map(|op| match op {
+            NativeOp::RemoveAppx { pattern } => Some(pattern.as_str()),
+            _ => None,
+        }).collect();
+        if patterns.is_empty() { Ok(None) } else { self.native.remaining_appx(&patterns) }
+    }
+
     /// Compares a tweak with the live system.
     pub fn detect(&self, tweak: &Tweak) -> Result<Detection> {
         if !tweak.is_detectable() {
@@ -210,23 +225,33 @@ impl Engine {
         }
 
         let (mut matched, mut total) = (0, 0);
+        // A missing value can mean "on" by default and also be part of the
+        // exact off state written by a multi-value toggle (New Outlook).
+        let mut exact_off = tweak.kind == TweakKind::Toggle && tweak.registry.len() + tweak.services.len() > 1;
         for (entry, target) in tweak.registry.iter().zip(self.registry_targets(&tweak.registry, &TweakAction::Apply)?) {
             total += 1;
             let live = extract_key(self.scope.read(&target.path, &target.name)?, target.key.as_deref());
             let absent = self.absent_value(entry)?;
             let same = same_value(live.as_ref(), target.value.as_ref(), absent.as_ref().map(Option::as_ref));
             matched += usize::from(same);
+            if exact_off {
+                let off = resolve_value(entry, entry.original.as_deref(), self.ram_kb)?;
+                exact_off = same_value(live.as_ref(), off.value.as_ref(), None);
+            }
         }
         for rule in &tweak.services {
             if let Some(info) = self.services.query(&rule.name)? {
                 total += 1;
                 matched += usize::from(info.startup == rule.startup);
+                exact_off &= info.startup == rule.original;
             }
         }
 
         Ok(match matched {
             0 => Detection::NotApplied,
+            n if n == total && self.remaining_appx(tweak)?.is_some() => Detection::Partial { matched, total: total + 1 },
             n if n == total => Detection::Applied,
+            _ if exact_off => Detection::NotApplied,
             n => Detection::Partial { matched: n, total },
         })
     }
@@ -359,7 +384,26 @@ impl Engine {
         }
         let native_ops = self.native_ops(tweak, action);
         for op in &native_ops {
-            changes.push(Change::native(op.describe()));
+            let mut change = Change::native(op.describe());
+            if let NativeOp::BlockDirectory { path } = op
+                && self.scope == RegistryScope::System
+                && let Change::Native { created_directory, .. } = &mut change
+            {
+                let directory = crate::win::expand_env(path);
+                if !std::path::Path::new(&directory).try_exists().map_err(|e| EngineError::io(&directory, e))? {
+                    *created_directory = Some(directory);
+                }
+            }
+            if let NativeOp::RemoveOnedrive = op {
+                // OneDriveSetup removes the user's sign-in command. Winget
+                // reinstalls the program without restoring that preference.
+                let path = RegPath::parse(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run")?;
+                let before = self.scope.read(&path, "OneDrive")?;
+                changes.push(Change::Registry {
+                    path: path.display(), name: "OneDrive".into(), before, after: None, key: None,
+                });
+            }
+            changes.push(change);
         }
 
         // Write-ahead: the undo record is durable before the first mutation.
@@ -377,7 +421,8 @@ impl Engine {
             return Err(error);
         }
 
-        if self.tracks_drift(tweak, action) {
+        let blocks_directory = native_ops.iter().any(|op| matches!(op, NativeOp::BlockDirectory { .. }));
+        if self.tracks_drift(tweak, action) || blocks_directory {
             // Applying twice must not forget what was there before the first
             // time, or undo would restore an already-tweaked value.
             let baseline_session = self.store.applied_state(&tweak.id)?.map_or(session, |state| state.undo_session());
@@ -477,6 +522,7 @@ impl Engine {
             let was_on = self.native.feature_enabled(name).unwrap_or(true);
             changes.push(Change::Native {
                 description: format!("{FEATURE_STEP}{name}"),
+                created_directory: None,
                 feature: Some(FeatureStep { name: name.clone(), was_on }),
             });
         }
@@ -547,6 +593,7 @@ impl Engine {
     ) -> Result<RunReport> {
         let session = self.store.begin_session(label)?;
         let mut report = RunReport { session, ..RunReport::default() };
+        let mut committed = false;
         for (index, (tweak, action)) in items.iter().enumerate() {
             if cancel.is_cancelled() {
                 report.cancelled = true;
@@ -554,7 +601,19 @@ impl Engine {
             }
             progress(index, &tweak.name);
             match self.apply_tweak(session, tweak, action, cancel) {
-                Ok(()) => report.applied.push(tweak.id.clone()),
+                Ok(()) => {
+                    // Keep the applied policies and their undo records even if
+                    // Windows accepted a removal request but kept the package.
+                    committed = true;
+                    let remaining = if *action == TweakAction::Apply { self.remaining_appx(tweak) } else { Ok(None) };
+                    match remaining {
+                        Ok(None) => report.applied.push(tweak.id.clone()),
+                        Ok(Some(name)) => report.failed.push((tweak.id.clone(), format!(
+                            "Windows still lists {name} as installed. Other changes were applied."
+                        ))),
+                        Err(error) => report.failed.push((tweak.id.clone(), format!("Could not verify package removal. {error}"))),
+                    }
+                }
                 Err(EngineError::Cancelled) => {
                     report.cancelled = true;
                     break;
@@ -562,7 +621,7 @@ impl Engine {
                 Err(error) => report.failed.push((tweak.id.clone(), error.to_string())),
             }
         }
-        let state = if report.applied.is_empty() && !report.failed.is_empty() {
+        let state = if !committed && !report.failed.is_empty() {
             SessionState::Failed
         } else {
             SessionState::Committed
@@ -635,6 +694,17 @@ impl Engine {
                 }
             }
             self.run_op(op, &CancelToken::new())?;
+            if let NativeOp::UnblockDirectory { path } = op
+                && self.scope == RegistryScope::System
+            {
+                let directory = crate::win::expand_env(path);
+                if records.iter().any(|record| {
+                    record.owner == owner && matches!(&record.change,
+                        Change::Native { created_directory: Some(created), .. } if created == &directory)
+                }) {
+                    crate::native::remove_empty_directory(std::path::Path::new(&directory))?;
+                }
+            }
         }
         Ok(())
     }
@@ -675,7 +745,10 @@ impl Engine {
             let native = matches!(record.change, Change::Native { .. });
             let kept = if let Some(tweak) = self.catalog.tweak(&record.owner) {
                 let no_undo = native && tweak.undo.is_empty() && !tweak.apply.is_empty();
-                (tweak.irreversible || no_undo).then_some(&tweak.name)
+                // A Store reinstall for one user cannot restore provisioning
+                // or registrations removed from other accounts.
+                let removed_appx = native && tweak.apply.iter().any(|op| matches!(op, NativeOp::RemoveAppx { .. }));
+                (tweak.irreversible || no_undo || removed_appx).then_some(&tweak.name)
             } else if let Some(feature) = self.catalog.feature(&record.owner) {
                 // 0.1.0 recorded feature steps without their earlier state,
                 // so a rollback of those sessions cannot turn the feature off.

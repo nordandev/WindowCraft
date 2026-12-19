@@ -360,7 +360,7 @@ pub fn tabs<'a>(p: Palette, labels: Vec<&'a str>, position: f64, width: f32, sel
             background: Some(p.selected.into()),
             // Inset 2 px inside the frame, so 2 px less rounding keeps the curves parallel.
             border: Border { color: p.border, width: 1.0, radius: (CONTROL_RADIUS - 2.0).into() },
-            shadow: Shadow { color: Color { a: if p.dark { 0.35 } else { 0.08 }, ..Color::BLACK }, offset: Vector::new(0.0, 1.0), blur_radius: 3.0 },
+            shadow: shadow(if p.dark { 0.35 } else { 0.08 }, 1.0, 3.0),
             ..container::Style::default()
         }),
     )
@@ -379,7 +379,7 @@ pub fn tabs<'a>(p: Palette, labels: Vec<&'a str>, position: f64, width: f32, sel
             .on_press(select(index)),
         );
     }
-    container(stack![buttons].push_under(pill))
+    container(stack![buttons].push_under(pill).clip(true))
         .width(total)
         .height(CONTROL_HEIGHT)
         .style(move |_| container::Style {
@@ -492,11 +492,20 @@ pub fn scroll_area<'a>(p: Palette, content: impl Into<El<'a>>) -> El<'a> {
         smooth(body),
         column![fade(p.surface, true), space().height(Length::Fill), fade(p.surface, false)].width(Length::Fill).height(Length::Fill)
     ];
-    column![scrolled.height(Length::Fill), space().height(SCROLL_FOOT)].into()
+    column![scrolled.clip(true).height(Length::Fill), space().height(SCROLL_FOOT)].into()
 }
 
 pub fn floating_shadow() -> Shadow {
-    Shadow { color: Color { a: 0.45, ..Color::BLACK }, offset: Vector::new(0.0, 8.0), blur_radius: 24.0 }
+    shadow(0.45, 8.0, 24.0)
+}
+
+pub(crate) fn shadow(alpha: f32, y: f32, blur_radius: f32) -> Shadow {
+    // Tiny-skia repaints the entire shadow even for a small hover change.
+    // Repeated partial redraws darken the rest of the dialog.
+    if !crate::gpu_renderer() {
+        return Shadow::default();
+    }
+    Shadow { color: Color { a: alpha, ..Color::BLACK }, offset: Vector::new(0.0, y), blur_radius }
 }
 
 pub fn progress<'a>(p: Palette, fraction: f32) -> El<'a> {

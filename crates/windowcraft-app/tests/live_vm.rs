@@ -205,16 +205,17 @@ fn t03_services_apply_and_roll_back() {
         return;
     }
     let engine = engine();
-    let names = ["CscService", "DiagTrack", "MapsBroker", "StorSvc", "SharedAccess"];
+    let names = ["MapsBroker", "CscService", "RemoteRegistry", "RetailDemo", "DiagTrack", "StorSvc", "SharedAccess"];
     let before: Vec<Option<u32>> = names.iter().map(|name| service_start(name)).collect();
     println!("before: {before:?}");
     let session = run(&engine, "VM services", &[(tweak(&engine, "services"), TweakAction::Apply)]);
     let after: Vec<Option<u32>> = names.iter().map(|name| service_start(name)).collect();
     println!("after:  {after:?}");
-    // Disabled 4, Manual 3. CscService (Offline Files) is absent on Home and
-    // optional in the catalog, so it stays absent there.
-    let offline_files = before[0].map(|_| 4);
-    assert_eq!(after, [offline_files, Some(4), Some(3), Some(3), Some(4)]);
+    assert_eq!(after[0], Some(3), "MapsBroker must start manually");
+    for i in 1..4 {
+        assert_eq!(after[i], before[i].map(|_| 4), "{} must be disabled if installed", names[i]);
+    }
+    assert_eq!(&after[4..], &before[4..], "leave telemetry, storage and hotspot services alone");
     engine.rollback_session(session).unwrap();
     let restored: Vec<Option<u32>> = names.iter().map(|name| service_start(name)).collect();
     assert_eq!(restored, before);
@@ -308,6 +309,11 @@ fn t06_update_modes_apply_and_roll_back() {
     assert_eq!(dword(policy, "DeferFeatureUpdatesPeriodInDays"), Some(365));
     assert_eq!(dword(policy, "ExcludeWUDriversInQualityUpdate"), Some(1));
     assert_eq!(engine.current_update_mode().unwrap(), "security");
+    let security_starts = starts();
+    assert!(matches!(security_starts[0], Some(2 | 3)));
+    assert_eq!(&security_starts[1..], &[Some(3), Some(2)]);
+    let uso_path = r"HKLM\SYSTEM\CurrentControlSet\Services\UsoSvc";
+    assert_eq!(dword(uso_path, "DelayedAutoStart"), Some(1));
 
     let disabled = engine.apply_update_mode(&mode("disabled")).unwrap();
     assert_eq!(dword(au, "NoAutoUpdate"), Some(1));
@@ -319,8 +325,9 @@ fn t06_update_modes_apply_and_roll_back() {
 
     engine.rollback_session(disabled).unwrap();
     assert_eq!(engine.current_update_mode().unwrap(), "security", "rollback returns to the earlier mode");
-    assert_eq!(dword(au, "NoAutoUpdate"), before.1);
-    assert_eq!(starts(), before.2);
+    assert_eq!(dword(au, "NoAutoUpdate"), None);
+    assert_eq!(starts(), security_starts, "restore the security mode service settings");
+    assert_eq!(dword(uso_path, "DelayedAutoStart"), Some(1));
 
     engine.rollback_session(security).unwrap();
     let after = (dword(policy, "DeferQualityUpdatesPeriodInDays"), dword(au, "NoAutoUpdate"), starts());
@@ -572,7 +579,7 @@ fn t12_standard_preset_applies_and_rolls_back() {
     let engine = engine();
     let items: Vec<(&Tweak, TweakAction)> =
         engine.catalog.presets.standard.iter().map(|id| (tweak(&engine, id), TweakAction::Apply)).collect();
-    assert_eq!(items.len(), 13);
+    assert_eq!(items.first().unwrap().0.id, "restore-point");
     let watched = [
         (SYSTEM, "PublishUserActivities"),
         (r"HKLM\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization", "DODownloadMode"),
@@ -583,7 +590,7 @@ fn t12_standard_preset_applies_and_rolls_back() {
     let session = run(&engine, "VM Standard preset", &items);
     let applied = read();
     println!("before {before:?} applied {applied:?}");
-    assert_eq!(applied[0], Some(0));
+    assert_eq!(applied, [Some(0), Some(0), Some(1)]);
     assert_eq!(dword(ALLOW_TELEMETRY.0, ALLOW_TELEMETRY.1), Some(0));
     let restore_points = ps("@(Get-ComputerRestorePoint -ErrorAction SilentlyContinue).Count");
     println!("restore points: {restore_points}");
@@ -631,14 +638,57 @@ fn t13_telemetry_rolls_back_every_value() {
     assert_eq!(dword(SETTINGS_STORE, "AllowTelemetry"), store_before, "the Settings store is left alone");
 }
 
-/// Any value as text through PowerShell, `None` when absent. Binary values
-/// come back as their bytes joined with spaces.
-fn value(path: &str, name: &str) -> Option<String> {
-    let text = ps(&format!(
-        "$v = Get-ItemProperty -LiteralPath '{}' -Name '{name}' -ErrorAction SilentlyContinue; if ($null -ne $v) {{ '=' + ((@($v.'{name}') | ForEach-Object {{ \"$_\" }}) -join ' ') }}",
-        registry_path(path)
-    ));
-    text.strip_prefix('=').map(str::to_owned)
+/// Read a whole tweak in one PowerShell process. GetValue also handles the
+/// unnamed value used by the classic context menu, including an empty string.
+fn registry_snapshot(tweak: &Tweak) -> Vec<String> {
+    if tweak.registry.is_empty() {
+        return Vec::new();
+    }
+    let mut script = String::from(r#"
+        $ErrorActionPreference = 'Stop'
+        function Read-Entry($path, $name) {
+            if (!(Test-Path -LiteralPath $path)) { return '-' }
+            $key = Get-Item -LiteralPath $path
+            $v = $key.GetValue($name, $null, 'DoNotExpandEnvironmentNames')
+            if ($null -eq $v) { return '-' }
+            if ($v -is [byte[]]) { $v = [BitConverter]::ToString($v).Replace('-', '') }
+            "$($key.GetValueKind($name))=$v"
+        }
+    "#);
+    for entry in &tweak.registry {
+        let path = registry_path(&entry.path).replace('\'', "''");
+        let name = entry.name.replace('\'', "''");
+        script.push_str(&format!("Read-Entry '{path}' '{name}'\n"));
+    }
+    let values: Vec<_> = ps(&script).lines().map(str::to_owned).collect();
+    assert_eq!(values.len(), tweak.registry.len(), "could not read {}", tweak.id);
+    values
+}
+
+fn check_applied(engine: &Engine, tweak: &Tweak, action: &TweakAction, label: &str, problems: &mut Vec<String>) {
+    use windowcraft_engine::Detection;
+
+    let applied = registry_snapshot(tweak);
+    for (entry, actual) in tweak.registry.iter().zip(applied) {
+        let text = match action {
+            TweakAction::Select(option) => Some(entry.values.as_ref().unwrap()[option].as_str()),
+            TweakAction::Set(false) => entry.original.as_deref(),
+            _ => entry.value.as_deref(),
+        };
+        let target = windowcraft_engine::registry::resolve_value(entry, text, engine.ram_kb).unwrap();
+        let expected = target.value.map_or_else(|| "-".to_owned(), |v| format!("{:?}={}", entry.kind, v.display()));
+        if actual != expected {
+            problems.push(format!("{label}: {}\\{} expected {expected}, got {actual}", entry.path, entry.name));
+        }
+    }
+    let detected = match action {
+        TweakAction::Select(option) => engine.current_option(tweak).unwrap().as_ref() == Some(option),
+        TweakAction::Set(false) => engine.detect(tweak).unwrap() == Detection::NotApplied,
+        _ => !tweak.is_detectable() || engine.detect(tweak).unwrap() == Detection::Applied,
+    };
+    if !detected {
+        problems.push(format!("{label}: detection disagrees with the action"));
+    }
 }
 
 /// Every tweak that can be undone, one at a time: applied, rolled back, and
@@ -651,7 +701,7 @@ fn t14_every_reversible_tweak_rolls_back_cleanly() {
     if !live() {
         return;
     }
-    const ONE_WAY: [&str; 9] = [
+    const ONE_WAY: [&str; 8] = [
         "widget",
         "remove-edge",
         "remove-one-drive",
@@ -660,7 +710,6 @@ fn t14_every_reversible_tweak_rolls_back_cleanly() {
         "disk-cleanup",
         "delete-temp-files",
         "restore-point",
-        "revert-start-menu",
     ];
     let engine = engine();
     // Tweaks that download a list (block-adobe-net) cannot run while the VM
@@ -673,9 +722,10 @@ fn t14_every_reversible_tweak_rolls_back_cleanly() {
     let mut skipped = Vec::new();
     let mut checked = 0;
     for tweak in &engine.catalog.tweaks {
-        let action = match tweak.kind {
-            TweakKind::Check if !ONE_WAY.contains(&tweak.id.as_str()) => TweakAction::Apply,
-            TweakKind::Toggle => TweakAction::Set(true),
+        let actions = match tweak.kind {
+            TweakKind::Check if !ONE_WAY.contains(&tweak.id.as_str()) => vec![TweakAction::Apply],
+            TweakKind::Toggle => vec![TweakAction::Set(true), TweakAction::Set(false)],
+            TweakKind::Segmented => tweak.options.iter().map(|o| TweakAction::Select(o.value().to_owned())).collect(),
             _ => continue,
         };
         if !online && downloads(tweak) {
@@ -683,43 +733,41 @@ fn t14_every_reversible_tweak_rolls_back_cleanly() {
             skipped.push(tweak.id.clone());
             continue;
         }
-        let values: Vec<(String, String)> = tweak.registry.iter().map(|e| (e.path.clone(), e.name.clone())).collect();
-        let services: Vec<String> = tweak.services.iter().map(|rule| rule.name.clone()).collect();
-        let read = || {
-            (
-                values.iter().map(|(path, name)| value(path, name)).collect::<Vec<_>>(),
-                services.iter().map(|name| service_start(name)).collect::<Vec<_>>(),
-            )
-        };
-        let before = read();
-        let report = engine.run(&format!("VM sweep {}", tweak.id), &[(tweak, action)], &CancelToken::new(), |_, _| {}).unwrap();
-        if !report.failed.is_empty() {
-            problems.push(format!("{}: apply failed: {:?}", tweak.id, report.failed));
-            continue;
-        }
-        if let Err(error) = engine.rollback_session(report.session) {
-            problems.push(format!("{}: rollback failed: {error}", tweak.id));
-            continue;
-        }
-        std::thread::sleep(std::time::Duration::from_secs(10));
-        let after = read();
-        for (index, (path, name)) in values.iter().enumerate() {
-            if before.0[index] != after.0[index] {
-                problems.push(format!("{}: {path}\\{name} was {:?}, after rollback {:?}", tweak.id, before.0[index], after.0[index]));
+        let read_services = || tweak.services.iter().map(|rule| service_start(&rule.name)).collect::<Vec<_>>();
+        let before = registry_snapshot(tweak);
+        let services = read_services();
+        let previous_count = problems.len();
+        for action in actions {
+            let label = format!("{} {action:?}", tweak.id);
+            let report = engine.run(&label, &[(tweak, action.clone())], &CancelToken::new(), |_, _| {}).unwrap();
+            if !report.failed.is_empty() {
+                problems.push(format!("{label}: apply failed: {:?}", report.failed));
+                break;
             }
-        }
-        for (index, name) in services.iter().enumerate() {
-            if before.1[index] != after.1[index] {
-                problems.push(format!("{}: service {name} start was {:?}, after rollback {:?}", tweak.id, before.1[index], after.1[index]));
+            check_applied(&engine, tweak, &action, &label, &mut problems);
+            if let Err(error) = engine.rollback_session(report.session) {
+                problems.push(format!("{label}: rollback failed: {error}"));
+                break;
             }
+            std::thread::sleep(std::time::Duration::from_secs(10));
+            let after = registry_snapshot(tweak);
+            if before != after {
+                problems.push(format!("{label}: registry was {before:?}, after rollback {after:?}"));
+            }
+            let restored = read_services();
+            if services != restored {
+                problems.push(format!("{label}: service starts were {services:?}, after rollback {restored:?}"));
+            }
+            println!("  {label} checked: {} values, {} services", before.len(), services.len());
         }
-        checked += 1;
-        println!("  {} checked: {} values, {} services", tweak.id, values.len(), services.len());
+        if problems.len() == previous_count {
+            checked += 1;
+        }
     }
-    println!("checked {checked} tweaks, skipped {} without network: {skipped:?}", skipped.len());
+    println!("passed {checked} tweaks, skipped {} without network: {skipped:?}", skipped.len());
     for problem in &problems {
         println!("PROBLEM {problem}");
     }
-    assert!(checked > 50, "only {checked} tweaks were checked");
     assert!(problems.is_empty(), "{} problems, listed above", problems.len());
+    assert!(checked > 50, "only {checked} tweaks were checked");
 }

@@ -76,7 +76,12 @@ impl Icon {
     }
 
     pub fn view<'a>(self, size: f32, color: Color) -> Svg<'a> {
-        svg(svg::Handle::from_memory(self.document()))
+        // Reuse the SVG bytes and their renderer cache key across rows and frames.
+        use std::sync::OnceLock;
+        const COUNT: usize = Icon::PanelOpen as usize + 1;
+        static HANDLES: [OnceLock<svg::Handle>; COUNT] = [const { OnceLock::new() }; COUNT];
+        let handle = HANDLES[self as usize].get_or_init(|| svg::Handle::from_memory(self.document()));
+        svg(handle.clone())
             .width(Length::Fixed(size))
             .height(Length::Fixed(size))
             .style(move |_, _| svg::Style { color: Some(color) })

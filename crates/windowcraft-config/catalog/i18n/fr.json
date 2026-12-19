@@ -177,7 +177,7 @@
   "microsoft-zune-video": {"name": "Films et TV", "description": "Application vidéo pour regarder des films locaux et diffuser des films ou séries achetés sur le Microsoft Store."}
  },
  "updates": {
-  "default": {"name": "Par défaut", "description": "Retire les stratégies de mise à jour posées par WindowCraft, remet BITS et wuauserv sur Manuel et UsoSvc sur Automatique, et réactive les tâches planifiées de mise à jour."},
+  "default": {"name": "Par défaut", "description": "Supprime les stratégies de mise à jour définies par WindowCraft, rétablit les services de mise à jour et réactive les tâches planifiées."},
   "security": {"name": "Sécurité / recommandé", "description": "Exclut les pilotes de Windows Update, reporte les mises à jour de fonctionnalités de 365 jours et les mises à jour qualité de 4 jours, bloque les redémarrages tant qu'un utilisateur est connecté, et réactive les mises à jour automatiques, les services de mise à jour et leurs tâches."},
   "disabled": {"name": "Désactiver TOUTES les mises à jour", "description": "Règle NoAutoUpdate=1, arrête et désactive BITS, wuauserv et UsoSvc, vide SoftwareDistribution et désactive toutes les tâches planifiées de mise à jour. Le système ne reçoit plus de correctifs de sécurité."},
   "pin-version": {"name": "Rester sur cette version de Windows (mises à jour de sécurité)", "description": "Épingle Windows Update avec TargetReleaseVersion sur la version de Windows 11 installée maintenant. Les pilotes restent exclus, Windows ne redémarre pas pendant que vous êtes connecté et les mises à jour de sécurité mensuelles continuent."}

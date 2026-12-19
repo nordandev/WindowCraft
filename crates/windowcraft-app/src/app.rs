@@ -183,13 +183,11 @@ pub struct StartView {
     /// the first-start questions and page tips may show. A deep link drives
     /// screenshots and tests, and nothing should cover what it opens.
     pub guided: bool,
-    /// Play the intro, see `crate::intro`. The settings and reduced motion can still turn it off.
-    pub intro: bool,
 }
 
 impl Default for StartView {
     fn default() -> Self {
-        Self { page: Page::Applications, inspect: None, profile: None, language: Language::En, mica: false, guided: false, intro: false }
+        Self { page: Page::Applications, inspect: None, profile: None, language: Language::En, mica: false, guided: false }
     }
 }
 
@@ -355,8 +353,6 @@ pub enum Message {
     CycleAppearance,
     SystemThemeChanged,
     Relaunch,
-    /// The intro ended or was skipped.
-    IntroDone,
     /// Folds the sidebar to its rail or opens it again.
     ToggleSidebar,
     /// Opens the sidebar if it is folded and puts the cursor in the search field.
@@ -580,8 +576,6 @@ pub struct App {
     pub last_log: Vec<String>,
     // Onboarding
     guided: bool,
-    /// The intro covers the window until it ends.
-    pub intro: bool,
     pub wizard: Option<Wizard>,
     pub tip: Option<Area>,
     /// What the cleaner ticks when its next scan arrives, set by "Start".
@@ -658,7 +652,7 @@ fn work_dir() -> PathBuf {
 
 impl App {
     pub fn new(catalog: Arc<Catalog>, engine: Arc<Engine>, info: SystemInfo, start: StartView) -> (Self, Task<Message>) {
-        let StartView { page, inspect, profile, language, mica, guided, intro } = start;
+        let StartView { page, inspect, profile, language, mica, guided } = start;
         let accessibility = platform::accessibility();
         apply_motion_settings(accessibility);
         let mut timeline = Timeline::new([0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
@@ -676,7 +670,6 @@ impl App {
         timeline.mode = if accessibility.animations { MotionMode::Spring } else { MotionMode::Reduced };
         timeline.channels[NAV].snap(page.index() as f64);
         let saved = settings::load();
-        let saved_intro = saved.intro;
         timeline.channels[RAIL].snap(if saved.sidebar_collapsed { 0.0 } else { 1.0 });
         let ms_arch = if info.architecture == "ARM64" { msdownload::Arch::Arm64 } else { msdownload::Arch::X64 };
         let mut app = Self {
@@ -767,7 +760,6 @@ impl App {
             last_log_label: String::new(),
             last_log: Vec::new(),
             guided,
-            intro: intro && saved_intro && accessibility.animations,
             wizard: None,
             tip: None,
             clean_plan: None,
@@ -779,7 +771,11 @@ impl App {
             let _ = app.apply_loaded_profile(profile);
         }
         let navigation = app.navigate(page);
-        let mut startup = vec![app.refresh_detection(), app.refresh_time_machine(), app.refresh_update_mode(), navigation];
+        let mut startup = vec![app.refresh_detection(), app.refresh_update_mode(), navigation];
+        // Navigating directly to Time Machine already starts its refresh.
+        if page != Page::TimeMachine {
+            startup.push(app.refresh_time_machine());
+        }
         if app.settings.update_mode != UpdateMode::Off {
             startup.push(app.check_app_update());
         }
@@ -1447,14 +1443,13 @@ impl App {
                     platform::apply_backdrop(handle, self.palette().dark, self.translucent());
                 }
             }
-            Message::IntroDone => self.intro = false,
             Message::ToggleSidebar => {
                 self.settings.sidebar_collapsed = !self.settings.sidebar_collapsed;
                 self.animate(RAIL, if self.settings.sidebar_collapsed { 0.0 } else { 1.0 });
                 self.save_settings();
             }
             Message::FocusSearch => return self.focus_search(),
-            Message::Relaunch => match sysinfo::relaunch_elevated("--no-intro") {
+            Message::Relaunch => match sysinfo::relaunch_elevated() {
                 Ok(()) => return iced::exit(),
                 Err(error) => self.notice = Some(error.to_string()),
             },

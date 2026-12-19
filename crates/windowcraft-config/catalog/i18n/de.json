@@ -177,7 +177,7 @@
   "microsoft-zune-video": {"name": "Filme & TV", "description": "Video-App zum Ansehen lokaler Filmdateien und zum Streamen von Filmen und Serien, die im Microsoft Store gekauft wurden."}
  },
  "updates": {
-  "default": {"name": "Standard", "description": "Entfernt die von WindowCraft gesetzten Updaterichtlinien, setzt BITS und wuauserv wieder auf Manuell und UsoSvc auf Automatisch und schaltet die geplanten Updateaufgaben wieder ein."},
+  "default": {"name": "Standard", "description": "Entfernt die von WindowCraft gesetzten Updaterichtlinien, stellt die Updatedienste wieder her und aktiviert die geplanten Updateaufgaben erneut."},
   "security": {"name": "Sicherheit / empfohlen", "description": "Schließt Treiber von Windows Update aus, verschiebt Funktionsupdates um 365 Tage und Qualitätsupdates um 4 Tage, verhindert Neustarts, solange jemand angemeldet ist, und schaltet automatische Updates, die Update-Dienste und die Update-Aufgaben wieder ein."},
   "disabled": {"name": "ALLE Updates abschalten", "description": "Setzt NoAutoUpdate=1, beendet und deaktiviert BITS, wuauserv und UsoSvc, leert SoftwareDistribution und deaktiviert alle geplanten Updateaufgaben. Das System erhält keine Sicherheitsupdates mehr."},
   "pin-version": {"name": "Bei dieser Windows-Version bleiben (Sicherheitsupdates)", "description": "Fixiert Windows Update per TargetReleaseVersion auf die jetzt installierte Windows 11-Version. Treiberupdates bleiben aus, Windows startet nicht neu, solange Sie angemeldet sind, und monatliche Sicherheitsupdates kommen weiter."}

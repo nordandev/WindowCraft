@@ -177,7 +177,7 @@
   "microsoft-zune-video": {"name": "Filmy i TV", "description": "Aplikacja do oglądania lokalnych plików filmowych i strumieniowania filmów oraz seriali kupionych w Microsoft Store."}
  },
  "updates": {
-  "default": {"name": "Domyślne", "description": "Usuwa zasady aktualizacji ustawione przez WindowCraft, przywraca BITS i wuauserv na Ręczne, a UsoSvc na Automatyczne i ponownie włącza zaplanowane zadania aktualizacji."},
+  "default": {"name": "Domyślne", "description": "Usuwa zasady aktualizacji ustawione przez WindowCraft, przywraca usługi aktualizacji i ponownie włącza zaplanowane zadania aktualizacji."},
   "security": {"name": "Zabezpieczenia / zalecane", "description": "Wyłącza sterowniki z Windows Update, odracza aktualizacje funkcji o 365 dni, a jakościowe o 4 dni, blokuje ponowne uruchomienie, gdy ktoś jest zalogowany, i z powrotem włącza automatyczne aktualizacje, usługi aktualizacji oraz ich zadania."},
   "disabled": {"name": "Wyłącz WSZYSTKIE aktualizacje", "description": "Ustawia NoAutoUpdate=1, zatrzymuje i wyłącza BITS, wuauserv i UsoSvc, czyści SoftwareDistribution i wyłącza wszystkie zaplanowane zadania aktualizacji. System przestaje otrzymywać poprawki zabezpieczeń."},
   "pin-version": {"name": "Zostań przy tej wersji Windows (poprawki zabezpieczeń)", "description": "Przypina Windows Update przez TargetReleaseVersion do wersji Windows 11 zainstalowanej teraz. Aktualizacje sterowników nie przychodzą, Windows nie uruchamia się ponownie, gdy jesteś zalogowany, a comiesięczne poprawki zabezpieczeń przychodzą dalej."}

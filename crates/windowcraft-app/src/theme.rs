@@ -4,11 +4,11 @@
 use iced::{Color, Font};
 
 // Segoe UI Variable stays at Regular: at Medium the text renderer draws
-// wrong glyphs for it. Cascadia Mono takes Medium fine.
+// wrong glyphs for it. A clean Windows image may lack Cascadia Mono.
 pub const SANS: Font = Font::with_name("Segoe UI Variable Text");
 pub const SANS_STRONG: Font =
     Font { weight: iced::font::Weight::Semibold, ..Font::with_name("Segoe UI Variable Text") };
-pub const MONO: Font = Font { weight: iced::font::Weight::Medium, ..Font::with_name("Cascadia Mono") };
+pub const MONO: Font = Font::with_name("Consolas");
 
 pub const SIDEBAR_WIDTH: f32 = 252.0;
 /// The folded sidebar: icons only.

@@ -177,7 +177,7 @@
   "microsoft-zune-video": {"name": "Film e TV", "description": "App video per guardare film locali e vedere in streaming film o serie acquistati su Microsoft Store."}
  },
  "updates": {
-  "default": {"name": "Predefinito", "description": "Rimuove i criteri di aggiornamento impostati da WindowCraft, riporta BITS e wuauserv su Manuale e UsoSvc su Automatico e riattiva le attività pianificate di aggiornamento."},
+  "default": {"name": "Predefinito", "description": "Rimuove i criteri di aggiornamento impostati da WindowCraft, ripristina i servizi di aggiornamento e riattiva le attività pianificate."},
   "security": {"name": "Sicurezza / consigliato", "description": "Esclude i driver da Windows Update, rinvia gli aggiornamenti delle funzionalità di 365 giorni e quelli qualitativi di 4 giorni, blocca i riavvii mentre un utente è connesso e riattiva gli aggiornamenti automatici, i servizi di aggiornamento e le relative attività."},
   "disabled": {"name": "Disattiva TUTTI gli aggiornamenti", "description": "Imposta NoAutoUpdate=1, ferma e disattiva BITS, wuauserv e UsoSvc, svuota SoftwareDistribution e disattiva tutte le attività pianificate di aggiornamento. Il sistema smette di ricevere le correzioni di sicurezza."},
   "pin-version": {"name": "Resta su questa versione di Windows (aggiornamenti di sicurezza)", "description": "Fissa Windows Update con TargetReleaseVersion sulla versione di Windows 11 installata ora. I driver restano esclusi, Windows non si riavvia mentre sei connesso e gli aggiornamenti di sicurezza mensili continuano ad arrivare."}

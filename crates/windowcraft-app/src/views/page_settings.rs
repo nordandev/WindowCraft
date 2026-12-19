@@ -79,12 +79,6 @@ pub(super) fn settings_page(app: &App, p: Palette) -> El<'_> {
             t(lang, Msg::SettingsTipsAgainDetail),
             button(p, t(lang, Msg::SettingsTipsAgainButton), None, Tone::Secondary, Some(Message::Settings(SettingsMessage::ShowTipsAgain))),
         ),
-        setting_row(
-            p,
-            t(lang, Msg::SettingsIntro),
-            t(lang, Msg::SettingsIntroDetail),
-            switch(p, app.settings.intro, |value| Message::Settings(SettingsMessage::Intro(value))),
-        ),
     ];
 
     let update_status = match &app.app_update {

@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.2.1"
+version = "2.2.2"
 edition = "2024"
 license = "MIT"
 authors = ["Nordan"]
@@ -115,6 +115,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 1
 debug = false
+
+# The app links the renderers with fat LTO. Optimize the final frame loop for speed.
+[profile.release.package.windowcraft-app]
+opt-level = 2
 
 # The rasterizer runs every frame, so it trades size for speed.
 [profile.release.package.tiny-skia]

@@ -8,7 +8,6 @@ pub mod check;
 pub mod cli;
 pub mod i18n;
 pub mod icons;
-pub mod intro;
 pub mod outside;
 pub mod platform;
 pub mod press;
@@ -93,9 +92,15 @@ fn choose_renderer() -> bool {
     false
 }
 
+// Set before the window opens. Headless views use the software renderer.
+static GPU_RENDERER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+fn gpu_renderer() -> bool {
+    GPU_RENDERER.get().copied().unwrap_or(false)
+}
+
 fn run_gui(cli: cli::Cli) -> ExitCode {
-    let gpu = choose_renderer();
-    vsync::set_presenter_waits(gpu);
+    let gpu = *GPU_RENDERER.get_or_init(choose_renderer);
     let lang = i18n::detect_language();
     i18n::set_current(lang);
     i18n::install_job_texts();
@@ -111,9 +116,13 @@ fn run_gui(cli: cli::Cli) -> ExitCode {
         Ok(catalog) => Arc::new(catalog),
         Err(error) => return report_fatal(lang, &error),
     };
-    let english = match Catalog::load() {
-        Ok(catalog) => Arc::new(catalog),
-        Err(error) => return report_fatal(lang, &error),
+    let english = if lang == i18n::Language::En {
+        Arc::clone(&catalog)
+    } else {
+        match Catalog::load() {
+            Ok(catalog) => Arc::new(catalog),
+            Err(error) => return report_fatal(lang, &error),
+        }
     };
     let profile = match cli::load_selection(&cli, &catalog) {
         Ok(selection) => selection.map(|resolved| resolved.profile),
@@ -129,8 +138,7 @@ fn run_gui(cli: cli::Cli) -> ExitCode {
     // channel, so only it can show Mica. The GPU path draws solid surfaces.
     let mica = !gpu && accessibility.transparency && !accessibility.high_contrast;
     let guided = cli.open.is_none() && cli.inspect.is_none() && profile.is_none();
-    let intro = guided && !cli.no_intro;
-    let start = app::StartView { page, inspect: cli.inspect, profile, language: lang, mica, guided, intro };
+    let start = app::StartView { page, inspect: cli.inspect, profile, language: lang, mica, guided };
     let info = match sysinfo::query() {
         Ok(info) => info,
         Err(error) => return report_fatal(lang, &error.to_string()),

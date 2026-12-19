@@ -52,9 +52,6 @@ pub struct Cli {
     /// Run by the scheduled task from Settings: checks for reverted tweaks and shows a notification
     #[arg(long, hide = true, conflicts_with_all = ["run", "check_drift", "export_report", "purge_data", "close_running"])]
     pub scheduled_check: bool,
-    /// Start without the intro. The relaunch as administrator passes it, so the intro plays once
-    #[arg(long, hide = true)]
-    pub no_intro: bool,
 }
 
 /// Newtype so clap can parse the app's page enum.
@@ -112,6 +109,15 @@ fn load_profile(cli: &Cli, catalog: &Catalog) -> Result<ResolvedProfile, String>
 /// "1 item", "2 items". The CLI speaks English only.
 fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
+}
+
+fn applied_message(applied: usize, failed: usize) -> Option<String> {
+    // A failed item can still have applied some of its settings.
+    if applied == 0 && failed > 0 {
+        return None;
+    }
+    let verb = if failed > 0 { "Fully applied" } else { "Applied" };
+    Some(format!("{verb} {}.", counted(applied, "item", "items")))
 }
 
 /// A folder gets the report under a fixed name inside it.
@@ -172,7 +178,9 @@ fn run(cli: &Cli) -> Result<(), String> {
             println!("[{:>3.0}%] {step}", fraction * 100.0);
         })
         .map_err(|e| e.to_string())?;
-        println!("Applied {}.", counted(summary.applied, "item", "items"));
+        if let Some(message) = applied_message(summary.applied, summary.failed.len()) {
+            println!("{message}");
+        }
         if !summary.failed.is_empty() {
             for (name, reason) in &summary.failed {
                 eprintln!("Failed: {name}: {reason}");
@@ -225,6 +233,13 @@ mod tests {
 
     fn parse(arguments: &[&str]) -> Result<Cli, clap::Error> {
         Cli::try_parse_from(std::iter::once("windowcraft").chain(arguments.iter().copied()))
+    }
+
+    #[test]
+    fn applied_message_distinguishes_partial_results() {
+        assert_eq!(applied_message(0, 1), None);
+        assert_eq!(applied_message(1, 1).as_deref(), Some("Fully applied 1 item."));
+        assert_eq!(applied_message(2, 0).as_deref(), Some("Applied 2 items."));
     }
 
     #[test]
@@ -335,7 +350,6 @@ mod tests {
             purge_data: false,
             close_running: false,
             scheduled_check: false,
-            no_intro: false,
         };
         assert_eq!(load_profile(&cli, &catalog).unwrap().profile.tweaks, ["activity"]);
     }
