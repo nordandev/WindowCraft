@@ -14,8 +14,12 @@
 
 ## Keyboard
 
+Press Ctrl+K or Ctrl+F to search. If the search box has focus, press Esc to leave the box and Esc again to clear the query.
+
 Use Tab and Shift+Tab to move between buttons, switches and other controls. Press Enter or Space to activate the focused control. The accent ring shows where the next key press will go. In a confirmation dialog, Tab stays inside the dialog and Esc returns to the page. A focused item outside the visible area may still need manual scrolling.
 
 ## Leaving a queue
 
-Clicking the close button or pressing Alt+F4 opens a warning if any page has pending work. Press Esc or choose Stay in WindowCraft to keep your selections. The warning lists the remaining items by queue. Apps that failed to install stay selected. Discard and quit clears the selections and closes the window. Running jobs have a separate cancellation prompt.
+Click the close button or press Alt+F4 with tweaks, apps, AppX packages or optional features still queued. WindowCraft shows the count for each queue, even after you switch pages. Press Esc or choose Stay in WindowCraft to keep your selections. Apps that failed to install stay selected. Discard and quit closes the window and clears the queues.
+
+The warning does not cover Cleaner selections or ISO Studio settings. Save an ISO recipe if you want to keep those settings. Running jobs have a separate cancellation prompt.

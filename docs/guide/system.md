@@ -64,7 +64,7 @@ Sets up the Windows Services for NFS client components, maps anonymous access to
 
 Changes: Enables Windows optional features `ServicesForNFS-ClientOnly`, `ClientForNFS-Infrastructure`, and `NFS-Administration`. Sets `AnonymousUID = 0` and `AnonymousGID = 0` under `HKLM\SOFTWARE\Microsoft\ClientForNFS\CurrentVersion\Default`. Runs `nfsadmin client stop`, `nfsadmin client start`, and `nfsadmin client localhost config fileaccess=755 SecFlavors=+sys -krb5 -krb5i`.
 
-Undo: Roll back the session in [Time Machine](time-machine.md) to disable features that were off beforehand and remove both registry values. The `nfsadmin` configuration is not reverted automatically.
+Roll back the session in [Time Machine](time-machine.md) to disable the components that were off beforehand and restore both registry values. WindowCraft removes a value only if it was absent before the change. You need to restore the `nfsadmin` configuration manually.
 
 Note: Requires administrator rights. Available on Windows editions that include the NFS client components.
 

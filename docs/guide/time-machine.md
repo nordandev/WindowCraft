@@ -2,7 +2,9 @@
 
 # Time Machine
 
-WindowCraft records changes in `%LocalAppData%\WindowCraft\timemachine.redb`. Keep this file if you want to undo a change later. A WindowCraft snapshot holds settings and a record of the steps that ran. A Windows restore point is a separate option on [Tweaks & Privacy](tweaks.md).
+WindowCraft saves the previous values of tracked settings in `%LocalAppData%\WindowCraft\timemachine.redb`. Keep this file if you want to undo a change later. A WindowCraft snapshot holds settings and a record of the steps that ran. A Windows restore point is a separate option on [Tweaks & Privacy](tweaks.md).
+
+DNS changes, app installs and removals from the AppX tab have no session here. Write down your custom DNS addresses before you change them. Choosing DHCP restores automatic DNS.
 
 ## Configuration Drift
 

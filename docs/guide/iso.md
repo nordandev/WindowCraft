@@ -98,7 +98,7 @@ Note: A Core image cannot receive Windows updates or be repaired, and it has no 
 
 ### Custom
 
-Choose from 56 groups. Eight require Custom mode. These include the six System files groups and two independent Setup choices for hardware checks and automatic device encryption. The Start from buttons reset the list to Nothing, Lite or Core.
+Choose from 56 groups. Lite and Core both leave 12 groups unselected. Four cover Windows Terminal, Paint, Camera and WebView2. The eight marked Custom only cover six System files groups and two separate Setup options for hardware checks and automatic device encryption. The Start from buttons reset the list to Nothing, Lite or Core.
 
 Undo: Select another build mode or another Start from preset before building.
 

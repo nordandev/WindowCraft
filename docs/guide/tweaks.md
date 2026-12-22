@@ -30,13 +30,19 @@ When you ask for a restore point, WindowCraft creates it first. If that fails, i
 
 Import accepts a WindowCraft profile or a compatible WinUtil JSON file. It replaces the selections across pages. Importing DNS selects the provider. Choose the provider on this page to apply it or use the command line to run the profile. Windows Update modes and custom service rules stay in the export and run through the command line.
 
-Export writes `%LocalAppData%\WindowCraft\profile.json` and copies a command to the clipboard. The file contains queued items, imported switches and choices still waiting to run, the selected DNS provider and any retained update or service rules. Copy it elsewhere before you export another profile.
+Export writes `%LocalAppData%\WindowCraft\profile.json` and copies a command to the clipboard. The file contains queued items, imported switches and choices still waiting to run, the selected DNS provider and any retained update or service rules. Copy it elsewhere before you export another profile. The command on the clipboard has no `--confirm-item` arguments. Add the confirmations you need before you run it.
 
-Run the following examples from an elevated terminal after reviewing the listed changes. For a profile, supply `--confirm-item ID` for each action that needs confirmation. Each AppX removal needs its own confirmation. The command checks for missing confirmations before it applies the profile.
+Setup and MSI install `windowcraft-cli.exe`. Open PowerShell as administrator in the installation folder. Review the preset before running either example. Supply `--confirm-item ID` for each action that needs approval. Each AppX removal needs its own confirmation. A missing confirmation stops the run before Windows settings change.
 
 ```powershell
-windowcraft-cli.exe --preset standard --run --confirm-item delete-temp-files
-windowcraft-cli.exe --preset advanced --run --confirm-item delete-temp-files --confirm-item widget
+.\windowcraft-cli.exe --preset standard --run --confirm-item delete-temp-files
+.\windowcraft-cli.exe --preset advanced --run --confirm-item delete-temp-files --confirm-item widget
+```
+
+The portable download has one executable. Run it from the download folder in an elevated PowerShell window. This example applies the Standard preset on x64. On ARM64, use the ARM64 filename.
+
+```powershell
+Start-Process -FilePath .\WindowCraft-2.2.3-x64-portable.exe -ArgumentList '--preset standard --run --confirm-item delete-temp-files' -Wait
 ```
 
 ### Older profiles
@@ -549,7 +555,7 @@ Downloads OOSU10.exe from O&O and starts it only if Windows trusts the signature
 
 Sets DNS for active adapters. Fastest compares Google and Cloudflare. Windows can fall back to unencrypted DNS if DNS over HTTPS fails. DHCP restores automatic DNS.
 
-Fastest runs five queries per protocol for each of the two providers. Each failed query counts as a two-second timeout in the ranking. A failed or cancelled change triggers an attempt to restore the previous server lists and DNS over HTTPS settings on affected adapters. DHCP asks Windows to select servers automatically. Record any custom addresses you want to use again later.
+Fastest runs five queries per protocol for each of the two providers. Each failed query counts as a two-second timeout in the ranking. A failed or cancelled change triggers an attempt to restore the previous server lists and DNS over HTTPS settings on affected adapters. DHCP asks Windows to select servers automatically. Time Machine does not save DNS changes. Record any custom addresses you want to use again later.
 
 | Provider ID | IPv4 | IPv6 |
 | --- | --- | --- |

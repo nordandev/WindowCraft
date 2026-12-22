@@ -5,9 +5,9 @@
 
 In Hyper-V, 740 tests passed on Windows 11 Pro 26H2 x64, build 26300.10251. The live checks covered 80 variants of 51 reversible tweaks. Other runs checked profile import, app installation, rollback, update modes, DNS, UAC and the warning about pending selections. See the [release notes](RELEASE-NOTES-2.2.3.md).
 
-ISO Studio built a Polish Windows 11 Pro image from build 26300.9457. After a size limit stopped publication, the build resumed to a second NTFS volume. Both copies had the same SHA-256. A fresh installation showed that changing the Default profile alone left the first account in light mode. Setting the two theme values at first sign-in fixed it. The dark theme stayed on after a restart.
+ISO Studio built a Polish Windows 11 Pro image from build 26300.9457. After a size limit stopped publication, the build resumed to a second NTFS volume. Both copies had the same SHA-256. A fresh installation showed that changing the Default profile alone left the first account in light mode. Setting the two theme values at first sign-in fixed it. The dark theme stayed on after a restart. Those two installations used the first build and a repacked image with the updated answer file. The final image passed the build and mount checks. It has not been booted.
 
-The local ARM64 check covered compilation. The GitHub Actions jobs for the commit and the release tag check the packages separately on x64 and ARM64. The Hyper-V tests used virtual graphics and storage. Physical USB writes, BIOS boot, physical GPUs and Narrator remain untested for 2.2.3.
+The [main build](https://github.com/nordandev/WindowCraft/actions/runs/51171502345) passed on GitHub Actions. On x64 and ARM64, the runners tested the portable build, upgraded MSI and Setup from 2.2.2 and removed both installations. The MSI test also checked that a locked data file stopped removal. The [release workflow](https://github.com/nordandev/WindowCraft/actions/runs/51175271621) repeats these tests on the tag before publication. The Hyper-V tests used virtual graphics and storage. Physical USB writes, BIOS boot, physical GPUs and Narrator remain untested for 2.2.3.
 
 ## Earlier releases
 

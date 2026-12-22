@@ -5,13 +5,13 @@ WindowCraft asks before it discards pending selections. If you have tweaks waiti
 
 ## Selections and status
 
-- The warning counts pending items on every page, even after you switch pages. Apps that fail to install stay selected for another attempt. The same check applies when you restart as administrator or start an update.
+- The warning counts queued tweaks, apps, AppX packages and optional features, even after you switch pages. Apps that fail to install stay selected for another attempt. The same check applies when you restart as administrator or start an update.
 - A status like `Partial 4/14` means 4 of the 14 settings for that tweak already match. Hover over the count for an explanation or open the eye icon to inspect the values.
 - Tab and Shift+Tab move between the answers in a confirmation dialog. The focus ring moves with the selection. Pressing the close button again puts the focus back on the choice that keeps the window open.
 
 ## Tweaks and Time Machine
 
-WindowCraft records each step of a change so Time Machine can undo completed steps after an interruption. If you request a restore point and Windows cannot create one, the queue stops before applying the changes. Repairing a reverted setting preserves the original value for rollback.
+WindowCraft records each step of a tweak so Time Machine can undo completed steps after an interruption. If you request a restore point and Windows cannot create one, the queue stops before applying the changes. Repairing a reverted setting preserves the original value for rollback.
 
 - Limit Windows telemetry leaves Defender sample submission and Windows Error Reporting alone.
 - Recall snapshots, resetting saved folder views and resetting the Windows component base have separate controls. Resetting the component base prevents removal of updates already installed. Check the warning before you run it.
@@ -22,7 +22,7 @@ WindowCraft records each step of a change so Time Machine can undo completed ste
 
 WinGet uses the Microsoft Store source for Store IDs. A failed upgrade check now shows an error. AppX removal reports installed packages and provisioning separately. The removable list excludes Windows Advanced Settings.
 
-Windows Update modes leave the device metadata policy alone. DNS changes cover IPv4 and IPv6. If a later adapter fails, WindowCraft restores the ones it already changed. Failed DNS queries count as timeouts in the ranking.
+Windows Update modes leave the device metadata policy alone. DNS changes cover IPv4 and IPv6. If a later adapter fails, WindowCraft tries to restore the ones it already changed. Time Machine does not save DNS changes. Write down any custom addresses first. Failed DNS queries count as timeouts in the ranking.
 
 ## ISO Studio
 

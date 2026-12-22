@@ -38,7 +38,7 @@
   <tr>
     <td width="25%" valign="top">
       <h3>Changes you can roll back</h3>
-      Time Machine records previous settings for each run. You can roll back a session or undo individual values. File deletion, app removal and BitLocker decryption have limits that WindowCraft explains before you start.
+      Time Machine saves previous settings for tweaks, optional Windows components and update modes. You can roll back a session or restore one value.
     </td>
     <td width="25%" valign="top">
       <h3>The X-Ray Inspector</h3>
@@ -50,7 +50,7 @@
     </td>
     <td width="25%" valign="top">
       <h3>ISO Studio</h3>
-      Open a local Windows 11 ISO or download one from Microsoft. Choose Lite, Core or Custom, review the 56 removal groups and add updates or drivers. Save a recipe, build a bootable ISO or write to a USB drive.
+      Open a local Windows 11 ISO or download one from Microsoft. Choose Lite, Core or Custom, review the 56 groups and add updates or drivers. Save a recipe, build a bootable ISO or write to a USB drive.
     </td>
   </tr>
 </table>
@@ -59,12 +59,14 @@
 
 WindowCraft has nine pages in one window. The [user guide](docs/guide/README.md) covers each page and the command line. You can also read it on [windowcraft.dev](https://windowcraft.dev/docs/).
 
-If you close WindowCraft with pending selections, it lists the items left in each queue. Press Esc to return to the app. Completed items leave the queue, so you can retry failed installations without picking the apps again.
+If you close WindowCraft with pending selections, it shows how many tweaks, apps, AppX packages and optional features are still queued. Press Esc to return to the app. Completed items leave the queue, so you can retry failed installations without picking the apps again.
+
+DNS changes, app installs and removals from the AppX tab have no Time Machine session. Write down any custom DNS addresses before you change them.
 
 <details>
   <summary>What happens if I close the window with pending selections?</summary>
   <p>Stay in WindowCraft keeps the selections. Discard and quit closes the window without running them.</p>
-  <img src="docs/screenshots/pending.png" alt="The close dialog lists one pending tweak and three selected applications" width="100%">
+  <img src="docs/screenshots/pending.png" alt="The close dialog shows one pending tweak and three selected applications" width="100%">
 </details>
 
 | Page | What it covers |
@@ -138,11 +140,11 @@ msiexec /i WindowCraft-2.2.3-x64.msi WCLANGUAGE=pl /qn
 
 ## Update or uninstall
 
-Run a newer Setup or MSI to update WindowCraft and keep your history. To remove an installed copy, open Installed apps in Windows Settings. Uninstalling removes WindowCraft data for every user. Changes you made to Windows stay in place. Roll them back in Time Machine before you uninstall if you want to restore the previous settings.
+Run a newer Setup or MSI to update WindowCraft and keep your history. To remove an installed copy, open Installed apps in Windows Settings. Uninstalling removes WindowCraft data for every user. Changes you made to Windows stay in place. Before you uninstall, use Time Machine to restore any saved settings you want back. Restore custom DNS addresses separately in Windows Settings.
 
-If removal fails because a file is in use, close the program that holds it and try again. For a damaged MSI installation, try Repair first. If the cleanup program cannot run, an administrator can use `WCSKIPCLEANUP=1` with `msiexec /x` as a last resort. This skips process shutdown and data removal. Close WindowCraft first and use a working portable copy to clean up afterwards.
+If removal fails because a file is in use, close the program that holds it and try again. If the cleanup program cannot run, an administrator can use `WCSKIPCLEANUP=1` with `msiexec /x` as a last resort. This skips process shutdown and data removal. Close WindowCraft first and use a working portable copy to clean up afterwards.
 
-For a portable copy, run `windowcraft.exe --purge-data` from an elevated terminal, then delete the executable. Without elevation the command removes only your own data.
+For a portable copy, run `.\WindowCraft-2.2.3-x64-portable.exe --purge-data` from an elevated PowerShell window in the download folder, then delete the executable. Use the ARM64 filename if you downloaded that build. Without elevation the command removes only your own data.
 
 ## Privacy
 
