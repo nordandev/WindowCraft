@@ -4,7 +4,7 @@
 use crate::error::{EngineError, Result};
 use crate::win::ComApartment;
 use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, CoCreateInstance, CoSetProxyBlanket, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL,
+    CLSCTX_INPROC_SERVER, CoCreateInstance, CoSetProxyBlanket, EOAC_NONE, RPC_C_AUTHN_LEVEL_PKT_PRIVACY,
     RPC_C_IMP_LEVEL_IMPERSONATE,
 };
 use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
@@ -29,7 +29,7 @@ fn connect(namespace: &str) -> Result<IWbemServices> {
             RPC_C_AUTHN_WINNT,
             RPC_C_AUTHZ_NONE,
             PCWSTR::null(),
-            RPC_C_AUTHN_LEVEL_CALL,
+            RPC_C_AUTHN_LEVEL_PKT_PRIVACY,
             RPC_C_IMP_LEVEL_IMPERSONATE,
             None,
             EOAC_NONE,
@@ -39,9 +39,10 @@ fn connect(namespace: &str) -> Result<IWbemServices> {
     Ok(services)
 }
 
-/// Runs a parameterless method on every object a query returns. Returns how
-/// many objects it ran on.
-pub fn invoke_all(namespace: &str, query: &str, method: &str) -> Result<usize> {
+fn visit(
+    namespace: &str, query: &str,
+    mut each: impl FnMut(&IWbemServices, &IWbemClassObject) -> Result<()>,
+) -> Result<usize> {
     let _apartment = ComApartment::enter()?;
     let services = connect(namespace)?;
     let fail = |error: windows::core::Error| EngineError::windows("IWbemServices", query, &error);
@@ -68,54 +69,123 @@ pub fn invoke_all(namespace: &str, query: &str, method: &str) -> Result<usize> {
             break;
         }
 
-        let mut path = VARIANT::default();
-        // SAFETY: `object` is live, `__PATH` is a system property, and `path`
-        // is a valid out pointer that VARIANT's Drop clears.
-        unsafe { object.Get(w!("__PATH"), 0, &mut path, None, None) }.map_err(fail)?;
-        // SAFETY: `__PATH` is always a VT_BSTR, so this union member is active.
-        let path = unsafe { BSTR::clone(&path.Anonymous.Anonymous.Anonymous.bstrVal) };
-        let mut output: Option<IWbemClassObject> = None;
-        // SAFETY: The method takes no input parameters, and `output` is a
-        // valid out pointer for the result object.
-        unsafe {
-            services.ExecMethod(
-                &path,
-                &BSTR::from(method),
-                WBEM_GENERIC_FLAG_TYPE(0),
-                None,
-                None,
-                Some(&mut output),
-                None,
-            )
-        }
-        .map_err(fail)?;
-        // COM reports success even when the method refused, so its own
-        // ReturnValue decides.
-        if let Some(code) = output.as_ref().and_then(return_value).filter(|code| *code != 0) {
-            return Err(EngineError::win32("ExecMethod", format!("{method} on {path}"), code));
-        }
+        each(&services, &object)?;
         count += 1;
     }
     Ok(count)
 }
 
+fn invoke(services: &IWbemServices, object: &IWbemClassObject, method: &str) -> Result<Option<IWbemClassObject>> {
+    let fail = |error: windows::core::Error| EngineError::windows("IWbemServices", method, &error);
+    let mut path = VARIANT::default();
+    // SAFETY: `object` is live, `__PATH` is a system property, and `path`
+    // is a valid out pointer that VARIANT's Drop clears.
+    unsafe { object.Get(w!("__PATH"), 0, &mut path, None, None) }.map_err(fail)?;
+    // SAFETY: `__PATH` is always a VT_BSTR, so this union member is active.
+    let path = unsafe { BSTR::clone(&path.Anonymous.Anonymous.Anonymous.bstrVal) };
+    let mut output: Option<IWbemClassObject> = None;
+    // SAFETY: The method takes no input parameters, and `output` is a
+    // valid out pointer for the result object.
+    unsafe {
+        services.ExecMethod(
+            &path,
+            &BSTR::from(method),
+            WBEM_GENERIC_FLAG_TYPE(0),
+            None,
+            None,
+            Some(&mut output),
+            None,
+        )
+    }
+    .map_err(fail)?;
+    // COM reports success even when the method refused, so its own
+    // ReturnValue decides.
+    if let Some(code) = output.as_ref().and_then(return_value).filter(|code| *code != 0) {
+        return Err(EngineError::win32("ExecMethod", format!("{method} on {path}"), code));
+    }
+    Ok(output)
+}
+
+pub fn invoke_all(namespace: &str, query: &str, method: &str) -> Result<usize> {
+    visit(namespace, query, |services, object| invoke(services, object, method).map(drop))
+}
+
 /// The `ReturnValue` of a method's output object. None for methods without one.
 fn return_value(output: &IWbemClassObject) -> Option<u32> {
+    number(output, w!("ReturnValue"))
+}
+
+fn number(output: &IWbemClassObject, name: PCWSTR) -> Option<u32> {
     let mut value = VARIANT::default();
     // SAFETY: `output` is live and `value` is a valid out pointer that
     // VARIANT's Drop clears.
-    unsafe { output.Get(w!("ReturnValue"), 0, &mut value, None, None) }.ok()?;
+    unsafe { output.Get(name, 0, &mut value, None, None) }.ok()?;
     if value.is_empty() {
         return None;
     }
     i32::try_from(&value).ok().map(i32::cast_unsigned)
 }
 
-/// Starts BitLocker decryption of the system drive.
-pub fn decrypt_system_volume() -> Result<()> {
-    let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
+pub(crate) fn query_number(namespace: &str, query: &str, field: PCWSTR) -> Result<Option<u32>> {
+    let mut value = None;
+    let count = visit(namespace, query, |_, object| {
+        value = number(object, field);
+        Ok(())
+    })?;
+    if count > 1 {
+        return Err(EngineError::Invalid(format!("Expected one result for {query}")));
+    }
+    Ok(value)
+}
+
+fn conversion_status(services: &IWbemServices, volume: &IWbemClassObject) -> Result<u32> {
+    let result = invoke(services, volume, "GetConversionStatus")?;
+    result.as_ref().and_then(|row| number(row, w!("ConversionStatus")))
+        .ok_or_else(|| EngineError::Invalid("BitLocker returned no conversion status".into()))
+}
+
+fn system_volume(mut read: impl FnMut(&IWbemServices, &IWbemClassObject, u32) -> Result<()>) -> Result<()> {
+    let drive = std::env::var("SystemDrive").map_err(|_| EngineError::NotFound("SystemDrive".into()))?;
+    if !matches!(drive.as_bytes(), [b'A'..=b'Z' | b'a'..=b'z', b':']) {
+        return Err(EngineError::Invalid("Invalid system drive".into()));
+    }
     let query = format!("SELECT * FROM Win32_EncryptableVolume WHERE DriveLetter='{drive}'");
-    invoke_all(r"ROOT\CIMV2\Security\MicrosoftVolumeEncryption", &query, "Decrypt").map(drop)
+    let count = visit(r"ROOT\CIMV2\Security\MicrosoftVolumeEncryption", &query, |services, volume| {
+        read(services, volume, conversion_status(services, volume)?)
+    })?;
+    if count != 1 {
+        return Err(EngineError::NotFound(format!("BitLocker volume {drive}")));
+    }
+    Ok(())
+}
+
+pub fn system_volume_status() -> Result<u32> {
+    let mut status = 0;
+    system_volume(|_, _, value| {
+        status = value;
+        Ok(())
+    })?;
+    Ok(status)
+}
+
+pub fn decrypt_system_volume() -> Result<()> {
+    system_volume(|services, volume, before| {
+        match before {
+            0 | 3 => return Ok(()),
+            1 | 2 | 4 => invoke(services, volume, "Decrypt")?,
+            5 => invoke(services, volume, "ResumeConversion")?,
+            other => return Err(EngineError::Invalid(format!("Unknown BitLocker status {other}"))),
+        };
+        match conversion_status(services, volume)? {
+            0 | 3 => Ok(()),
+            status => Err(EngineError::Invalid(format!("Decryption did not start (BitLocker status {status})"))),
+        }
+    })
+}
+
+pub fn vbs_status() -> Result<Option<u32>> {
+    query_number(r"ROOT\Microsoft\Windows\DeviceGuard",
+        "SELECT VirtualizationBasedSecurityStatus FROM Win32_DeviceGuard", w!("VirtualizationBasedSecurityStatus"))
 }
 
 /// Binds or unbinds the IPv6 stack on all adapters.

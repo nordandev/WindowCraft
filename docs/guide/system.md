@@ -12,17 +12,17 @@ Applies every checked item under Windows Optional Features. Each item runs in it
 
 Changes: See the selected entries under Windows Optional Features.
 
-Undo: Roll back each session in [Time Machine](time-machine.md). Rollback disables optional features that were off beforehand, removes the registry values added by Turn on the NFS network client and Schedule daily registry backups, and deletes the `\AutoRegBackup` task. It does not revert `nfsadmin` settings or `bcdedit` boot menu changes.
+WindowCraft checks the requested components before enabling them. To undo an installation, roll back its session in [Time Machine](time-machine.md). WindowCraft disables components that were off beforehand and restores recorded registry values. A rollback cannot reverse `nfsadmin` settings or `bcdedit` changes.
 
 Note: Requires administrator rights.
 
 ## Windows Optional Features
 
-### Turn on .NET Framework 2.0, 3.5, and 4.8
+### Enable .NET Framework components
 
-Enables the .NET Framework 3.5 and 4.8 advanced runtime components. Turn this on when applications targeting .NET Framework 2.0, 3.0, 3.5, or 4.x need them to run.
+This option needs both `NetFx3` and `NetFx4-AdvSrvs`. WindowCraft checks for both before it starts and reads back the result. If one is missing, it stops before changing the other.
 
-Changes: Enables the Windows optional features `NetFx4-AdvSrvs` and `NetFx3`.
+Windows 11 build 28000 and later use [a separate .NET Framework 3.5 installer](https://learn.microsoft.com/en-us/dotnet/framework/install/dotnet-35-windows-11).
 
 Undo: Roll back the session in [Time Machine](time-machine.md) to disable any of these features that were off beforehand.
 
@@ -74,7 +74,7 @@ Configures Windows to keep periodic Configuration Manager registry backups and a
 
 Changes: Sets `EnablePeriodicBackup = 1` and `BackupCount = 2` under `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Configuration Manager`. Creates a daily `SYSTEM` scheduled task `\AutoRegBackup` at 00:30 that runs `schtasks /run /i /tn "\Microsoft\Windows\Registry\RegIdleBackup"`.
 
-Undo: Roll back the session in [Time Machine](time-machine.md) to remove both registry values and delete `\AutoRegBackup`.
+Roll back this session to restore the previous registry values and remove the backup task that WindowCraft created.
 
 Note: Requires administrator rights.
 
@@ -124,7 +124,7 @@ Note: Requires administrator rights.
 
 Downloads `Autologon.exe` from `https://live.sysinternals.com/Autologon.exe`, verifies its Authenticode signature, and opens it for you. WindowCraft passes `/accepteula` when starting the tool.
 
-Changes: Writes `%LocalAppData%\WindowCraft\Autologon.exe` and starts it with `/accepteula`. Any automatic sign-in registry changes depend on what you configure inside Autologon.
+WindowCraft checks that Windows trusts the downloaded file and that the publisher is Microsoft Corporation before launching `%LocalAppData%\WindowCraft\Autologon.exe`. Choose the account settings inside Autologon.
 
 Undo: Not reversible by WindowCraft. Disable automatic sign-in inside `Autologon.exe`.
 
@@ -150,9 +150,13 @@ Note: Requires administrator rights and a restart for full effect.
 
 ### Run the DISM and SFC repair scan
 
-Runs a three-stage repair scan of the system drive, protected Windows files, and the component store. WindowCraft runs `chkdsk`, `sfc`, and `DISM` in order.
+Checks the system drive, repairs the Windows component store and then checks protected files against the repaired store.
 
-Changes: Runs `chkdsk %SystemDrive% /scan /perf`, `sfc /scannow`, and `dism /online /cleanup-image /restorehealth`.
+The commands run in this order.
+
+1. `chkdsk %SystemDrive% /scan /perf`
+2. `dism /online /cleanup-image /restorehealth`
+3. `sfc /scannow`
 
 Undo: Not reversible.
 
@@ -172,21 +176,23 @@ Undo: Not reversible automatically.
 
 Writes a built-in PowerShell 7 profile to your Documents folder. Use it if you want PSReadLine history search, a prompt that reads the git branch from `.git\HEAD` and shows `[admin]` when elevated, and ten helper commands. History search filters out lines containing `password`, `passwd`, `secret`, `token`, `apikey`, or `api_key`. The included helpers are `which`, `ll`, `touch`, `mkcd`, `grep`, `df`, `uptime`, `flushdns`, `admin`, and `reload`. Nothing is downloaded from the internet. Any existing user profile is backed up as `.bak` once.
 
-Changes: Writes `PowerShell\Microsoft.PowerShell_profile.ps1` inside your Documents folder. Moves a prior user profile to `Microsoft.PowerShell_profile.ps1.bak`.
+WindowCraft writes `PowerShell\Microsoft.PowerShell_profile.ps1` inside your Documents folder. It saves the previous file as `Microsoft.PowerShell_profile.ps1.bak`. If a backup already exists or the WindowCraft profile has local edits, installation stops and keeps both files.
 
 Undo: Run Remove the WindowCraft PowerShell profile.
 
 ### Remove the WindowCraft PowerShell profile
 
-Deletes the WindowCraft PowerShell profile and restores `Microsoft.PowerShell_profile.ps1.bak` if one was saved. If you wrote your own profile after installing WindowCraft's, your file stays untouched.
+WindowCraft compares the entire profile with the original it installed. It keeps both files if it cannot read the profile or if the contents changed.
 
-Changes: Deletes `PowerShell\Microsoft.PowerShell_profile.ps1` if it starts with `# WindowCraft PowerShell profile`, and renames `Microsoft.PowerShell_profile.ps1.bak` back if present.
+When the profile matches, WindowCraft restores the previous file from `Microsoft.PowerShell_profile.ps1.bak` if available. Otherwise it removes its own profile.
 
 Undo: Run Install the WindowCraft PowerShell profile.
 
 ### Set up OpenSSH Server
 
 Installs the OpenSSH Server Windows capability, turns on its services, opens inbound TCP port 22 in Windows Firewall, and prepares administrator SSH keys. WindowCraft sets `sshd` and `ssh-agent` to `Automatic`, starts both services, and adds an inbound TCP port 22 firewall rule. It also merges `%USERPROFILE%\.ssh\authorized_keys` into `%ProgramData%\ssh\administrators_authorized_keys` with permissions locked to `SYSTEM` and `Administrators`.
+
+WindowCraft reads the key files before making changes. If an existing file cannot be read as UTF-8, fix it or back it up before trying again.
 
 Changes: Adds Windows capability `OpenSSH.Server~~~~0.0.1.0`. Sets `sshd` and `ssh-agent` startup to `Automatic` and starts them. Creates firewall rule `WindowCraft OpenSSH Server (TCP 22)`. Writes `%ProgramData%\ssh\administrators_authorized_keys` with SDDL `D:P(A;;FA;;;S-1-5-18)(A;;FA;;;S-1-5-32-544)`.
 

@@ -3,17 +3,17 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SECTOR_SIZE: usize = 2048;
-pub const SECTOR_SIZE_U32: u32 = 2048;
-pub const SECTOR_SIZE_U64: u64 = 2048;
+pub(super) const SECTOR_SIZE: usize = 2048;
+pub(super) const SECTOR_SIZE_U32: u32 = 2048;
+pub(super) const SECTOR_SIZE_U64: u64 = 2048;
 
 /// Same notice that oscdimg -u2 places in the ISO 9660 root directory.
-pub const README_TEXT: &[u8] =
+pub(super) const README_TEXT: &[u8] =
     b"This disc contains a \"UDF\" file system and requires an operating system\r\nthat supports the ISO-13346 \"UDF\" file system specification.\r\n";
 
 /// UTC build timestamp shared across ISO 9660 and UDF descriptors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BuildTime {
+pub(super) struct BuildTime {
     pub year: i16,
     pub month: u8,
     pub day: u8,
@@ -25,13 +25,13 @@ pub struct BuildTime {
 
 impl BuildTime {
     /// Captures the current UTC time.
-    pub fn now_utc() -> Self {
+    pub(super) fn now_utc() -> Self {
         let unix_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         Self::from_unix_secs(unix_secs)
     }
 
     /// Converts seconds since 1970-01-01 00:00:00 UTC to calendar fields.
-    pub fn from_unix_secs(unix_secs: u64) -> Self {
+    pub(super) fn from_unix_secs(unix_secs: u64) -> Self {
         let days = (unix_secs / 86_400) as i64;
         let secs_of_day = (unix_secs % 86_400) as u32;
         let hour = (secs_of_day / 3600) as u8;
@@ -134,7 +134,7 @@ fn write_dir_record(
 }
 
 /// Builds the ISO 9660 Primary Volume Descriptor (sector 16).
-pub fn primary_volume_descriptor(
+pub(super) fn primary_volume_descriptor(
     volume_label: &str,
     total_sectors: u32,
     l_path_table_sector: u32,
@@ -179,7 +179,7 @@ pub fn primary_volume_descriptor(
 }
 
 /// Builds the El Torito Boot Record Volume Descriptor (sector 17).
-pub fn boot_record_descriptor(boot_catalog_sector: u32) -> [u8; SECTOR_SIZE] {
+pub(super) fn boot_record_descriptor(boot_catalog_sector: u32) -> [u8; SECTOR_SIZE] {
     let mut sec = [0u8; SECTOR_SIZE];
     sec[0] = 0x00;
     sec[1..6].copy_from_slice(b"CD001");
@@ -190,7 +190,7 @@ pub fn boot_record_descriptor(boot_catalog_sector: u32) -> [u8; SECTOR_SIZE] {
 }
 
 /// Builds the ISO 9660 Volume Descriptor Set Terminator.
-pub fn terminator_descriptor() -> [u8; SECTOR_SIZE] {
+pub(super) fn terminator_descriptor() -> [u8; SECTOR_SIZE] {
     let mut sec = [0u8; SECTOR_SIZE];
     sec[0] = 0xFF;
     sec[1..6].copy_from_slice(b"CD001");
@@ -199,7 +199,7 @@ pub fn terminator_descriptor() -> [u8; SECTOR_SIZE] {
 }
 
 /// Builds the Type-L (little-endian) path table with only the root directory.
-pub fn path_table_l(root_dir_sector: u32) -> [u8; SECTOR_SIZE] {
+pub(super) fn path_table_l(root_dir_sector: u32) -> [u8; SECTOR_SIZE] {
     let mut sec = [0u8; SECTOR_SIZE];
     sec[0] = 1; // identifier length
     sec[1] = 0; // extended attribute length
@@ -211,7 +211,7 @@ pub fn path_table_l(root_dir_sector: u32) -> [u8; SECTOR_SIZE] {
 }
 
 /// Builds the Type-M (big-endian) path table with only the root directory.
-pub fn path_table_m(root_dir_sector: u32) -> [u8; SECTOR_SIZE] {
+pub(super) fn path_table_m(root_dir_sector: u32) -> [u8; SECTOR_SIZE] {
     let mut sec = [0u8; SECTOR_SIZE];
     sec[0] = 1;
     sec[1] = 0;
@@ -223,7 +223,7 @@ pub fn path_table_m(root_dir_sector: u32) -> [u8; SECTOR_SIZE] {
 }
 
 /// Builds the ISO 9660 root directory containing `.`, `..` and `README.TXT;1`.
-pub fn root_directory_sector(root_dir_sector: u32, readme_sector: u32, time: BuildTime) -> [u8; SECTOR_SIZE] {
+pub(super) fn root_directory_sector(root_dir_sector: u32, readme_sector: u32, time: BuildTime) -> [u8; SECTOR_SIZE] {
     let mut sec = [0u8; SECTOR_SIZE];
     let mut offset = 0;
     offset += write_dir_record(&mut sec, offset, root_dir_sector, SECTOR_SIZE_U32, time, 0x02, &[0x00]);
@@ -233,7 +233,7 @@ pub fn root_directory_sector(root_dir_sector: u32, readme_sector: u32, time: Bui
 }
 
 /// Builds the single-sector `README.TXT` file payload for ISO 9660 readers.
-pub fn readme_sector() -> [u8; SECTOR_SIZE] {
+pub(super) fn readme_sector() -> [u8; SECTOR_SIZE] {
     let mut sec = [0u8; SECTOR_SIZE];
     sec[..README_TEXT.len()].copy_from_slice(README_TEXT);
     sec

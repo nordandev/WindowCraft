@@ -8,12 +8,31 @@ use crate::smooth::smooth;
 use crate::theme::*;
 use iced::widget::text::{IntoFragment, LineHeight, Wrapping};
 use iced::widget::{
-    Column, Space, Text, column, container, pick_list, progress_bar, row, scrollable, space, stack, text,
+    Column, Space, Text, column, container, pick_list, progress_bar, row, scrollable, space, stack, text, tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Vector};
 use windowcraft_config::NativeOp;
 
 pub type El<'a> = Element<'a, Message>;
+
+pub(crate) fn text_hint<'a>(
+    p: Palette,
+    content: El<'a>,
+    label: impl IntoFragment<'a>,
+    position: tooltip::Position,
+) -> El<'a> {
+    tooltip(
+        content,
+        container(text(label).size(13).font(SANS).color(p.ink)).padding([5.0, 10.0]).style(move |_| container::Style {
+            background: Some(p.elevated.into()),
+            border: Border { color: p.border, width: 1.0, radius: CONTROL_RADIUS.into() },
+            ..container::Style::default()
+        }),
+        position,
+    )
+    .gap(6)
+    .into()
+}
 
 pub fn body<'a>(content: impl IntoFragment<'a>, color: Color) -> Text<'a> {
     text(content).size(13).color(color).font(SANS).line_height(LineHeight::Relative(1.45))
@@ -221,6 +240,27 @@ pub fn small_button<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: To
     button_sized(p, label, icon, tone, on_press, BUTTON_SMALL, Length::Shrink)
 }
 
+fn tinted_button(p: Palette, color: Color) -> (Background, Color, Color) {
+    if p.hairline.a > 0.3 {
+        return (Color::TRANSPARENT.into(), color, color);
+    }
+    let ink = mix(color, p.ink, 0.20);
+    (Color { a: 0.10, ..color }.into(), ink, Color { a: 0.30, ..color })
+}
+
+#[test]
+fn tinted_button_labels_keep_their_contrast_on_cards_and_dialogs() {
+    for palette in [Palette::DARK, Palette::LIGHT, Palette::HIGH_CONTRAST] {
+        for color in [palette.red, palette.green] {
+            let (Background::Color(fill), ink, _) = tinted_button(palette, color) else { panic!() };
+            for base in [palette.surface, palette.elevated, palette.selected] {
+                let background = mix(base, fill, fill.a);
+                assert!(ink.relative_contrast(background) >= 4.5, "{ink:?} on {background:?}");
+            }
+        }
+    }
+}
+
 fn button_sized<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, on_press: Option<Message>, size: ButtonSize, width: Length) -> El<'a> {
     let (fill, ink, border): (Background, Color, Color) = if on_press.is_none() && tone != Tone::Active {
         // A disabled button fades as a whole, so it does not read as a
@@ -240,8 +280,8 @@ fn button_sized<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, 
                 (gradient.into(), p.on_accent, mix(p.accent_fill, Color::BLACK, 0.12))
             }
             Tone::Secondary => (p.elevated.into(), p.ink, p.border),
-            Tone::Active => (Color { a: 0.10, ..p.green }.into(), p.green, Color { a: 0.30, ..p.green }),
-            Tone::Destructive => (Color { a: 0.10, ..p.red }.into(), p.red, Color { a: 0.30, ..p.red }),
+            Tone::Active => tinted_button(p, p.green),
+            Tone::Destructive => tinted_button(p, p.red),
             Tone::Quiet => (Color::TRANSPARENT.into(), p.ink_secondary, Color::TRANSPARENT),
         }
     };
@@ -258,6 +298,7 @@ fn button_sized<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, 
     }))
     .colors(hover_tint(p), press_tint(p))
     .radius(CONTROL_RADIUS)
+    .answer(match &on_press { Some(Message::Answer(accepted)) => Some(*accepted), _ => None })
     .on_press_maybe(on_press)
     .into()
 }

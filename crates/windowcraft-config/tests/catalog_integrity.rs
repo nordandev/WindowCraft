@@ -40,10 +40,10 @@ fn application_counts_match_specification() {
 #[test]
 fn tweak_counts_match_specification() {
     let catalog = catalog();
-    assert_eq!(catalog.tweaks.len(), 76);
+    assert_eq!(catalog.tweaks.len(), 79);
     let count = |group| catalog.tweaks.iter().filter(|tweak| tweak.group == group).count();
     assert_eq!(count(TweakGroup::Essential), 19);
-    assert_eq!(count(TweakGroup::Advanced), 26);
+    assert_eq!(count(TweakGroup::Advanced), 29);
     assert_eq!(count(TweakGroup::Preferences), 29);
     assert_eq!(count(TweakGroup::Performance), 2);
 }
@@ -91,15 +91,13 @@ fn every_winutil_id_maps_to_a_catalog_item() {
 }
 
 #[test]
-fn telemetry_tweak_keeps_all_its_values() {
+fn telemetry_preserves_defender_and_error_reporting() {
     let catalog = catalog();
     let tweak = catalog.tweak("telemetry").unwrap();
-    // 13 telemetry values plus the Defender policy and environment variable
-    // that replace its PowerShell block.
-    assert_eq!(tweak.registry.len(), 15);
+    assert_eq!(tweak.registry.len(), 13);
     assert!(tweak.registry.iter().any(|e| e.name == "AllowTelemetry" && e.value.as_deref() == Some("0")));
-    assert!(tweak.registry.iter().any(|e| e.name == "SubmitSamplesConsent" && e.value.as_deref() == Some("2")));
-    assert_eq!(tweak.services.len(), 2);
+    assert!(tweak.registry.iter().all(|e| !matches!(e.name.as_str(), "SubmitSamplesConsent" | "PublishUserActivities")));
+    assert!(!tweak.services.iter().any(|rule| rule.name == "WerSvc"));
 }
 
 #[test]
@@ -215,12 +213,14 @@ fn profile_rejects_unknown_references() {
 #[test]
 fn profile_with_two_tweaks_of_one_exclusive_group_is_rejected() {
     let catalog = catalog();
-    let peers: Vec<&str> = catalog.exclusive_peers("teredo").collect();
-    assert_eq!(peers, ["ipv46", "disable-ipv6"]);
-    let error = import_any(r#"{"version":1,"tweaks":["teredo","activity","disable-ipv6"]}"#, &catalog).unwrap_err();
-    assert!(matches!(&error, ProfileError::Exclusive(a, b) if a == "teredo" && b == "disable-ipv6"), "{error}");
+    let peers: Vec<&str> = catalog.exclusive_peers("ipv46").collect();
+    assert_eq!(peers, ["disable-ipv6"]);
+    let error = import_any(r#"{"version":1,"tweaks":["ipv46","activity","disable-ipv6"]}"#, &catalog).unwrap_err();
+    assert!(matches!(&error, ProfileError::Exclusive(a, b) if a == "ipv46" && b == "disable-ipv6"), "{error}");
     assert!(import_any(r#"{"version":1,"tweaks":["teredo","activity"]}"#, &catalog).is_ok());
     assert_eq!(catalog.exclusive_peers("activity").count(), 0);
+    let views = r#"{"version":1,"tweaks":["disable-explorer-auto-discovery","reset-folder-views"]}"#;
+    assert!(matches!(import_any(views, &catalog), Err(ProfileError::Exclusive(_, _))));
 }
 
 #[test]

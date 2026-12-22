@@ -259,110 +259,91 @@ fn dialog_path(item: windows::Win32::UI::Shell::IShellItem) -> Option<PathBuf> {
     }
 }
 
-/// Shows the system open dialog on a dedicated STA thread.
+struct DialogApartment;
+
+impl DialogApartment {
+    fn enter() -> Option<Self> {
+        // SAFETY: Each successful initialization is balanced on this worker thread.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()? };
+        Some(Self)
+    }
+}
+
+impl Drop for DialogApartment {
+    fn drop(&mut self) {
+        // SAFETY: The guard stays on the thread that initialized COM.
+        unsafe { CoUninitialize() };
+    }
+}
+
+enum OpenMode<'a> {
+    File(&'a str, &'a str),
+    Multiple(&'a str, &'a str),
+    Folder,
+}
+
+fn open_paths(title: &str, mode: OpenMode<'_>) -> Option<Vec<PathBuf>> {
+    use windows::Win32::UI::Shell::{
+        FOS_ALLOWMULTISELECT, FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
+    };
+    let _apartment = DialogApartment::enter()?;
+    // SAFETY: All COM objects stay on this thread. The filter strings live through Show.
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let (name, spec);
+        if let OpenMode::File(label, pattern) | OpenMode::Multiple(label, pattern) = mode {
+            name = HSTRING::from(label);
+            spec = HSTRING::from(pattern);
+            let filter = [COMDLG_FILTERSPEC {
+                pszName: windows::core::PCWSTR(name.as_ptr()),
+                pszSpec: windows::core::PCWSTR(spec.as_ptr()),
+            }];
+            dialog.SetFileTypes(&filter).ok()?;
+        }
+        let multiple = matches!(mode, OpenMode::Multiple(..));
+        if multiple || matches!(mode, OpenMode::Folder) {
+            let options = dialog.GetOptions().ok()? | FOS_DONTADDTORECENT | FOS_FORCEFILESYSTEM;
+            let specific = if multiple { FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST } else { FOS_PICKFOLDERS };
+            dialog.SetOptions(options | specific).ok()?;
+        }
+        dialog.SetTitle(&HSTRING::from(title)).ok()?;
+        dialog.Show(None).ok()?;
+        if !multiple {
+            return Some(vec![dialog_path(dialog.GetResult().ok()?)?]);
+        }
+        let items = dialog.GetResults().ok()?;
+        let count = items.GetCount().ok()?;
+        Some((0..count).filter_map(|index| items.GetItemAt(index).ok().and_then(dialog_path)).collect())
+    }
+}
+
 pub async fn pick_open_file(title: &'static str, label: &'static str, pattern: &'static str) -> Option<PathBuf> {
-    let task = tokio::task::spawn_blocking(move || {
-        // SAFETY: The apartment is balanced on this thread. Every string
-        // outlives the calls that take it, and the dialog is used on this
-        // thread only.
-        unsafe {
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
-            let result = (|| {
-                let dialog: IFileOpenDialog =
-                    CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-                let (name, spec) = (HSTRING::from(label), HSTRING::from(pattern));
-                let filter = [COMDLG_FILTERSPEC {
-                    pszName: windows::core::PCWSTR(name.as_ptr()),
-                    pszSpec: windows::core::PCWSTR(spec.as_ptr()),
-                }];
-                dialog.SetFileTypes(&filter).ok()?;
-                dialog.SetTitle(&HSTRING::from(title)).ok()?;
-                dialog.Show(None).ok()?;
-                dialog_path(dialog.GetResult().ok()?)
-            })();
-            CoUninitialize();
-            result
-        }
-    });
-    task.await.ok().flatten()
+    tokio::task::spawn_blocking(move || open_paths(title, OpenMode::File(label, pattern))?.pop()).await.ok().flatten()
 }
 
-/// Shows the open dialog with multiple selection. The picked files are kept
-/// out of the Recent list of Windows.
 pub async fn pick_open_files(title: String, label: String, pattern: String) -> Vec<PathBuf> {
-    use windows::Win32::UI::Shell::{FOS_ALLOWMULTISELECT, FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM};
-    let task = tokio::task::spawn_blocking(move || {
-        // SAFETY: As in `pick_open_file`. Items are read on this thread only.
-        unsafe {
-            if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
-                return Vec::new();
-            }
-            let result = (|| {
-                let dialog: IFileOpenDialog =
-                    CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-                let (name, spec) = (HSTRING::from(label), HSTRING::from(pattern));
-                let filter = [COMDLG_FILTERSPEC {
-                    pszName: windows::core::PCWSTR(name.as_ptr()),
-                    pszSpec: windows::core::PCWSTR(spec.as_ptr()),
-                }];
-                dialog.SetFileTypes(&filter).ok()?;
-                let options = dialog.GetOptions().ok()?;
-                dialog
-                    .SetOptions(options | FOS_ALLOWMULTISELECT | FOS_DONTADDTORECENT | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM)
-                    .ok()?;
-                dialog.SetTitle(&HSTRING::from(title)).ok()?;
-                dialog.Show(None).ok()?;
-                let items = dialog.GetResults().ok()?;
-                let count = items.GetCount().ok()?;
-                Some((0..count).filter_map(|index| items.GetItemAt(index).ok().and_then(dialog_path)).collect::<Vec<_>>())
-            })();
-            CoUninitialize();
-            result.unwrap_or_default()
-        }
-    });
-    task.await.unwrap_or_default()
+    tokio::task::spawn_blocking(move || open_paths(&title, OpenMode::Multiple(&label, &pattern)))
+        .await.ok().flatten().unwrap_or_default()
 }
 
-/// Shows the open dialog in folder mode.
 pub async fn pick_folder(title: &'static str) -> Option<PathBuf> {
-    use windows::Win32::UI::Shell::{FOS_DONTADDTORECENT, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS};
-    let task = tokio::task::spawn_blocking(move || {
-        // SAFETY: As in `pick_open_file`.
-        unsafe {
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
-            let result = (|| {
-                let dialog: IFileOpenDialog =
-                    CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-                let options = dialog.GetOptions().ok()?;
-                dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT).ok()?;
-                dialog.SetTitle(&HSTRING::from(title)).ok()?;
-                dialog.Show(None).ok()?;
-                dialog_path(dialog.GetResult().ok()?)
-            })();
-            CoUninitialize();
-            result
-        }
-    });
-    task.await.ok().flatten()
+    tokio::task::spawn_blocking(move || open_paths(title, OpenMode::Folder)?.pop()).await.ok().flatten()
 }
 
 /// Shows the system save dialog on a dedicated STA thread.
 pub async fn pick_save_file(title: &'static str, default_name: &'static str) -> Option<PathBuf> {
     let task = tokio::task::spawn_blocking(move || {
-        // SAFETY: As in `pick_open_file`.
+        let _apartment = DialogApartment::enter()?;
+        // SAFETY: The dialog lives in this apartment and its arguments outlive each call.
         unsafe {
-            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
-            let result = (|| {
-                let dialog: IFileSaveDialog =
-                    CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-                dialog.SetFileName(&HSTRING::from(default_name)).ok()?;
-                dialog.SetTitle(&HSTRING::from(title)).ok()?;
-                dialog.SetDefaultExtension(w!("iso")).ok()?;
-                dialog.Show(None).ok()?;
-                dialog_path(dialog.GetResult().ok()?)
-            })();
-            CoUninitialize();
-            result
+            let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            dialog.SetFileName(&HSTRING::from(default_name)).ok()?;
+            dialog.SetTitle(&HSTRING::from(title)).ok()?;
+            if let Some(ext) = std::path::Path::new(default_name).extension() {
+                dialog.SetDefaultExtension(&HSTRING::from(ext)).ok()?;
+            }
+            dialog.Show(None).ok()?;
+            dialog_path(dialog.GetResult().ok()?)
         }
     });
     task.await.ok().flatten()

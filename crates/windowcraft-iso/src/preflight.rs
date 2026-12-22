@@ -1,6 +1,9 @@
 // Made by Nordan
 //! Pre-build checks for elevation, NTFS, free space, DISM version and media layout.
 
+pub(crate) mod paths;
+pub use paths::check_export;
+
 use crate::builder::BuildRequest;
 use crate::mount::MountedIso;
 use crate::recipe;
@@ -23,6 +26,9 @@ pub const MIN_DISM_BUILD_FOR_26100: u16 = 26_100;
 pub enum PreflightIssue {
     NotElevated,
     WorkNotNtfs { filesystem: String },
+    UnsafePath { path: String },
+    ReportConflict { path: String },
+    OutputSpace { required_bytes: u64, available_bytes: u64 },
     InsufficientSpace { required_bytes: u64, available_bytes: u64 },
     DismMissing { detail: String },
     DismTooOld { dism_build: u16, image_build: u32 },
@@ -30,6 +36,7 @@ pub enum PreflightIssue {
     MissingInstallImage,
     SplitInstallImage,
     InvalidEdition { index: u32 },
+    EditionChanged,
     ServerEdition { edition_id: String },
     InvalidRecipe { detail: String },
     UpdateMissing { path: String },
@@ -41,6 +48,10 @@ impl PreflightIssue {
     pub fn english(&self) -> String {
         match self {
             Self::NotElevated => "Administrator privileges are required.".to_owned(),
+            Self::UnsafePath { path } => format!("Check that {path} is accessible and separate from the input and working files."),
+            Self::OutputSpace { required_bytes, available_bytes } => format!(
+                "The output drive needs {} MiB free and has {} MiB.", required_bytes.div_ceil(1 << 20), available_bytes >> 20
+            ),
             Self::WorkNotNtfs { filesystem } => {
                 format!("Work folder must be on NTFS; found {filesystem}.")
             }
@@ -58,13 +69,22 @@ impl PreflightIssue {
             Self::SourceIsoMissing => "Source ISO file does not exist.".to_owned(),
             Self::MissingInstallImage => "Source media has no sources\\install.wim or sources\\install.esd.".to_owned(),
             Self::SplitInstallImage => "Split sources\\install.swm images are not supported.".to_owned(),
+            Self::ReportConflict { path } => format!("Cannot replace {path} with an ISO report. Choose another output folder."),
             Self::InvalidEdition { index } => format!("Edition index {index} was not found in the install image."),
+            Self::EditionChanged => "The selected edition changed. Open the ISO again.".to_owned(),
             Self::ServerEdition { edition_id } => format!("Windows Server edition {edition_id} is not supported."),
             Self::InvalidRecipe { detail } => format!("Recipe is invalid: {detail}"),
             Self::UpdateMissing { path } => format!("Update file not found: {path}"),
             Self::CleanupFailed { detail } => format!("Failed to clean stale mounts or hives: {detail}"),
         }
     }
+}
+
+pub(crate) fn check_edition(selected: Option<&ImageInfo>, actual: &ImageInfo) -> crate::error::Result<()> {
+    if selected.is_some_and(|expected| expected != actual) {
+        return Err(crate::IsoError::Preflight(vec![PreflightIssue::EditionChanged]));
+    }
+    Ok(())
 }
 
 impl std::fmt::Display for PreflightIssue {
@@ -141,7 +161,9 @@ pub fn evaluate(facts: &PreflightFacts) -> Vec<PreflightIssue> {
 
     if !facts.source_iso_exists {
         issues.push(PreflightIssue::SourceIsoMissing);
-    } else if facts.media_checked {
+    } else if !facts.media_checked {
+        issues.push(PreflightIssue::MissingInstallImage);
+    } else {
         if facts.has_split_wim {
             issues.push(PreflightIssue::SplitInstallImage);
         }
@@ -300,8 +322,17 @@ fn gather_facts(request: &BuildRequest, work: &Path) -> (PreflightFacts, Option<
 
 /// Runs all read-only preflight checks and returns every failed condition.
 pub fn preflight(request: &BuildRequest, work: &Path) -> Vec<PreflightIssue> {
-    let (facts, _) = gather_facts(request, work);
-    evaluate(&facts)
+    checked_facts(request, work).0
+}
+
+fn checked_facts(request: &BuildRequest, work: &Path) -> (Vec<PreflightIssue>, Option<ImageInfo>) {
+    let (facts, image) = gather_facts(request, work);
+    let mut issues = evaluate(&facts);
+    let bytes = facts.source_iso_bytes.min(request.recipe.iso_size_limit_bytes.unwrap_or(u64::MAX));
+    if let Err(issue) = paths::check(work, &request.source_iso, &request.recipe.updates, &request.output, bytes) {
+        issues.push(issue);
+    }
+    (issues, image)
 }
 
 /// Runs preflight checks and cleans stale hives and orphaned DISM mounts before starting a build.
@@ -309,8 +340,7 @@ pub(crate) fn run_stage_preflight(
     request: &BuildRequest,
     work: &Path,
 ) -> std::result::Result<Option<ImageInfo>, Vec<PreflightIssue>> {
-    let (facts, chosen) = gather_facts(request, work);
-    let issues = evaluate(&facts);
+    let (issues, chosen) = checked_facts(request, work);
     if !issues.is_empty() {
         return Err(issues);
     }
@@ -355,6 +385,21 @@ mod tests {
     #[test]
     fn valid_facts_produce_no_issues() {
         assert!(evaluate(&passing_facts()).is_empty());
+    }
+
+    #[test]
+    fn a_reused_index_does_not_authorize_another_build_or_edition() {
+        let mut image = ImageInfo {
+            index: 1, name: "Windows 11 Pro".into(), edition: "Professional".into(),
+            architecture: "x64".into(), build: "26100".into(),
+        };
+        let selected = image.clone();
+        assert!(check_edition(Some(&selected), &image).is_ok());
+        image.build = "26300".into();
+        assert!(check_edition(Some(&selected), &image).is_err());
+        image.build = selected.build.clone();
+        image.edition = "Core".into();
+        assert!(check_edition(Some(&selected), &image).is_err());
     }
 
     #[test]

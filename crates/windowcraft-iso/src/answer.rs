@@ -121,33 +121,29 @@ pub fn autounattend(options: &AnswerOptions) -> String {
     } else {
         ""
     };
-    // WinGet exists only once a user has logged on, so a profile that installs
-    // applications cannot run from SetupComplete, which runs as SYSTEM.
-    let first_logon = if options.run_profile_at_logon {
-        let apply = format!(
-            r#"cmd /c ""{BUNDLE_DIRECTORY}\windowcraft.exe" --config "{BUNDLE_DIRECTORY}\profile.json" --run""#
-        );
-        // No uninstaller exists here, so the bundle cleans up after its one run.
-        let purge = format!(r#"cmd /c ""{BUNDLE_DIRECTORY}\windowcraft.exe" --purge-data""#);
-        let remove = format!(r#"cmd /c rd /s /q "{BUNDLE_DIRECTORY}""#);
-        let commands: String = [
-            ("Apply WindowCraft profile", apply),
-            ("Remove WindowCraft data", purge),
-            ("Remove WindowCraft", remove),
-        ]
-        .iter()
-        .enumerate()
-        .map(|(index, (description, command))| {
-            format!(
-                "        <SynchronousCommand wcm:action=\"add\">\n          <Order>{}</Order>\n          <CommandLine>{}</CommandLine>\n          <Description>{description}</Description>\n        </SynchronousCommand>\n",
-                index + 1,
-                escape_xml(command)
-            )
-        })
-        .collect();
-        format!("      <FirstLogonCommands>\n{commands}      </FirstLogonCommands>\n")
-    } else {
+    // Setup can start all FirstLogonCommands at once. Wait for the app before
+    // removing its two files, without touching an existing user's snapshots.
+    let mut logon = Vec::new();
+    if options.dark_mode {
+        // The first account may already exist when SetupComplete edits Default.
+        for name in ["AppsUseLightTheme", "SystemUsesLightTheme"] {
+            logon.push(format!(
+                r#"reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v {name} /t REG_DWORD /d 0 /f"#
+            ));
+        }
+    }
+    if options.run_profile_at_logon {
+        logon.push(format!(
+            r#"pushd "{BUNDLE_DIRECTORY}" && (start "" /wait ".\windowcraft.exe" --config ".\profile.json" --run & set "wcResult=!errorlevel!" & del /q "windowcraft.exe" "profile.json" & popd & rd "{BUNDLE_DIRECTORY}" & exit /b !wcResult!)"#
+        ));
+    }
+    let first_logon = if logon.is_empty() {
         String::new()
+    } else {
+        let line = escape_xml(&format!("cmd.exe /d /v:on /c {}", logon.join(" & ")));
+        format!(
+            "      <FirstLogonCommands>\n        <SynchronousCommand wcm:action=\"add\">\n          <Order>1</Order>\n          <CommandLine>{line}</CommandLine>\n          <Description>Apply WindowCraft setup choices</Description>\n        </SynchronousCommand>\n      </FirstLogonCommands>\n"
+        )
     };
     let oobe = component(
         "Microsoft-Windows-Shell-Setup",
@@ -350,14 +346,32 @@ mod tests {
     }
 
     #[test]
-    fn bundled_profiles_run_at_first_logon_with_escaped_quotes() {
+    fn first_logon_waits_for_the_bundle_and_preserves_unrelated_data() {
         let xml = autounattend(&AnswerOptions { run_profile_at_logon: true, ..AnswerOptions::default() });
-        assert!(xml.contains("<FirstLogonCommands>"));
-        let apply = xml.find("windowcraft.exe&quot; --config").unwrap();
-        let purge = xml.find("windowcraft.exe&quot; --purge-data").unwrap();
-        let remove = xml.find("rd /s /q").unwrap();
-        assert!(apply < purge && purge < remove, "the bundle must run before it removes itself");
-        assert!(!autounattend(&AnswerOptions::default()).contains("FirstLogonCommands"));
+        assert_eq!(xml.matches("<CommandLine>").count(), 1);
+        let apply = xml.find(r#"start &quot;&quot; /wait &quot;.\windowcraft.exe&quot; --config"#).unwrap();
+        let remove = xml.find("del /q &quot;windowcraft.exe&quot; &quot;profile.json&quot;").unwrap();
+        assert!(apply < remove);
+        assert!(xml.contains("&amp;&amp; (start"));
+        assert!(xml.contains("/v:on") && xml.contains("exit /b !wcResult!"));
+        assert!(xml.find("wcResult=!errorlevel!").unwrap() < remove);
+        assert!(!xml.contains("--purge-data") && !xml.contains("rd /s"));
+        assert!(!xml.contains(" & "));
+    }
+
+    #[test]
+    fn first_user_gets_dark_mode_even_if_setup_already_copied_the_default_profile() {
+        let xml = autounattend(&AnswerOptions::default());
+        assert_eq!(xml.matches(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").count(), 2);
+        for name in ["AppsUseLightTheme", "SystemUsesLightTheme"] {
+            assert!(xml.contains(&format!("/v {name} /t REG_DWORD /d 0 /f")));
+        }
+        assert!(!xml.contains("windowcraft.exe"));
+        let light = AnswerOptions { dark_mode: false, ..AnswerOptions::default() };
+        assert!(!autounattend(&light).contains("FirstLogonCommands"));
+        let apps = autounattend(&AnswerOptions { run_profile_at_logon: true, ..light });
+        assert!(apps.contains("--config"));
+        assert!(!apps.contains("Personalize"));
     }
 
 }

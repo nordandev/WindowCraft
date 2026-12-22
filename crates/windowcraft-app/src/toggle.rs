@@ -10,7 +10,9 @@ use crate::theme::Palette;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
 use iced::advanced::widget::{Tree, Widget, tree};
+use iced::advanced::widget::operation::Focusable;
 use iced::advanced::{Clipboard, Renderer as _, Shell};
+use iced::keyboard::{self, key};
 use iced::mouse::{self, Cursor};
 use iced::{
     Border, Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme,
@@ -36,6 +38,7 @@ pub struct Toggle<'a, Message> {
 
 #[derive(Debug)]
 struct State {
+    focused: bool,
     on: bool,
     slide_from: f32,
     slide_start: Option<Instant>,
@@ -47,9 +50,16 @@ struct State {
     stretch_start: Option<Instant>,
 }
 
+impl Focusable for State {
+    fn is_focused(&self) -> bool { self.focused }
+    fn focus(&mut self) { self.focused = true; }
+    fn unfocus(&mut self) { self.focused = false; }
+}
+
 impl State {
     fn new(on: bool) -> Self {
         Self {
+            focused: false,
             on,
             slide_from: if on { 1.0 } else { 0.0 },
             slide_start: None,
@@ -254,6 +264,16 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Toggle<'_, Message> {
         ))
     }
 
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        operation.focusable(None, layout.bounds(), tree.state.downcast_mut::<State>());
+    }
+
     fn update(
         &mut self,
         tree: &mut Tree,
@@ -268,9 +288,21 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Toggle<'_, Message> {
         let state = tree.state.downcast_mut::<State>();
         let now = Instant::now();
         let motion = crate::smooth::motion_enabled();
-        let over = cursor.is_over(layout.bounds());
+        let over = cursor.is_over(layout.bounds().expand(2.0));
+        if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_))) && state.focused {
+            state.unfocus();
+            shell.request_redraw();
+        }
 
         match event {
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(key::Named::Space | key::Named::Enter), repeat, ..
+            }) if state.focused && !shell.is_event_captured() => {
+                if !repeat {
+                    shell.publish((self.on_toggle)(!self.on));
+                }
+                shell.capture_event();
+            }
             Event::Window(window::Event::Unfocused) => {
                 if state.down {
                     state.down = false;
@@ -343,6 +375,16 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Toggle<'_, Message> {
             state.slide(now),
             state.stretch(now),
         );
+        if state.focused {
+            renderer.fill_quad(
+                Quad {
+                    bounds: layout.bounds().expand(4.0),
+                    border: Border { color: self.palette.accent, width: 2.0, radius: (HEIGHT / 2.0 + 4.0).into() },
+                    ..Quad::default()
+                },
+                Color::TRANSPARENT,
+            );
+        }
     }
 
     fn mouse_interaction(
@@ -353,7 +395,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Toggle<'_, Message> {
         _viewport: &Rectangle,
         _renderer: &Renderer,
     ) -> mouse::Interaction {
-        if cursor.is_over(layout.bounds()) {
+        if cursor.is_over(layout.bounds().expand(2.0)) {
             mouse::Interaction::Pointer
         } else {
             mouse::Interaction::None
@@ -371,19 +413,7 @@ impl<'a, Message: Clone + 'a> From<Toggle<'a, Message>> for Element<'a, Message>
 mod tests {
     use super::*;
 
-    fn renderer() -> Renderer {
-        use iced::advanced::renderer::Headless as _;
-        use std::task::{Context, Poll, Waker};
-        let future = Renderer::new(iced::Font::DEFAULT, iced::Pixels(16.0), Some("tiny-skia"));
-        let mut future = std::pin::pin!(future);
-        match future
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-        {
-            Poll::Ready(Some(renderer)) => renderer,
-            _ => panic!("tiny-skia must be available without waiting"),
-        }
-    }
+    use crate::test_renderer as renderer;
 
     #[test]
     fn ease_out_quart_hits_endpoints_and_advances_early() {

@@ -1,5 +1,4 @@
 // Made by Nordan
-//! Messages of the System & Gaming Inspector page.
 
 use super::*;
 
@@ -37,7 +36,7 @@ impl App {
                 if let Some(device) = self.devices.get_mut(index) {
                     match gaming::set_msi(&self.engine, device, enabled) {
                         Ok(_) => device.msi_enabled = enabled,
-                        Err(error) => self.notice = Some(error.to_string()),
+                        Err(error) => self.show_engine_error(&error),
                     }
                 }
             }
@@ -45,7 +44,7 @@ impl App {
                 if let Some(device) = self.devices.get_mut(index) {
                     match gaming::set_priority(&self.engine, device, priority) {
                         Ok(_) => device.priority = priority,
-                        Err(error) => self.notice = Some(error.to_string()),
+                        Err(error) => self.show_engine_error(&error),
                     }
                 }
             }
@@ -54,7 +53,7 @@ impl App {
                 if let Some(entry) = self.autoruns.get_mut(index) {
                     match autoruns::set_enabled_tracked(&self.engine, entry, enabled) {
                         Ok(_) => entry.enabled = enabled,
-                        Err(error) => self.notice = Some(error.to_string()),
+                        Err(error) => self.show_engine_error(&error),
                     }
                 }
             }
@@ -95,10 +94,11 @@ impl App {
                 let lang = self.language;
                 return self.start_job(t(lang, Msg::JobCleaningCaches), move |context| {
                     let total = (targets.len() + orphans.len()).max(1) as f32;
-                    let mut freed = 0;
+                    let mut result = cleaner::CleanResult::default();
                     for (index, target) in targets.iter().enumerate() {
                         context.cancel.check()?;
                         if target.id == cleaner::ISO_TARGET && iso_open {
+                            result.skipped += 1;
                             context.progress(
                                 index as f32 / total,
                                 t(lang, Msg::NoticeIsoWorkFilesSkipped),
@@ -106,21 +106,21 @@ impl App {
                             continue;
                         }
                         context.progress(index as f32 / total, i18n::clean_target(lang, target).0);
-                        freed += cleaner::clean(target).removed_bytes;
+                        result = result.merge(cleaner::clean(target));
                     }
                     for (index, path) in orphans.iter().enumerate() {
                         context.cancel.check()?;
                         context.progress((targets.len() + index) as f32 / total, path.display().to_string());
-                        freed += cleaner::remove_orphan(path).removed_bytes;
+                        result = result.merge(cleaner::remove_orphan(path));
                     }
-                    Ok(format_1(t(lang, Msg::NoticeFreedMb), &(freed >> 20).to_string()))
+                    Ok(actions::cleanup_summary(lang, &result))
                 });
             }
             InspectorPageMessage::BenchRun => {
                 self.bench_running = true;
                 let targets: Vec<Target> = self.catalog.dns.iter().filter_map(Target::from_provider).collect();
                 return Task::perform(
-                    async move { dns_bench::benchmark(targets, 6).await.map_err(|e| e.to_string()) },
+                    async move { dns_bench::benchmark(targets, DNS_ROUNDS).await.map_err(|e| e.to_string()) },
                     |value| Message::InspectorPage(InspectorPageMessage::BenchResults(value)),
                 );
             }
@@ -128,7 +128,7 @@ impl App {
                 self.bench_running = false;
                 match result {
                     Ok(results) => self.show_bench(results),
-                    Err(error) => self.notice = Some(error),
+                    Err(error) => self.show_warning(error),
                 }
             }
         }

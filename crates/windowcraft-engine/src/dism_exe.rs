@@ -411,7 +411,7 @@ mod tests {
 
         assert_eq!(pick_newest(&[]), None);
         assert_eq!(pick_newest(&[(sys.clone(), (10, 0, 22621, 1)), (adk.clone(), (10, 0, 26100, 1))]), Some(adk.clone()));
-        assert_eq!(pick_newest(&[(sys.clone(), (10, 0, 26100, 200)), (adk.clone(), (10, 0, 26100, 1))]), Some(sys));
+        assert_eq!(pick_newest(&[(sys.clone(), (10, 0, 26100, 200)), (adk, (10, 0, 26100, 1))]), Some(sys));
     }
 
     #[test]

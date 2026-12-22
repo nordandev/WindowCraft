@@ -34,6 +34,7 @@
     <!-- Set by setup.exe: the launch checkbox, its UI level (4 is the full UI)
          and the registry key of its own Programs and Features entry. -->
     <Property Id="WCLAUNCH" Secure="yes" />
+    <Property Id="WCSKIPCLEANUP" Secure="yes" />
     <Property Id="WCUILEVEL" Secure="yes" />
     <Property Id="WCBUNDLEKEY" Secure="yes" />
 
@@ -124,12 +125,12 @@
       <ComponentRef Id="BundleInstallLocation" />
     </Feature>
 
-    <!-- Uninstall leaves nothing behind. It runs as SYSTEM to reach every profile,
-         and an upgrade skips it so Time Machine history survives. -->
+    <!-- Full removal checks both exit codes. A damaged installation can
+         skip both steps with WCSKIPCLEANUP=1 and retain user data. -->
     <SetProperty Id="PurgeUserData" Value="&quot;[INSTALLFOLDER]windowcraft.exe&quot; --purge-data"
                  Before="PurgeUserData" Sequence="execute" />
     <CustomAction Id="PurgeUserData" BinaryKey="WixCA" DllEntry="WixQuietExec64"
-                  Execute="deferred" Impersonate="no" Return="ignore" />
+                  Execute="deferred" Impersonate="no" Return="check" />
     <!-- An open WindowCraft window holds its exe and Time Machine database, and
          a window in the user's session cannot be asked to close from the
          installer service. So removing this version, alone or as part of an
@@ -138,7 +139,7 @@
     <SetProperty Id="CloseRunningApp" Value="&quot;[INSTALLFOLDER]windowcraft.exe&quot; --close-running"
                  Before="CloseRunningApp" Sequence="execute" />
     <CustomAction Id="CloseRunningApp" BinaryKey="WixCA" DllEntry="WixQuietExec64"
-                  Execute="deferred" Impersonate="no" Return="ignore" />
+                  Execute="deferred" Impersonate="no" Return="check" />
     <!-- The launch checkbox of setup.exe. msiexec runs this elevated, and
          explorer.exe hands the path to the running shell, so the app starts
          as the signed-in user without elevation. -->
@@ -146,8 +147,8 @@
                   ExeCommand="&quot;[WindowsFolder]explorer.exe&quot; &quot;[INSTALLFOLDER]windowcraft.exe&quot;"
                   Execute="immediate" Impersonate="yes" Return="asyncNoWait" />
     <InstallExecuteSequence>
-      <Custom Action="CloseRunningApp" Before="PurgeUserData">REMOVE="ALL"</Custom>
-      <Custom Action="PurgeUserData" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="CloseRunningApp" Before="PurgeUserData">REMOVE="ALL" AND WCSKIPCLEANUP &lt;&gt; "1"</Custom>
+      <Custom Action="PurgeUserData" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE AND WCSKIPCLEANUP &lt;&gt; "1"</Custom>
       <Custom Action="LaunchAfterSetup" After="InstallFinalize">WCLAUNCH = "1" AND WCUILEVEL = "4" AND NOT REMOVE</Custom>
     </InstallExecuteSequence>
 

@@ -74,17 +74,6 @@
     ]
   },
   {
-    "id": "dev-home",
-    "category": "apps",
-    "modes": ["lite", "core"],
-    "appx": [
-      "Microsoft.Windows.DevHome"
-    ],
-    "requires": [
-      "app-reinstall-block"
-    ]
-  },
-  {
     "id": "cortana",
     "category": "apps",
     "modes": ["lite", "core"],
@@ -705,22 +694,9 @@
         "path": "Microsoft\\WindowsUpdate\\Orchestrator\\UScheduler_Oobe\\OutlookUpdate"
       },
       {
-        "op": "delete_key",
-        "hive": "software",
-        "path": "Microsoft\\WindowsUpdate\\Orchestrator\\UScheduler_Oobe\\DevHomeUpdate"
-      },
-      {
         "op": "set",
         "hive": "software",
         "path": "Microsoft\\WindowsUpdate\\Orchestrator\\UScheduler\\OutlookUpdate",
-        "name": "workCompleted",
-        "kind": "dword",
-        "value": 1
-      },
-      {
-        "op": "set",
-        "hive": "software",
-        "path": "Microsoft\\WindowsUpdate\\Orchestrator\\UScheduler\\DevHomeUpdate",
         "name": "workCompleted",
         "kind": "dword",
         "value": 1
@@ -730,7 +706,8 @@
   {
     "id": "bypass-requirements",
     "category": "setup",
-    "modes": ["lite", "core"],
+    "modes": [],
+    "custom_only": true,
     "registry": [
       {
         "op": "set",
@@ -880,7 +857,8 @@
   {
     "id": "no-device-encryption",
     "category": "setup",
-    "modes": ["lite", "core"],
+    "modes": [],
+    "custom_only": true,
     "registry": [
       {
         "op": "set",

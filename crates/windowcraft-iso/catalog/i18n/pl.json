@@ -12,10 +12,6 @@
    "name": "Microsoft Teams",
    "description": "Usuwa Teams, blokuje jego cichą instalację i ukrywa ikonę Czatu."
   },
-  "dev-home": {
-   "name": "Dev Home",
-   "description": "Usuwa Dev Home i nie pozwala Windows Update zainstalować go ponownie."
-  },
   "cortana": {
    "name": "Cortana",
    "description": "Usuwa aplikację Cortana."
@@ -162,7 +158,7 @@
   },
   "app-reinstall-block": {
    "name": "Blokada ponownych instalacji",
-   "description": "Windows Update nie zainstaluje nowego Outlooka ani Dev Home po instalacji systemu."
+   "description": "Blokuje zaplanowaną instalację nowego Outlooka po instalacji Windows."
   },
   "bypass-requirements": {
    "name": "Pomiń sprawdzanie sprzętu",

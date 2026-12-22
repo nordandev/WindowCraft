@@ -55,14 +55,12 @@ pub(super) fn inspector(app: &App, p: Palette) -> El<'_> {
                 if any {
                     content = content.push(section(t(app.language, Msg::NativeOperations), p.ink_secondary)).push(native);
                 }
-                // Undo on something never applied would write catalog defaults
-                // over whatever this machine really has.
-                let state = app.detections.get(&tweak.id);
-                let undoable = matches!(state, Some(Detection::Applied | Detection::Partial { .. }))
-                    || (state == Some(&Detection::Unknown) && !tweak.undo.is_empty());
+                if let Some(error) = &app.inspect_error {
+                    content = content.push(caption(error.as_str(), p.red));
+                }
                 if tweak.irreversible {
                     content = content.push(caption(t(app.language, Msg::CannotUndoAutomatically), p.amber));
-                } else if undoable {
+                } else if app.can_undo {
                     content = content.push(button(
                         p,
                         t(app.language, Msg::UndoThisTweak),
@@ -70,6 +68,8 @@ pub(super) fn inspector(app: &App, p: Palette) -> El<'_> {
                         Tone::Secondary,
                         app.job.is_none().then(|| Message::Tweaks(TweaksMessage::Undo(tweak.id.clone()))),
                     ));
+                } else if tweak.is_detectable() && !app.inspect_rows.is_empty() {
+                    content = content.push(caption(t(app.language, Msg::NoUndoSnapshot), p.ink_secondary));
                 }
             }
         }

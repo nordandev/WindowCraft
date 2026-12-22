@@ -98,7 +98,7 @@ impl App {
                 let (title, label) = (extensions::localized(&ui.dialog, tag).to_owned(), extensions::localized(&ui.files, tag).to_owned());
                 let patterns = ui.patterns_for(choice.as_deref()).to_owned();
                 return Task::perform(platform::pick_open_files(title, label, patterns), move |files| {
-                    Message::Extension(ExtensionMessage::FilesPicked(id.clone(), choice.clone(), files))
+                    Message::Extension(ExtensionMessage::FilesPicked(id.clone(), choice, files))
                 });
             }
             ExtensionMessage::Choice(id, value) => {

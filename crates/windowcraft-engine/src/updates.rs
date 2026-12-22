@@ -19,23 +19,28 @@ fn accepts_startup(rule: &ServiceRule, actual: StartupType) -> bool {
 }
 
 impl Engine {
-    /// Applies an update mode inside one snapshot session.
     pub fn apply_update_mode(&self, mode: &UpdateMode) -> Result<u64> {
-        let owner = format!("update-mode-{}", mode.id);
-        let session = self.store.begin_session(&format!("Windows Updates: {}", mode.name))?;
-        let outcome = self.update_mode_inner(session, &owner, mode);
-        if outcome.is_err() {
-            // A half-applied policy is worse than none, so a service that
-            // refuses the change takes the registry writes back with it.
-            let records = self.store.changes(session)?;
-            let _ = self.revert_records(session, &records);
-        }
-        let state = if outcome.is_ok() { SessionState::Committed } else { SessionState::Failed };
-        self.store.finish_session(session, state)?;
-        outcome.map(|()| session)
+        self.apply_update_mode_with_cancel(mode, &crate::CancelToken::new())
     }
 
-    fn update_mode_inner(&self, session: u64, owner: &str, mode: &UpdateMode) -> Result<()> {
+    pub fn apply_update_mode_with_cancel(&self, mode: &UpdateMode, cancel: &crate::CancelToken) -> Result<u64> {
+        cancel.check()?;
+        let owner = format!("update-mode-{}", mode.id);
+        let session = self.store.begin_session(&format!("Windows Updates: {}", mode.name))?;
+        let outcome = self.update_mode_inner(session, &owner, mode, cancel);
+        if let Err(error) = outcome {
+            let rollback = self.store.changes(session).and_then(|records| self.revert_records(session, &records));
+            self.store.finish_session(session, SessionState::Failed)?;
+            if let Err(rollback) = rollback {
+                return Err(EngineError::Message(format!("{error}. Could not restore all update settings: {rollback}")));
+            }
+            return Err(error);
+        }
+        self.store.finish_session(session, SessionState::Committed)?;
+        Ok(session)
+    }
+
+    fn update_mode_inner(&self, session: u64, owner: &str, mode: &UpdateMode, cancel: &crate::CancelToken) -> Result<()> {
         let targets: Vec<_> = mode
             .registry
             .iter()
@@ -45,50 +50,55 @@ impl Engine {
             })
             .collect::<Result<_>>()?;
 
-        let mut changes = Vec::with_capacity(targets.len() + mode.services.len());
-        for target in &targets {
-            changes.push(Change::Registry {
-                path: target.path.display(),
-                name: target.name.clone(),
-                before: self.scope.read(&target.path, &target.name)?,
-                after: target.value.clone(),
-                key: None,
-            });
-        }
         let mut service_changes = Vec::new();
         for rule in &mode.services {
-            let before = self.services.query(&rule.name)?.map(|info| info.startup);
-            if rule.startup != StartupType::Disabled && before.is_some_and(|start| accepts_startup(rule, start)) {
-                continue;
-            }
-            service_changes.push(rule);
-            changes.push(Change::Service { name: rule.name.clone(), before, after: rule.startup });
-        }
-        self.store.record(session, owner, &changes)?;
-
-        for target in &targets {
-            self.scope.write_opt(&target.path, &target.name, target.value.as_ref())?;
-        }
-        for rule in service_changes {
-            if self.services.query(&rule.name)?.is_some() {
-                self.services.set_startup(&rule.name, rule.startup)?;
-                if rule.startup == windowcraft_config::StartupType::Disabled {
-                    self.services.stop(&rule.name)?;
+            crate::services::guard_change(&rule.name, rule.startup)?;
+            let Some(info) = self.services.query(&rule.name)? else {
+                if rule.optional {
+                    continue;
                 }
+                return Err(EngineError::NotFound(format!("service {}", rule.name)));
+            };
+            if rule.startup == StartupType::Disabled || !accepts_startup(rule, info.startup) {
+                service_changes.push((rule, info.startup));
             }
         }
-        if self.scope == crate::registry::RegistryScope::System {
-            for folder in &mode.task_folders {
-                let changed = tasks::set_folder_enabled(&folder.path, folder.enabled)?;
-                let records: Vec<Change> = changed
-                    .into_iter()
-                    .map(|(path, before)| Change::Task { path, before, after: folder.enabled })
-                    .collect();
-                self.store.record(session, owner, &records)?;
+        let system = self.scope == crate::registry::RegistryScope::System;
+        let cache = if system && mode.purge_software_distribution {
+            let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
+            let path = PathBuf::from(root).join("SoftwareDistribution");
+            if path.try_exists().map_err(|error| EngineError::io(path.display().to_string(), error))?
+                && !cleaner::plain_root(&path)
+            {
+                return Err(EngineError::Invalid(format!("Unsafe update cache: {}", path.display())));
             }
-            if mode.purge_software_distribution {
-                let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
-                cleaner::clean_dir(&PathBuf::from(root).join("SoftwareDistribution"));
+            Some(path)
+        } else {
+            None
+        };
+        self.write_targets(session, owner, &targets, &[], cancel)?;
+        for (rule, before) in service_changes {
+            cancel.check()?;
+            self.store.record(session, owner, &[Change::Service {
+                name: rule.name.clone(), before: Some(before), after: rule.startup,
+            }])?;
+            self.services.set_startup(&rule.name, rule.startup)?;
+            if rule.startup == StartupType::Disabled {
+                self.services.stop(&rule.name)?;
+            }
+        }
+        if system {
+            for folder in &mode.task_folders {
+                cancel.check()?;
+                for task in tasks::list_folder(&folder.path)?.into_iter().filter(|task| task.enabled != folder.enabled) {
+                    cancel.check()?;
+                    let record = Change::Task { path: task.path.clone(), before: task.enabled, after: folder.enabled };
+                    let indices = self.store.record(session, owner, &[record])?;
+                    // Windows locks some built-in tasks. A refused write has no state to undo.
+                    if tasks::set_enabled(&task.path, folder.enabled).is_err() {
+                        self.store.mark_rolled_back(session, &indices)?;
+                    }
+                }
             }
         }
         // ChangeServiceConfigW can succeed while Windows Update Medic puts
@@ -103,10 +113,22 @@ impl Engine {
         }
         if !reverted.is_empty() {
             return Err(EngineError::Message(format!(
-                "Windows put {} back to its own start type right after the change, so nothing was applied. \
+                "Windows changed the startup mode of {} immediately after the write. \
                  This usually happens while Windows Update is working; try again once it has finished.",
                 reverted.join(", ")
             )));
+        }
+        cancel.check()?;
+        if let Some(path) = cache {
+            use crate::snapshot::{NativeStep, StepState};
+            let mut step = NativeStep::started(true, false);
+            let record = Change::native("Clear the Windows Update cache");
+            let index = self.store.start_step(session, owner, record, &step)?;
+            let result = cleaner::clean_dir(&path);
+            step.permanent = result.removed_files > 0;
+            step.cleanup = Some(result);
+            step.state = StepState::Completed;
+            self.store.update_step(session, index, step)?;
         }
         Ok(())
     }

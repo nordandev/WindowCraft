@@ -530,6 +530,19 @@ pub fn installed() -> Vec<Installed> {
 }
 
 fn installed_in(root: &Path) -> Vec<Installed> {
+    let _lock = UPDATE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !crate::cleaner::plain_root(root) {
+        return Vec::new();
+    }
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            if let Some(id) = entry.file_name().to_str().and_then(|name| name.strip_suffix(".previous"))
+                && valid_id(id)
+            {
+                let _ = recover_install(root, id);
+            }
+        }
+    }
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
@@ -538,10 +551,15 @@ fn installed_in(root: &Path) -> Vec<Installed> {
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .filter_map(|entry| {
             let folder = entry.file_name().to_str()?.to_owned();
+            if !valid_id(&folder) || is_link(&entry.path()) || is_link(&entry.path().join(DATA))
+                || present(&root.join(format!("{folder}.previous")).join(DATA)).unwrap_or(true)
+            {
+                return None;
+            }
             let text = std::fs::read_to_string(entry.path().join(MANIFEST)).ok()?;
             let listing = listing_from(serde_json::from_str(&text).ok()?)?;
             let exe = entry.path().join(listing.entry.as_deref()?);
-            (listing.id == folder && exe.is_file()).then_some(Installed { listing, exe })
+            (listing.id == folder && exe.is_file() && !is_link(&exe)).then_some(Installed { listing, exe })
         })
         .collect();
     found.sort_by(|a, b| a.listing.id.cmp(&b.listing.id));
@@ -575,28 +593,97 @@ fn install_in(
     let (Some(entry), Some(download)) = (listing.entry.as_deref(), listing.download_here()) else {
         return Err(EngineError::Unsupported(format!("{} has no {ARCH} build", listing.id)));
     };
-    lock_dir(root)?;
+    if !valid_id(&listing.id) || !valid_entry(entry) {
+        return Err(EngineError::Invalid(listing.id.clone()));
+    }
+    let _install = INSTALL_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    {
+        let _swap = UPDATE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        lock_dir(root)?;
+        recover_install(root, &listing.id)?;
+    }
     let staging = root.join(format!("{}.download", listing.id));
-    remove_dir(&staging)?;
+    discard_build(&staging)?;
     let result = (|| {
         std::fs::create_dir_all(&staging).map_err(io_error(&staging))?;
         fetch(download, &staging.join(entry))?;
         let manifest = staging.join(MANIFEST);
         std::fs::write(&manifest, &listing.raw).map_err(io_error(&manifest))?;
+        let _swap = UPDATE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         cancel.check()?;
-        let target = root.join(&listing.id);
-        let kept = target.join(DATA);
-        if kept.is_dir() && !is_link(&kept) {
-            let moved = staging.join(DATA);
-            std::fs::rename(&kept, &moved).map_err(io_error(&moved))?;
-        }
-        remove_dir(&target)?;
-        std::fs::rename(&staging, &target).map_err(io_error(&target))
+        swap_build(root, &listing.id, &staging)
     })();
     if result.is_err() {
-        let _ = std::fs::remove_dir_all(&staging);
+        let _ = discard_build(&staging);
     }
     result
+}
+
+// Listing waits for a directory swap, never for a network request.
+static INSTALL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static UPDATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn present(path: &Path) -> Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_error(path)(error)),
+    }
+}
+
+fn discard_build(path: &Path) -> Result<()> {
+    if is_link(path) || present(&path.join(DATA))? {
+        return Err(EngineError::Invalid(format!("Kept extension data at {}", path.display())));
+    }
+    remove_dir(path)
+}
+
+fn recover_install(root: &Path, id: &str) -> Result<()> {
+    let target = root.join(id);
+    let previous = root.join(format!("{id}.previous"));
+    if !present(&previous)? {
+        return Ok(());
+    }
+    if is_link(root) || is_link(&previous) || is_link(&target) || is_link(&previous.join(DATA)) {
+        return Err(EngineError::Invalid(format!("Redirected extension folder for {id}")));
+    }
+    if !present(&target)? {
+        return std::fs::rename(&previous, &target).map_err(io_error(&target));
+    }
+    let data = previous.join(DATA);
+    if present(&data)? {
+        let destination = target.join(DATA);
+        if present(&destination)? {
+            return Err(EngineError::Invalid(format!("Both versions of {id} contain data. Both were kept.")));
+        }
+        std::fs::rename(&data, &destination).map_err(io_error(&destination))?;
+    }
+    discard_build(&previous)
+}
+
+fn swap_build(root: &Path, id: &str, staging: &Path) -> Result<()> {
+    let target = root.join(id);
+    let previous = root.join(format!("{id}.previous"));
+    if !crate::cleaner::plain_root(root) || is_link(&target) || is_link(&target.join(DATA))
+        || is_link(staging) || present(&staging.join(DATA))? || present(&previous)?
+    {
+        return Err(EngineError::Invalid(format!("Unsafe extension folder for {id}")));
+    }
+    if present(&target)? {
+        std::fs::rename(&target, &previous).map_err(io_error(&target))?;
+    }
+    if let Err(error) = std::fs::rename(staging, &target) {
+        recover_install(root, id)?;
+        return Err(io_error(&target)(error));
+    }
+    if let Err(error) = recover_install(root, id) {
+        if present(&previous.join(DATA))? && !present(&target.join(DATA))? {
+            std::fs::rename(&target, staging).map_err(io_error(&target))?;
+            std::fs::rename(&previous, &target).map_err(io_error(&previous))?;
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 pub fn uninstall(id: &str) -> Result<()> {
@@ -607,6 +694,12 @@ fn uninstall_in(root: &Path, id: &str) -> Result<()> {
     if !valid_id(id) {
         return Err(EngineError::Invalid(format!("extension id {id}")));
     }
+    let _install = INSTALL_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _swap = UPDATE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if present(root)? && !crate::cleaner::plain_root(root) {
+        return Err(EngineError::Invalid("Redirected extensions folder".into()));
+    }
+    recover_install(root, id)?;
     remove_dir(&root.join(id))
 }
 
@@ -625,7 +718,8 @@ fn io_error(path: &Path) -> impl FnOnce(std::io::Error) -> EngineError + '_ {
 
 /// A symbolic link or a junction.
 fn is_link(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+    use std::os::windows::fs::MetadataExt;
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_attributes() & 0x400 != 0)
 }
 
 /// Locks the extensions folder to Administrators and SYSTEM. A link in place
@@ -633,6 +727,12 @@ fn is_link(path: &Path) -> bool {
 /// Extensions found in a folder that was not locked could have been changed,
 /// so they are deleted.
 fn lock_dir(root: &Path) -> Result<()> {
+    if let Some(parent) = root.parent()
+        && let Some(base) = parent.ancestors().find(|p| p.exists())
+        && !crate::cleaner::plain_root(base)
+    {
+        return Err(EngineError::Invalid("Redirected extensions folder".into()));
+    }
     if is_link(root) {
         std::fs::remove_dir(root).or_else(|_| std::fs::remove_file(root)).map_err(io_error(root))?;
     }
@@ -646,7 +746,7 @@ fn lock_dir(root: &Path) -> Result<()> {
     }
     if let Ok(entries) = std::fs::read_dir(root) {
         for entry in entries.filter_map(std::result::Result::ok) {
-            remove_dir(&entry.path())?;
+            discard_build(&entry.path())?;
         }
     }
     crate::security::apply_owner_and_dacl(root, crate::security::ADMIN_ONLY_SDDL)
@@ -1115,7 +1215,7 @@ mod tests {
         }
         let mut no_placeholder = with_link(serde_json::json!({ "hosts": ["youtube.com"] }));
         assert!(parse_index(&index(vec![no_placeholder.clone()])).unwrap().is_empty());
-        no_placeholder["ui"]["link"]["placeholder"] = placeholder.clone();
+        no_placeholder["ui"]["link"]["placeholder"] = placeholder;
         assert_eq!(parse_index(&index(vec![no_placeholder.clone()])).unwrap().len(), 1);
         // A link row with file picker fields, or a choice with patterns, is
         // neither kind of row.
@@ -1179,6 +1279,45 @@ mod tests {
         let plain = Installed { listing: hello(), exe: PathBuf::from("hello.exe") };
         assert!(inputs(&plain, Target::Link("https://youtu.be/a", folder)).is_err());
         assert_eq!(inputs(&plain, Target::Files(&[PathBuf::from("a.txt")])).unwrap(), (vec!["a.txt".to_owned()], None));
+    }
+
+    #[test]
+    fn a_failed_swap_and_a_restart_preserve_extension_data() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let target = root.join("hello");
+        let previous = root.join("hello.previous");
+        std::fs::create_dir_all(target.join(DATA)).unwrap();
+        let data = target.join(DATA).join("user.txt");
+        std::fs::write(&data, b"saved").unwrap();
+        assert!(swap_build(root, "hello", &root.join("missing")).is_err());
+        assert_eq!(std::fs::read(&data).unwrap(), b"saved");
+        std::fs::rename(&target, &previous).unwrap();
+        std::fs::create_dir(&target).unwrap();
+        installed_in(root);
+        assert_eq!(std::fs::read(&data).unwrap(), b"saved");
+        assert!(!previous.exists());
+        assert!(discard_build(&target).is_err());
+    }
+
+    #[test]
+    fn a_conflicting_data_folder_blocks_activation_and_preserves_both_copies() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("extensions");
+        install_in(&root, &hello(), &CancelToken::new(), |_, path| {
+            std::fs::write(path, b"exe").map_err(io_error(path))
+        }).unwrap();
+        for name in ["hello", "hello.previous"] {
+            let folder = root.join(name).join(DATA);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("prefs"), name).unwrap();
+        }
+        assert!(recover_install(&root, "hello").is_err());
+        assert!(installed_in(&root).is_empty());
+        assert!(uninstall_in(&root, "hello").is_err());
+        for name in ["hello", "hello.previous"] {
+            assert_eq!(std::fs::read_to_string(root.join(name).join(DATA).join("prefs")).unwrap(), name);
+        }
     }
 
     #[test]

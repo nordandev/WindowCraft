@@ -148,7 +148,6 @@ impl ScmBackend {
         let startup = match start {
             SERVICE_AUTO_START if delayed_auto_start(service) => StartupType::AutomaticDelayedStart,
             SERVICE_AUTO_START => StartupType::Automatic,
-            SERVICE_DEMAND_START => StartupType::Manual,
             SERVICE_DISABLED => StartupType::Disabled,
             SERVICE_BOOT_START => StartupType::Boot,
             SERVICE_SYSTEM_START => StartupType::System,

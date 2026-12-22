@@ -63,11 +63,12 @@ pub const ACCORDION: usize = 4;
 /// How open the sidebar is: 0 is the rail of icons, 1 the full width.
 pub const RAIL: usize = 5;
 pub const DNS_BARS: usize = 6;
+pub(crate) const DNS_ROUNDS: u16 = 6;
 
 /// Motion smaller than this, in logical pixels, is not drawn differently.
 const VISIBLE_PIXEL: f64 = 0.25;
 /// Bars in the DNS benchmark are about this wide at full length.
-const DNS_BAR_PIXELS: f64 = 300.0;
+pub(crate) const DNS_BAR_PIXELS: f64 = 520.0;
 
 /// Below this release speed the drawer settles by position instead.
 const FLICK_THRESHOLD: f64 = 60.0;
@@ -282,16 +283,27 @@ pub enum Inspected {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExitAction {
+    Close,
+    Relaunch,
+    Update(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confirm {
+    DiscardQueue(ExitAction),
     DisableUpdates,
     RollbackSession(u64),
     EraseDisk { number: u32, disk: DiskIdentity },
     /// Discards a mounted image an earlier ISO build left behind.
     IsoRecover,
-    /// Starts a build whose groups stop Windows Update or repair; `disk` is
-    /// set when the build goes to a USB drive.
-    IsoBreaksServicing(Option<(u32, DiskIdentity)>),
+    IsoReview { disk: Option<(u32, DiskIdentity)>, groups: Vec<String> },
+    IsoResume(ResumeChanges),
     IrreversibleTweak(String),
+    ReviewTweaks(Vec<String>),
+    RunAction(String),
+    RemoveAppx(Vec<String>),
+    RunFeature(String),
     QuitDuringJob,
 }
 
@@ -385,6 +397,7 @@ pub enum Message {
     Inspect(Inspected),
     /// Rows for the item they were read for; a late answer for another one is dropped.
     InspectRows(Inspected, Vec<InspectRow>),
+    InspectResult(Inspected, Result<(Vec<InspectRow>, bool), String>),
     CloseInspector,
     // Jobs and dialogs
     Job(JobEvent),
@@ -418,6 +431,7 @@ pub enum Queue {
 pub enum JobKind {
     #[default]
     Other,
+    Dns,
     /// Installs, updates or removes an extension; the installed list is read
     /// again when it ends.
     ExtensionChange,
@@ -452,6 +466,10 @@ pub struct IsoState {
     pub ms_language: Option<String>,
     /// The ISO is being read for its editions.
     pub opening: bool,
+    image_request: u64,
+    preferred_edition: String,
+    update_request: u64,
+    update_hashes: BTreeMap<String, String>,
     pub images: Vec<ImageInfo>,
     pub selected: Option<u32>,
     /// Mode, removal groups, options and updates of the next build.
@@ -489,13 +507,13 @@ pub struct App {
     pub settings: Settings,
     /// A schedule change is running. The next one waits for it, see `save_schedule`.
     pub schedule_busy: bool,
+    pub schedule_error: Option<String>,
     pub window: Option<u64>,
     pub page: Page,
     pub query: String,
     pub hits: Vec<SearchHit>,
     pub notice: Option<String>,
-    /// The notice text when it reports a failed job, so it gets a warning icon.
-    pub notice_failed: Option<String>,
+    pub(crate) notice_warning: bool,
     pub app_update: AppUpdate,
     /// The banner about a newer release shows until it is dismissed.
     pub app_update_banner: bool,
@@ -559,6 +577,8 @@ pub struct App {
     // Drawer
     pub inspected: Option<Inspected>,
     pub inspect_rows: Vec<InspectRow>,
+    pub can_undo: bool,
+    pub inspect_error: Option<String>,
     grip_hover: bool,
     drag: DragGesture,
     /// Unknown until the listener reports a move. A press before that starts
@@ -672,6 +692,7 @@ impl App {
         let saved = settings::load();
         timeline.channels[RAIL].snap(if saved.sidebar_collapsed { 0.0 } else { 1.0 });
         let ms_arch = if info.architecture == "ARM64" { msdownload::Arch::Arm64 } else { msdownload::Arch::X64 };
+        let resume = builder::resumable(&work_dir());
         let mut app = Self {
             catalog,
             engine,
@@ -682,12 +703,13 @@ impl App {
             language,
             settings: saved,
             schedule_busy: false,
+            schedule_error: None,
             window: None,
             page: Page::Applications,
             query: String::new(),
             hits: Vec::new(),
             notice: None,
-            notice_failed: None,
+            notice_warning: false,
             app_update: AppUpdate::NotChecked,
             app_update_banner: false,
             modifiers: Modifiers::default(),
@@ -703,7 +725,7 @@ impl App {
             selected_tweaks: BTreeSet::new(),
             detections: BTreeMap::new(),
             options: BTreeMap::new(),
-            dns_choice: "Default".to_owned(),
+            dns_choice: String::new(),
             imported: Profile::new(),
             selected_appx: BTreeSet::new(),
             selected_features: BTreeSet::new(),
@@ -717,13 +739,20 @@ impl App {
                 ms_release: None,
                 ms_language: None,
                 opening: false,
+                image_request: 0,
+                preferred_edition: String::new(),
+                update_request: 0,
+                update_hashes: BTreeMap::new(),
                 images: Vec::new(),
                 selected: None,
-                recipe: Recipe::default(),
+                recipe: Recipe {
+                    compression: resume.as_ref().map(|plan| plan.compression).unwrap_or_default(),
+                    ..Recipe::default()
+                },
                 size_limit: String::new(),
-                output: String::new(),
-                keep_work: false,
-                resume: builder::resumable(&work_dir()),
+                output: resume.as_ref().map(|plan| plan.output.display().to_string()).unwrap_or_default(),
+                keep_work: resume.as_ref().is_some_and(|plan| plan.keep_working_files),
+                resume,
                 disks: Vec::new(),
             },
             extensions: ExtensionList::NotFetched,
@@ -748,6 +777,8 @@ impl App {
             display_toggles: gaming::display_toggles(),
             inspected: None,
             inspect_rows: Vec::new(),
+            can_undo: false,
+            inspect_error: None,
             grip_hover: false,
             drag: DragGesture::new(Axis::Horizontal),
             pointer: None,
@@ -788,7 +819,7 @@ impl App {
             if app.find_tweak(&id).is_some() {
                 startup.push(app.open_inspector(Inspected::Tweak(id)));
             } else {
-                app.notice = Some(format_1(t(app.language, Msg::NoticeUnknownInspect), &id));
+                app.show_warning(format_1(t(app.language, Msg::NoticeUnknownInspect), &id));
             }
         }
         let startup = Task::batch(startup);
@@ -816,9 +847,6 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
             window::open_events().map(Message::WindowOpened),
-            window::close_requests().map(|_| Message::CloseRequested),
-            // Raw, because a focused text field captures Escape otherwise.
-            event::listen_raw(keyboard_event),
             iced::system::theme_changes().map(|_| Message::SystemThemeChanged),
             Subscription::run(crate::remote::requests).map(Message::Remote),
         ];
@@ -912,6 +940,28 @@ impl App {
         }
     }
 
+    fn start_tracked_job(
+        &mut self,
+        label: &str,
+        queue: Option<Queue>,
+        body: impl FnOnce(&JobContext, &dyn Fn(&str)) -> EngineResult<String> + Send + 'static,
+    ) -> Task<Message> {
+        let done = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let completed = done.clone();
+        let busy = self.job.is_some();
+        let task = self.start_queue_job(label, queue, move |context| {
+            body(context, &|id| {
+                if let Ok(mut items) = completed.lock() {
+                    items.push(id.to_owned());
+                }
+            })
+        });
+        if !busy && let Some(job) = &mut self.job {
+            job.done = Some(done);
+        }
+        task
+    }
+
     /// Starts a job. When it ends, only the items of `queue` it finished are
     /// unticked, so a quick toggle never wipes a selection the user is still
     /// building.
@@ -922,8 +972,11 @@ impl App {
         body: impl FnOnce(&JobContext) -> EngineResult<String> + Send + 'static,
     ) -> Task<Message> {
         if self.job.is_some() {
-            self.notice = Some(t(self.language, Msg::NoticeAnotherOperationRunning).to_owned());
+            self.show_warning(t(self.language, Msg::NoticeAnotherOperationRunning).to_owned());
             return Task::none();
+        }
+        if self.notice_warning && label == self.last_log_label {
+            self.dismiss_notice();
         }
         let handle = jobs::spawn(label, body);
         let sent = queue.map(|queue| self.selection(queue).iter().cloned().collect()).unwrap_or_default();
@@ -955,8 +1008,9 @@ impl App {
         kind: JobKind,
         body: impl FnOnce(&JobContext) -> EngineResult<String> + Send + 'static,
     ) -> Task<Message> {
+        let busy = self.job.is_some();
         let task = self.start_queue_job(label, None, body);
-        if let Some(job) = &mut self.job {
+        if !busy && let Some(job) = &mut self.job {
             job.kind = kind;
         }
         task
@@ -990,14 +1044,94 @@ impl App {
         self.save_folder.clone().unwrap_or_else(windowcraft_engine::win::downloads_dir)
     }
 
-    fn queued_count(&self) -> usize {
-        match self.page {
-            Page::Applications => self.selected_apps.len(),
-            Page::Tweaks if self.tab == TweakTab::Appx => self.selected_appx.len(),
-            Page::Tweaks => self.selected_tweaks.len() + self.imported.toggles.len() + self.imported.segmented.len(),
-            Page::System => self.selected_features.len(),
-            _ => 0,
+    pub(crate) fn queue_len(&self, queue: Queue) -> usize {
+        let count = self.selection(queue).len();
+        if queue == Queue::Tweaks {
+            count + self.imported.toggles.len() + self.imported.segmented.len()
+        } else {
+            count
         }
+    }
+
+    pub(crate) fn queues(&self) -> impl Iterator<Item = (Queue, usize)> + '_ {
+        [Queue::Tweaks, Queue::Apps, Queue::Appx, Queue::Features]
+            .into_iter()
+            .map(|queue| (queue, self.queue_len(queue)))
+            .filter(|(_, count)| *count != 0)
+    }
+
+    pub(crate) fn queued_count(&self) -> usize {
+        self.queue_len(match self.page {
+            Page::Applications => Queue::Apps,
+            Page::Tweaks if self.tab == TweakTab::Appx => Queue::Appx,
+            Page::Tweaks => Queue::Tweaks,
+            Page::System => Queue::Features,
+            _ => return 0,
+        })
+    }
+
+    fn dismiss_notice(&mut self) {
+        self.notice = None;
+        self.notice_warning = false;
+        self.needs_elevation = false;
+    }
+
+    fn show_notice(&mut self, text: String) {
+        self.notice = Some(text);
+        self.notice_warning = false;
+        self.needs_elevation = false;
+    }
+
+    fn show_warning(&mut self, text: String) {
+        self.show_notice(text);
+        self.notice_warning = true;
+    }
+
+    fn show_engine_error(&mut self, error: &EngineError) {
+        self.show_warning(i18n::error_text(self.language, error));
+        self.needs_elevation = matches!(error, EngineError::NeedsElevation(_));
+    }
+
+    fn request_exit(&mut self, action: ExitAction) -> Task<Message> {
+        if self.quit_pending {
+            return Task::none();
+        }
+        let replacing_dialog = self.confirm.is_some();
+        if self.job.is_some() {
+            if action == ExitAction::Close {
+                self.confirm = Some(Confirm::QuitDuringJob);
+            } else {
+                self.show_warning(t(self.language, Msg::NoticeAnotherOperationRunning).to_owned());
+                return Task::none();
+            }
+        } else if self.queues().next().is_some() {
+            self.confirm = Some(Confirm::DiscardQueue(action));
+        } else {
+            return self.finish_exit(action);
+        }
+        if replacing_dialog {
+            return widget::operation::focus(crate::press::answer_id(false));
+        }
+        Task::none()
+    }
+
+    fn finish_exit(&mut self, action: ExitAction) -> Task<Message> {
+        if self.job.is_some() {
+            return self.request_exit(action);
+        }
+        match action {
+            ExitAction::Close => return iced::exit(),
+            ExitAction::Relaunch => match sysinfo::relaunch_elevated() {
+                Ok(()) => return iced::exit(),
+                Err(EngineError::NeedsElevation(_)) => self.show_warning(t(self.language, Msg::NoticeRelaunchFailed).to_owned()),
+                Err(error) => self.show_engine_error(&error),
+            },
+            ExitAction::Update(setup) => match app_update::start_install(&setup) {
+                Ok(()) => return iced::exit(),
+                Err(error) => self.app_update = AppUpdate::Failed(i18n::error_text(self.language, &error)),
+            },
+        }
+        Task::none()
     }
 
     pub fn dock_visible(&self) -> bool {
@@ -1130,7 +1264,7 @@ impl App {
         let mut page = cli.open.map(|page| page.0);
         if wants_selection {
             if self.job.is_some() {
-                self.notice = Some(t(self.language, Msg::NoticeAnotherOperationRunning).to_owned());
+                self.show_warning(t(self.language, Msg::NoticeAnotherOperationRunning).to_owned());
             } else {
                 match crate::cli::load_selection(&cli, &self.catalog) {
                     Ok(Some(resolved)) => {
@@ -1138,7 +1272,7 @@ impl App {
                         page = page.or(Some(Page::Tweaks));
                     }
                     Ok(None) => {}
-                    Err(error) => self.notice = Some(format_1(t(self.language, Msg::NoticeImportFailed), &error)),
+                    Err(error) => self.show_warning(format_1(t(self.language, Msg::NoticeImportFailed), &error)),
                 }
             }
         }
@@ -1154,18 +1288,47 @@ impl App {
             if self.find_tweak(&id).is_some() {
                 tasks.push(self.open_inspector(Inspected::Tweak(id)));
             } else {
-                self.notice = Some(format_1(t(self.language, Msg::NoticeUnknownInspect), &id));
+                self.show_warning(format_1(t(self.language, Msg::NoticeUnknownInspect), &id));
             }
         }
         Task::batch(tasks)
     }
 
+    fn skip_unavailable(&mut self) {
+        let mut skipped = Vec::new();
+        for (id, status) in &self.detections {
+            if *status == Detection::Unavailable && (
+                self.selected_tweaks.remove(id)
+                || self.imported.toggles.remove(id).is_some()
+                || self.imported.segmented.remove(id).is_some()
+            ) {
+                skipped.push(self.catalog.tweak(id).map_or(id.as_str(), |t| t.name.as_str()));
+            }
+        }
+        if !skipped.is_empty() {
+            self.imported.tweaks.retain(|id| self.selected_tweaks.contains(id));
+            let message = format_1(t(self.language, Msg::NoticeUnavailable), &skipped.join(", "));
+            let notice = match self.notice.take() {
+                Some(previous) => format!("{previous}. {message}"),
+                None => message,
+            };
+            self.show_warning(notice);
+            self.update_dock();
+        }
+    }
+
     /// Ticks a tweak and unticks the others in its `exclusive` group.
     fn select_tweak(&mut self, id: String) {
+        if self.catalog.tweak(&id).is_none_or(|t| t.kind != TweakKind::Check || t.is_retired()) {
+            return;
+        }
         for peer in self.catalog.exclusive_peers(&id) {
             self.selected_tweaks.remove(peer);
         }
-        self.selected_tweaks.insert(id);
+        self.imported.tweaks.retain(|item| self.selected_tweaks.contains(item));
+        if self.selected_tweaks.insert(id.clone()) {
+            self.imported.tweaks.push(id);
+        }
     }
 
     /// Ticks what the plan names and opens its first page. It adds to what
@@ -1174,6 +1337,7 @@ impl App {
         for id in self.catalog.clone().preset(plan.preset) {
             self.select_tweak(id.clone());
         }
+        self.skip_unavailable();
         if plan.appx_defaults {
             self.selected_appx.extend(self.catalog.presets.appx_default.iter().cloned());
         }
@@ -1220,6 +1384,8 @@ impl App {
         self.animate(DRAWER, f64::from(INSPECTOR_WIDTH));
         self.inspected = Some(inspected.clone());
         self.inspect_rows.clear();
+        self.can_undo = false;
+        self.inspect_error = None;
         self.load_inspect_rows(inspected)
     }
 
@@ -1244,15 +1410,18 @@ impl App {
         let option = self.options.get(id).cloned();
         self.blocking(
             move |engine| {
-                let Some(tweak) = tweak else { return (inspected, Vec::new()) };
+                let Some(tweak) = tweak else { return (inspected, Ok((Vec::new(), false))) };
                 let action = match tweak.kind {
                     TweakKind::Toggle => TweakAction::Set(true),
                     TweakKind::Segmented => TweakAction::Select(option.unwrap_or_default()),
                     _ => TweakAction::Apply,
                 };
-                (inspected, engine.inspect(&tweak, &action).unwrap_or_default())
+                let result = engine.inspect(&tweak, &action)
+                    .and_then(|rows| Ok((rows, engine.can_undo(&tweak)?)))
+                    .map_err(|error| error.to_string());
+                (inspected, result)
             },
-            |(inspected, rows)| Message::InspectRows(inspected, rows),
+            |(inspected, result)| Message::InspectResult(inspected, result),
         )
     }
 
@@ -1269,70 +1438,70 @@ impl App {
         let engine = self.engine.clone();
         let session_label = label.to_owned();
         let lang = self.language;
-        let done = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let finished = done.clone();
-        // A refused start leaves the running job in place, which must keep its own tracker.
-        let busy = self.job.is_some();
-        let task = self.start_queue_job(label, queue, move |context| {
+        self.start_tracked_job(label, queue, move |context, done| {
             let total = items.len().max(1) as f32;
             let borrowed: Vec<(&Tweak, TweakAction)> = items.iter().map(|(tweak, action)| (tweak, action.clone())).collect();
             let report = engine.run(&session_label, &borrowed, &context.cancel, |index, name| {
                 context.progress(index as f32 / total, name);
             })?;
-            if let Ok(mut finished) = finished.lock() {
-                finished.clone_from(&report.applied);
+            for id in &report.applied {
+                done(id);
+            }
+            let mut cleanup = String::new();
+            if report.applied.iter().any(|id| id == "delete-temp-files")
+                && let Some(result) = engine.store.cleanup_result(report.session)?
+            {
+                cleanup = format!(". {}", actions::cleanup_summary(lang, &result));
+                context.log(cleanup.trim_start_matches(". "));
             }
             if report.cancelled {
-                Ok(format_2(t(lang, Msg::NoticeCancelledAfter), &report.applied.len().to_string(), &items.len().to_string()))
+                Ok(format_2(t(lang, Msg::NoticeCancelledAfter), &report.applied.len().to_string(), &items.len().to_string()) + &cleanup)
             } else if report.failed.is_empty() {
-                Ok(format_1(t(lang, Msg::NoticeItemsApplied), &report.applied.len().to_string()))
+                Ok(format_1(t(lang, Msg::NoticeItemsApplied), &report.applied.len().to_string()) + &cleanup)
             } else {
                 let (name, reason) = &report.failed[0];
                 let first = format!("{name}: {reason}");
-                Err(EngineError::Invalid(format_2(t(lang, Msg::NoticeFailures), &report.failed.len().to_string(), &first)))
+                Err(batch_failure(lang, report.failed.len(), first))
             }
-        });
-        if !busy && let Some(job) = &mut self.job {
-            job.done = Some(done);
-        }
-        task
+        })
     }
 
     fn selected_profile(&self) -> Profile {
         let mut profile = Profile::new();
-        profile.tweaks = self.selected_tweaks.iter().cloned().collect();
+        profile.tweaks = self.ordered_selection();
         profile.apps = self.selected_apps.iter().cloned().collect();
         profile.features = self.selected_features.iter().cloned().collect();
         profile.appx_remove = self.selected_appx.iter().cloned().collect();
-        profile.segmented = self.options.iter().filter(|(_, option)| option.as_str() != "Enabled").map(|(k, v)| (k.clone(), v.clone())).collect();
-        // What an import queued but nothing applied yet goes out unchanged.
-        profile.segmented.extend(self.imported.segmented.clone());
+        profile.segmented.clone_from(&self.imported.segmented);
         profile.toggles = self.imported.toggles.clone();
         profile.update_mode.clone_from(&self.imported.update_mode);
         profile.services.clone_from(&self.imported.services);
-        if self.dns_choice != "Default" {
-            profile.dns = Some(self.dns_choice.clone());
-        }
+        profile.dns.clone_from(&self.imported.dns);
         profile
     }
 
     /// Takes over every section of a profile. Returns true when it holds an
     /// update mode or service rules, which the GUI keeps without applying.
-    fn apply_loaded_profile(&mut self, profile: Profile) -> bool {
-        self.selected_tweaks = profile.tweaks.into_iter().collect();
+    fn apply_loaded_profile(&mut self, mut profile: Profile) -> bool {
+        let omitted = profile.omit_retired(&self.catalog);
+        if !omitted.is_empty() {
+            self.show_warning(format_1(t(self.language, Msg::NoticeRetired), &omitted.join(", ")));
+        }
+        self.selected_tweaks = profile.tweaks.iter().cloned().collect();
         self.selected_apps = profile.apps.into_iter().collect();
         self.selected_features = profile.features.into_iter().collect();
         self.selected_appx = profile.appx_remove.into_iter().collect();
-        if let Some(dns) = profile.dns {
-            self.dns_choice = dns;
-        }
+        self.dns_choice = profile.dns.clone().unwrap_or_default();
         self.imported = Profile {
+            tweaks: profile.tweaks,
+            dns: profile.dns,
             toggles: profile.toggles,
             segmented: profile.segmented,
             update_mode: profile.update_mode,
             services: profile.services,
             ..Profile::new()
         };
+        self.skip_unavailable();
         self.update_dock();
         self.imported.update_mode.is_some() || !self.imported.services.is_empty()
     }
@@ -1355,29 +1524,29 @@ impl App {
         }
         self.iso.size_limit = loaded.iso_size_limit_bytes.map(|bytes| (bytes / 1_000_000).to_string()).unwrap_or_default();
         if !loaded.source_iso.is_empty() {
-            self.iso.path = std::mem::take(&mut loaded.source_iso);
+            self.iso.set_source(std::mem::take(&mut loaded.source_iso));
         }
         if !loaded.output.is_empty() {
             self.iso.output = std::mem::take(&mut loaded.output);
         }
-        if let Some(image) = self.iso.images.iter().find(|image| !loaded.edition.is_empty() && image.edition == loaded.edition) {
-            self.iso.selected = Some(image.index);
+        self.iso.preferred_edition = std::mem::take(&mut loaded.edition);
+        if !self.iso.preferred_edition.is_empty() {
+            self.iso.choose_edition();
         }
-        loaded.edition.clear();
+        self.iso.update_hashes.clear();
         self.iso.recipe = loaded;
     }
 
-    /// Asks first when a selected group stops Windows Update or repair.
     fn request_iso_build(&mut self, disk: Option<(u32, DiskIdentity)>) -> Task<Message> {
-        let recipe = self.current_recipe();
-        let breaks = recipe::selected_groups(&recipe)
-            .into_iter()
-            .any(|id| groups::group(id).is_some_and(|group| group.breaks_servicing));
-        if breaks {
-            self.confirm = Some(Confirm::IsoBreaksServicing(disk));
-            Task::none()
-        } else {
+        if !self.iso.ready() || disk.is_none() && self.iso.output.trim().is_empty() {
+            return Task::none();
+        }
+        let groups = recipe::review_groups(&self.current_recipe());
+        if groups.is_empty() {
             self.iso_job(disk)
+        } else {
+            self.confirm = Some(Confirm::IsoReview { disk, groups });
+            Task::none()
         }
     }
 
@@ -1449,14 +1618,8 @@ impl App {
                 self.save_settings();
             }
             Message::FocusSearch => return self.focus_search(),
-            Message::Relaunch => match sysinfo::relaunch_elevated() {
-                Ok(()) => return iced::exit(),
-                Err(error) => self.notice = Some(error.to_string()),
-            },
-            Message::DismissNotice => {
-                self.notice = None;
-                self.needs_elevation = false;
-            }
+            Message::Relaunch => return self.request_exit(ExitAction::Relaunch),
+            Message::DismissNotice => self.dismiss_notice(),
             Message::GripEnter => {
                 self.grip_hover = true;
                 self.pointer = None;
@@ -1505,7 +1668,7 @@ impl App {
             }
             Message::Launch(target) => {
                 if let Err(error) = windowcraft_engine::shell::launch(&target, None) {
-                    self.notice = Some(error.to_string());
+                    self.show_engine_error(&error);
                 }
             }
             Message::Iso(message) => return self.update_iso(message),
@@ -1528,6 +1691,20 @@ impl App {
                 }
                 return self.open_inspector(inspected);
             }
+            Message::InspectResult(inspected, result) => {
+                if self.inspected.as_ref() == Some(&inspected) {
+                    self.can_undo = false;
+                    self.inspect_error = None;
+                    self.inspect_rows.clear();
+                    match result {
+                        Ok((rows, can_undo)) => {
+                            self.inspect_rows = rows;
+                            self.can_undo = can_undo;
+                        }
+                        Err(error) => self.inspect_error = Some(error),
+                    }
+                }
+            }
             Message::InspectRows(inspected, rows) => {
                 if self.inspected.as_ref() == Some(&inspected) {
                     self.inspect_rows = rows;
@@ -1547,7 +1724,7 @@ impl App {
                     return self.on_confirmed(confirm);
                 }
             }
-            Message::Notice(text) => self.notice = Some(text),
+            Message::Notice(text) => self.show_warning(text),
             Message::Onboarding(step) => return self.on_onboarding(step),
             Message::TipNext => {
                 if let Some(area) = self.tip.take() {
@@ -1565,13 +1742,7 @@ impl App {
                 }
             }
             Message::TipDismiss => self.tip = None,
-            Message::CloseRequested => {
-                // A second close while the job stops means it should not wait.
-                if self.job.is_none() || self.quit_pending {
-                    return iced::exit();
-                }
-                self.confirm = Some(Confirm::QuitDuringJob);
-            }
+            Message::CloseRequested => return self.request_exit(ExitAction::Close),
             Message::Apps(message) => return self.update_apps(message),
             Message::Tweaks(message) => return self.update_tweaks(message),
             Message::System(message) => return self.update_system(message),
@@ -1591,25 +1762,25 @@ impl App {
         self.save_settings();
     }
 
-    /// Saves the settings file. A failure shows a notice, and the choice
-    /// still holds until the app closes, so nothing waits on a file that
-    /// cannot be written.
+    /// On a failed write the current window still keeps the choice.
     fn save_settings(&mut self) -> bool {
         match settings::save(&self.settings) {
             Ok(()) => true,
             Err(error) => {
-                self.notice = Some(format_1(t(self.language, Msg::NoticeFailedToSaveSettings), &error));
+                self.show_warning(format_1(t(self.language, Msg::NoticeFailedToSaveSettings), &error));
                 false
             }
         }
     }
 
-    /// Saves the check settings, then creates or removes the scheduled task.
-    /// Saves the choice and brings the scheduled task in line with it. Only
-    /// one change runs at a time, so an older delete can never land after a
-    /// newer create; the one that ends checks the choice again.
+    /// Serialize scheduler changes so an older delete cannot follow a newer create.
     fn save_schedule(&mut self) -> Task<Message> {
-        self.save_settings();
+        if !self.save_settings() {
+            let saved = settings::load();
+            self.settings.interval = saved.interval;
+            self.settings.after_updates = saved.after_updates;
+            return Task::none();
+        }
         if self.schedule_busy {
             return Task::none();
         }
@@ -1633,7 +1804,7 @@ impl App {
         let description = t(self.language, Msg::SettingsTaskDescription).to_owned();
         self.blocking(
             move |_| settings::apply_schedule(&chosen, &description),
-            move |result| Message::Settings(SettingsMessage::ScheduleApplied(result.or(Ok(())), wanted)),
+            move |result| Message::Settings(SettingsMessage::ScheduleSynced(result, wanted)),
         )
     }
 
@@ -1641,9 +1812,27 @@ impl App {
         self.epoch.elapsed().as_secs_f64()
     }
 
+    fn ordered_selection(&self) -> Vec<String> {
+        let mut profile = Profile::new();
+        let mut remaining = self.selected_tweaks.clone();
+        profile.tweaks.extend(self.imported.tweaks.iter().filter(|id| remaining.remove(*id)).cloned());
+        profile.tweaks.extend(remaining);
+        profile.order_tweaks();
+        profile.tweaks
+    }
+
+    fn warnings(&self) -> Vec<String> {
+        let mut ids: Vec<_> = self.ordered_selection().into_iter()
+            .filter(|id| self.catalog.tweak(id).is_some_and(Tweak::requires_confirmation))
+            .collect();
+        if self.imported.segmented.get("sudo-mode").is_some_and(|mode| mode != "Disabled") {
+            ids.push("sudo-mode".into());
+        }
+        ids
+    }
+
     fn apply_selected_tweaks(&mut self) -> Task<Message> {
-        let items: Vec<(Tweak, TweakAction)> = self
-            .selected_tweaks
+        let items: Vec<(Tweak, TweakAction)> = self.ordered_selection()
             .iter()
             .filter_map(|id| self.catalog.tweak(id))
             .map(|tweak| (tweak.clone(), TweakAction::Apply))
@@ -1682,12 +1871,12 @@ impl App {
     }
 
     fn show_bench(&mut self, results: Vec<BenchResult>) {
-        let slowest = results.iter().filter_map(BenchResult::score).fold(1.0, f64::max);
+        let slowest = results.iter().filter_map(|r| r.score_with_timeouts(DNS_ROUNDS)).fold(1.0, f64::max);
         self.timeline.channels.truncate(DNS_BARS);
         let mode = self.timeline.mode;
         for result in &results {
             let mut channel = windowcraft_physics::Channel::with_precision(0.0, VISIBLE_PIXEL / DNS_BAR_PIXELS);
-            channel.animate_to(result.score().map_or(0.0, |score| score / slowest), mode);
+            channel.animate_to(result.score_with_timeouts(DNS_ROUNDS).map_or(0.0, |score| score / slowest), mode);
             self.timeline.channels.push(channel);
         }
         self.bench = results;
@@ -1696,6 +1885,14 @@ impl App {
     fn on_keyboard(&mut self, event: keyboard::Event) -> Task<Message> {
         match event {
             keyboard::Event::ModifiersChanged(modifiers) => self.modifiers = modifiers,
+            keyboard::Event::KeyPressed { key, .. } if self.confirm.is_some() => {
+                match key.as_ref() {
+                    Key::Named(key::Named::Escape) => self.confirm = None,
+                    Key::Named(key::Named::Tab) => return iced::advanced::widget::operate(crate::press::cycle_answer()),
+                    _ => {}
+                }
+            }
+            keyboard::Event::KeyPressed { repeat: true, key, .. } if !matches!(key, Key::Named(key::Named::Tab)) => {}
             keyboard::Event::KeyPressed { key, modifiers, .. } => match key.as_ref() {
                 Key::Character("k" | "f") if modifiers.control() && self.wizard.is_none() => return self.focus_search(),
                 // On a question screen 1 to 4 pick the answer with that number, and
@@ -1715,9 +1912,7 @@ impl App {
                     return if modifiers.shift() { widget::operation::focus_previous() } else { widget::operation::focus_next() };
                 }
                 Key::Named(key::Named::Escape) => {
-                    if self.confirm.is_some() {
-                        self.confirm = None;
-                    } else if self.wizard.is_some() {
+                    if self.wizard.is_some() {
                         return self.on_onboarding(Onboard::Skip);
                     } else if self.tip.is_some() {
                         self.tip = None;
@@ -1752,7 +1947,8 @@ impl App {
                 })
             }
             Confirm::EraseDisk { number, disk } => self.request_iso_build(Some((number, disk))),
-            Confirm::IsoBreaksServicing(disk) => self.iso_job(disk),
+            Confirm::IsoReview { disk, .. } => self.iso_job(disk),
+            Confirm::IsoResume(changes) => self.resume_job(changes),
             Confirm::IsoRecover => {
                 let (work, lang) = (work_dir(), self.language);
                 self.start_job(t(lang, Msg::JobCleaningIsoWork), move |_| {
@@ -1760,14 +1956,25 @@ impl App {
                     Ok(t(lang, Msg::NoticeIsoRecovered).to_owned())
                 })
             }
-            Confirm::IrreversibleTweak(_) => self.apply_selected_tweaks(),
+            Confirm::IrreversibleTweak(id) => self.on_confirmed(Confirm::ReviewTweaks(vec![id])),
+            Confirm::ReviewTweaks(ids) => {
+                if self.warnings() == ids {
+                    self.apply_selected_tweaks()
+                } else {
+                    self.update_tweaks(TweaksMessage::Apply)
+                }
+            }
+            Confirm::RunAction(id) => self.run_action(&id),
+            Confirm::RemoveAppx(ids) => self.remove_appx(ids),
+            Confirm::RunFeature(id) => self.run_feature(&id),
+            Confirm::DiscardQueue(action) => self.finish_exit(action),
             Confirm::QuitDuringJob => {
                 // Cancelling lets the job stop its child tools. The app exits
                 // when the job reports back.
-                let Some(job) = &self.job else { return iced::exit() };
+                let Some(job) = &self.job else { return self.request_exit(ExitAction::Close) };
                 job.cancel.cancel();
                 self.quit_pending = true;
-                self.notice = Some(format_1(t(self.language, Msg::NoticeStoppingBeforeClosing), &job.label));
+                self.show_notice(format_1(t(self.language, Msg::NoticeStoppingBeforeClosing), &job.label));
                 Task::none()
             }
         }
@@ -1834,6 +2041,14 @@ fn built_notice(lang: Language, report: &windowcraft_iso::BuildReport) -> String
     }
 }
 
+fn batch_failure(lang: Language, count: usize, first: String) -> EngineError {
+    EngineError::Message(if count > 1 {
+        format_2(t(lang, Msg::NoticeFailures), &count.to_string(), &first)
+    } else {
+        first
+    })
+}
+
 /// What a failed job says. A panic has no message worth showing.
 fn failure_text(lang: Language, failure: &JobFailure) -> String {
     if failure.panicked { t(lang, Msg::ErrJobPanicked).to_owned() } else { failure.message.clone() }
@@ -1877,13 +2092,6 @@ fn apply_motion_settings(accessibility: Accessibility) {
     }
     crate::smooth::set_enabled(accessibility.animations);
     crate::smooth::set_lines_per_notch(accessibility.wheel_lines);
-}
-
-fn keyboard_event(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
-    match event {
-        Event::Keyboard(event) => Some(Message::Keyboard(event)),
-        _ => None,
-    }
 }
 
 fn pointer_event(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
@@ -2057,18 +2265,9 @@ mod tests {
         use iced::mouse::Cursor;
         use iced::{Event, Point, Rectangle, Renderer, Size, Vector};
 
-        pub const BOUNDS: Size = Size::new(1000.0, 520.0);
+        pub(super) const BOUNDS: Size = Size::new(1000.0, 520.0);
 
-        pub fn renderer() -> Renderer {
-            use iced::advanced::renderer::Headless as _;
-            use std::task::{Context, Poll, Waker};
-            let future = Renderer::new(iced::Font::DEFAULT, iced::Pixels(16.0), Some("tiny-skia"));
-            let mut future = std::pin::pin!(future);
-            match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
-                Poll::Ready(Some(renderer)) => renderer,
-                _ => panic!("tiny-skia must be available without waiting"),
-            }
-        }
+        pub(super) use crate::test_renderer as renderer;
 
         /// Content height and offset of every scrollable, in tree order.
         struct Offsets(Vec<(f32, f32)>);
@@ -2090,13 +2289,13 @@ mod tests {
             }
         }
 
-        pub fn tree(app: &App) -> Tree {
+        pub(super) fn tree(app: &App) -> Tree {
             Tree::new(crate::views::view(app).as_widget())
         }
 
         /// One runtime pass. Returns the offset of the tallest scrollable,
         /// which is the page body, and the messages the event produced.
-        pub fn pass(app: &App, tree: &mut Tree, renderer: &Renderer, event: Option<(Event, Point)>) -> (f32, Vec<Message>) {
+        pub(super) fn pass(app: &App, tree: &mut Tree, renderer: &Renderer, event: Option<(Event, Point)>) -> (f32, Vec<Message>) {
             let mut root = crate::views::view(app);
             tree.diff(root.as_widget());
             let node = root.as_widget_mut().layout(tree, renderer, &layout::Limits::new(Size::ZERO, BOUNDS));
@@ -2136,7 +2335,7 @@ mod tests {
         let scrolled = headless::pass(&rig.app, &mut tree, &renderer, None).0;
         assert!(scrolled > 250.0, "the wheel moved the page to {scrolled}");
 
-        rig.app.notice = Some("Done.".to_owned());
+        rig.app.show_notice("Done.".to_owned());
         assert_eq!(headless::pass(&rig.app, &mut tree, &renderer, None).0, scrolled, "a new notice");
         send(&mut rig.app, Message::DismissNotice);
         assert_eq!(headless::pass(&rig.app, &mut tree, &renderer, None).0, scrolled, "a dismissed notice");
@@ -2274,16 +2473,21 @@ mod tests {
     }
 
     #[test]
-    fn ticking_a_tweak_unticks_the_rest_of_its_exclusive_group() {
+    fn retired_and_non_checkbox_entries_cannot_enter_the_queue() {
         let mut rig = rig("uiexclusive");
-        for id in ["ipv46", "activity", "teredo"] {
+        for id in ["ipv46", "activity", "teredo", "disable-ipv6", "show-ext"] {
             send(&mut rig.app, Message::Tweaks(TweaksMessage::Checked(id.to_owned())));
         }
-        assert_eq!(rig.app.selected_tweaks.iter().map(String::as_str).collect::<Vec<_>>(), ["activity", "teredo"]);
-        send(&mut rig.app, Message::Tweaks(TweaksMessage::Checked("disable-ipv6".to_owned())));
-        assert_eq!(rig.app.selected_tweaks.iter().map(String::as_str).collect::<Vec<_>>(), ["activity", "disable-ipv6"]);
-        send(&mut rig.app, Message::Tweaks(TweaksMessage::Checked("disable-ipv6".to_owned())));
-        assert_eq!(rig.app.selected_tweaks.iter().map(String::as_str).collect::<Vec<_>>(), ["activity"]);
+        assert_eq!(rig.app.selected_profile().tweaks, ["ipv46", "activity", "teredo"]);
+    }
+
+    #[test]
+    fn a_folder_reset_cannot_erase_another_queued_change() {
+        let mut rig = rig("uifolders");
+        for id in ["reset-folder-views", "disable-explorer-auto-discovery", "reset-folder-views"] {
+            send(&mut rig.app, Message::Tweaks(TweaksMessage::Checked(id.to_owned())));
+            assert_eq!(rig.app.selected_profile().tweaks, [id]);
+        }
     }
 
     #[test]
@@ -2345,6 +2549,116 @@ mod tests {
         let mut rig = rig("uicloseidle");
         send(&mut rig.app, Message::CloseRequested);
         assert!(rig.app.confirm.is_none());
+    }
+
+    #[test]
+    fn closing_from_any_page_keeps_pending_work_until_discarded() {
+        let mut rig = rig("uiclosequeue");
+        let app = &mut rig.app;
+        let discard = Some(Confirm::DiscardQueue(ExitAction::Close));
+        for queue in [Queue::Apps, Queue::Tweaks, Queue::Appx, Queue::Features] {
+            app.selection_mut(queue).insert("pending".into());
+            send(app, Message::Navigate(Page::Settings));
+            assert_eq!(app.queued_count(), 0);
+            send(app, Message::CloseRequested);
+            assert_eq!(app.confirm, discard);
+            send(app, Message::CloseRequested);
+            assert_eq!(app.confirm, discard);
+            key(app, Key::Named(key::Named::Escape));
+            assert!(app.confirm.is_none());
+            assert!(app.selection(queue).contains("pending"));
+            send(app, Message::CloseRequested);
+            send(app, Message::Answer(false));
+            assert!(app.selection(queue).contains("pending"));
+            app.selection_mut(queue).clear();
+            send(app, Message::CloseRequested);
+            assert!(app.confirm.is_none());
+        }
+    }
+
+    #[test]
+    fn close_and_cancel_reach_the_window_without_waiting_for_a_subscription() {
+        let mut rig = rig("windowclose");
+        let app = &mut rig.app;
+        app.selected_apps.insert("7zip".into());
+        send(app, Message::Navigate(Page::Tweaks));
+        let renderer = headless::renderer();
+        let mut tree = headless::tree(app);
+        let mut pass = |app: &mut App, event| {
+            let (_, messages) = headless::pass(app, &mut tree, &renderer, Some((event, Point::ORIGIN)));
+            assert_eq!(messages.len(), 1, "{messages:?}");
+            for message in messages {
+                send(app, message);
+            }
+        };
+        for cancel in [key::Named::Escape, key::Named::Enter, key::Named::Space] {
+            pass(app, Event::Window(window::Event::CloseRequested));
+            assert_eq!(app.confirm, Some(Confirm::DiscardQueue(ExitAction::Close)));
+            pass(app, Event::Keyboard(key_press(Key::Named(cancel))));
+            assert!(app.confirm.is_none());
+            assert!(app.selected_apps.contains("7zip"));
+        }
+    }
+
+    #[test]
+    fn imported_preferences_and_other_queues_are_counted_once() {
+        let mut rig = rig("uiimportclose");
+        let app = &mut rig.app;
+        app.imported.toggles.insert("num-lock".into(), false);
+        app.imported.segmented.insert("taskbar-combine".into(), "Always".into());
+        send(app, Message::CloseRequested);
+        assert_eq!(app.confirm, Some(Confirm::DiscardQueue(ExitAction::Close)));
+        send(app, Message::Answer(false));
+        send(app, Message::Apps(AppsMessage::Toggled("7zip".into())));
+        send(app, Message::Tweaks(TweaksMessage::Checked("activity".into())));
+        assert_eq!(app.queues().collect::<Vec<_>>(), [(Queue::Tweaks, 3), (Queue::Apps, 1)]);
+        send(app, Message::Relaunch);
+        assert_eq!(app.confirm, Some(Confirm::DiscardQueue(ExitAction::Relaunch)));
+        send(app, Message::Answer(false));
+        send(app, Message::Tweaks(TweaksMessage::Clear));
+        assert_eq!(app.queues().collect::<Vec<_>>(), [(Queue::Apps, 1)]);
+        send(app, Message::Apps(AppsMessage::Clear));
+        send(app, Message::CloseRequested);
+        assert!(app.confirm.is_none());
+    }
+
+    #[test]
+    fn applying_a_single_imported_choice_removes_only_that_choice_from_the_exit_warning() {
+        let mut rig = rig("uisinglechoice");
+        let app = &mut rig.app;
+        app.imported.toggles.insert("game-mode".into(), false);
+        app.selected_tweaks.insert("location".into());
+        send(app, Message::Tweaks(TweaksMessage::Toggle("game-mode".into(), true)));
+        let job = app.job.as_ref().unwrap();
+        assert_eq!(job.queue, Some(Queue::Tweaks));
+        let done = job.done.clone().unwrap();
+        let limit = Instant::now() + std::time::Duration::from_secs(8);
+        while done.lock().unwrap().is_empty() && Instant::now() < limit {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        send(app, Message::Job(JobEvent::Finished { outcome: Ok("Done".into()) }));
+        assert!(app.imported.toggles.is_empty());
+        assert_eq!(app.queue_len(Queue::Tweaks), 1);
+        assert!(app.selected_tweaks.contains("location"));
+    }
+
+    #[test]
+    fn finishing_a_job_while_closing_keeps_only_failed_apps_in_the_warning() {
+        let mut rig = rig("uiclosepartial");
+        let app = &mut rig.app;
+        app.selected_apps.extend(["7zip".into(), "firefox".into()]);
+        app.job = Some(ActiveJob {
+            queue: Some(Queue::Apps),
+            done: Some(Arc::new(std::sync::Mutex::new(vec!["7zip".into()]))),
+            ..running_job()
+        });
+        send(app, Message::CloseRequested);
+        assert_eq!(app.confirm, Some(Confirm::QuitDuringJob));
+        let failure = JobFailure::from_error(&EngineError::Invalid("failed".into()));
+        send(app, Message::Job(JobEvent::Finished { outcome: Err(failure) }));
+        assert_eq!(app.confirm, Some(Confirm::DiscardQueue(ExitAction::Close)));
+        send(app, Message::Answer(false));
+        assert_eq!(app.selected_apps, BTreeSet::from(["firefox".to_owned()]));
     }
 
     #[test]
@@ -2436,17 +2750,42 @@ mod tests {
         let error = JobFailure::from_error(&EngineError::NeedsElevation("RegSetValueExW".to_owned()));
         send(&mut rig.app, Message::Job(JobEvent::Finished { outcome: Err(error) }));
         assert_eq!(rig.app.selected_apps.len(), 1);
-        assert!(rig.app.needs_elevation);
+        assert!(rig.app.needs_elevation && rig.app.notice_warning);
         assert_eq!(rig.app.last_log_label, "Installing");
         assert!(rig.app.last_log.last().unwrap().starts_with("Failed:"));
         send(&mut rig.app, Message::DismissNotice);
-        assert!(!rig.app.needs_elevation);
+        assert!(!rig.app.needs_elevation && !rig.app.notice_warning);
 
         // Elevation comes from the error variant, not from its English text.
         rig.app.job = Some(ActiveJob { queue: None, sent: Vec::new(), ..job("Installing") });
         let other = JobFailure::from_error(&EngineError::Invalid("administrator rights".to_owned()));
         send(&mut rig.app, Message::Job(JobEvent::Finished { outcome: Err(other) }));
         assert!(!rig.app.needs_elevation);
+        assert!(rig.app.notice_warning);
+
+        rig.app.show_engine_error(&EngineError::NeedsElevation("X".into()));
+        assert!(rig.app.needs_elevation);
+        rig.app.show_notice("Done".into());
+        assert!(!rig.app.notice_warning && !rig.app.needs_elevation);
+    }
+
+    #[test]
+    fn package_errors_keep_the_code_and_do_not_label_a_failed_download_an_invalid_value() {
+        let missing = EngineError::Process {
+            program: "winget".into(),
+            code: 0x8A15_000F_u32.cast_signed(),
+            detail: "Data required by the source is missing".into(),
+        };
+        for &lang in Language::ALL {
+            let text = i18n::error_text(lang, &missing);
+            assert_eq!(text, t(lang, Msg::ErrWingetSourceData));
+            assert!(text.contains("0x8A15000F"));
+            let first = format!("7-Zip: {text}");
+            let single = batch_failure(lang, 1, first.clone());
+            assert_eq!(i18n::error_text(lang, &single), first);
+            let multiple = batch_failure(lang, 2, first.clone());
+            assert_eq!(i18n::error_text(lang, &multiple), format_2(t(lang, Msg::NoticeFailures), "2", &first));
+        }
     }
 
     fn job(label: &str) -> ActiveJob {
@@ -2703,10 +3042,12 @@ mod tests {
         }
         let done = Arc::new(std::sync::Mutex::new(vec!["activity".to_owned()]));
         rig.app.job = Some(ActiveJob { done: Some(done), ..job("Applying") });
+        rig.app.job.as_ref().unwrap().cancel.cancel();
         let summary = format_2(t(Language::En, Msg::NoticeCancelledAfter), "1", "2");
         send(&mut rig.app, Message::Job(JobEvent::Finished { outcome: Ok(summary.clone()) }));
         assert_eq!(rig.app.selected_tweaks.iter().map(String::as_str).collect::<Vec<_>>(), ["teredo"]);
         assert_eq!(rig.app.notice.as_deref(), Some(summary.as_str()));
+        assert!(rig.app.notice_warning);
     }
 
     #[test]
@@ -2752,9 +3093,40 @@ mod tests {
             send(&mut rig.app, Message::Tweaks(TweaksMessage::Checked(id.to_owned())));
         }
         rig.app.job = Some(job("Applying"));
-        send(&mut rig.app, Message::Tweaks(TweaksMessage::Checked("show-ext".to_owned())));
+        send(&mut rig.app, Message::Tweaks(TweaksMessage::Checked("location".to_owned())));
         send(&mut rig.app, Message::Job(JobEvent::Finished { outcome: Ok("Done".to_owned()) }));
-        assert_eq!(rig.app.selected_tweaks.iter().map(String::as_str).collect::<Vec<_>>(), ["show-ext"]);
+        assert_eq!(rig.app.selected_tweaks.iter().map(String::as_str).collect::<Vec<_>>(), ["location"]);
+    }
+
+    #[test]
+    fn iso_text_exports_leave_images_and_existing_inputs_intact() {
+        let mut rig = rig("uiisoexport");
+        let app = &mut rig.app;
+        let dir = rig._dir.path();
+        let source = dir.join("source.iso");
+        let report = dir.join("report.json");
+        std::fs::write(&source, b"source").unwrap();
+        std::fs::write(&report, b"report").unwrap();
+        app.iso.path = source.display().to_string();
+        app.iso.output = dir.join("custom.iso").display().to_string();
+        app.iso.selected = Some(1);
+        for path in [&source, &report] {
+            send(app, Message::Iso(IsoMessage::RecipeSaveTo(Some(path.to_owned()))));
+            assert!(app.notice_warning);
+            assert!(app.notice.as_deref().unwrap().contains(".json"));
+        }
+        let alias = dir.join("components.txt");
+        std::fs::hard_link(&source, &alias).unwrap();
+        send(app, Message::Iso(IsoMessage::InventoryTo(Some(alias))));
+        assert!(app.job.is_none());
+        assert!(app.notice_warning);
+        assert!(app.notice.as_deref().unwrap().contains(".txt"));
+        assert_eq!(std::fs::read(source).unwrap(), b"source");
+        assert_eq!(std::fs::read(report).unwrap(), b"report");
+        let settings = dir.join("recipe.json");
+        send(app, Message::Iso(IsoMessage::RecipeSaveTo(Some(settings.clone()))));
+        assert!(!app.notice_warning);
+        assert!(recipe::load(&std::fs::read_to_string(settings).unwrap()).is_ok());
     }
 
     #[test]
@@ -2762,8 +3134,75 @@ mod tests {
         let mut rig = rig("uiisoopen");
         send(&mut rig.app, Message::Iso(IsoMessage::Open));
         assert!(rig.app.iso.opening);
-        send(&mut rig.app, Message::Iso(IsoMessage::Images(Err("no image".to_owned()))));
+        let request = rig.app.iso.image_request;
+        send(&mut rig.app, Message::Iso(IsoMessage::Images(request, Err("no image".to_owned()))));
         assert!(!rig.app.iso.opening);
+    }
+
+    #[test]
+    fn only_the_last_iso_read_can_select_an_edition() {
+        let mut rig = rig("uiisostale");
+        let app = &mut rig.app;
+        let image = |index, name: &str| ImageInfo {
+            index,
+            name: name.into(),
+            edition: name.into(),
+            build: "26300".into(),
+            architecture: "x64".into(),
+        };
+        send(app, Message::Iso(IsoMessage::Path("A.iso".into())));
+        send(app, Message::Iso(IsoMessage::Open));
+        let a = app.iso.image_request;
+        send(app, Message::Iso(IsoMessage::Picked(Some("B.iso".into()))));
+        send(app, Message::Iso(IsoMessage::Open));
+        let b = app.iso.image_request;
+        send(app, Message::Iso(IsoMessage::Images(b, Ok(vec![image(3, "Professional")]))));
+        send(app, Message::Iso(IsoMessage::Images(a, Ok(vec![image(1, "Core")]))));
+        assert_eq!(app.iso.selected, Some(3));
+        assert!(app.iso.ready());
+        send(app, Message::Iso(IsoMessage::Open));
+        assert!(!app.iso.ready());
+        assert!(app.iso.images.is_empty());
+        let again = app.iso.image_request;
+        send(app, Message::Iso(IsoMessage::Images(again, Err("bad ISO".into()))));
+        send(app, Message::Iso(IsoMessage::Edition(3)));
+        assert_eq!(app.iso.selected, None);
+        send(app, Message::Iso(IsoMessage::Path("C.iso".into())));
+        send(app, Message::Iso(IsoMessage::Images(b, Ok(vec![image(3, "Professional")]))));
+        assert!(!app.iso.ready());
+        assert!(app.iso.selected.is_none());
+    }
+
+    #[test]
+    fn resuming_without_a_limit_uses_the_visible_preferences() {
+        let mut rig = rig("uiisoresume");
+        let app = &mut rig.app;
+        app.iso.resume = Some(ResumeInfo {
+            status: windowcraft_iso::BuildStatus::SizeLimitExceeded,
+            stage_reached: windowcraft_iso::BuildStage::Media,
+            mode: Mode::Custom,
+            edition: "Professional".into(),
+            output: "old.iso".into(),
+            compression: Compression::Recovery,
+            keep_working_files: false,
+            review_groups: vec!["no-device-encryption".into()],
+            has_mounted_image: false,
+            oversized_bytes: Some(20),
+            size_limit_bytes: Some(10),
+            can_resume: true,
+            needs_recovery: false,
+        });
+        send(app, Message::Iso(IsoMessage::Output("new.iso".into())));
+        send(app, Message::Iso(IsoMessage::Compression(Compression::Fast)));
+        send(app, Message::Iso(IsoMessage::Flag(IsoFlag::KeepWork, true)));
+        send(app, Message::Iso(IsoMessage::RemoveSizeLimit));
+        let Some(Confirm::IsoResume(changes)) = &app.confirm else { panic!("missing confirmation") };
+        assert_eq!(changes.output, Some(PathBuf::from("new.iso")));
+        assert_eq!(changes.compression, Some(Compression::Fast));
+        assert_eq!(changes.keep_working_files, Some(true));
+        assert!(changes.remove_size_limit);
+        send(app, Message::Answer(false));
+        assert!(app.job.is_none());
     }
 
     #[test]
@@ -2865,7 +3304,7 @@ mod tests {
         let mut profile = Profile::new();
         profile.tweaks.push("activity".to_owned());
         let start = StartView { page: Page::Tweaks, profile: Some(profile), ..StartView::default() };
-        let (app, _) = App::new(rig.app.catalog.clone(), rig.app.engine.clone(), rig.app.info.clone(), start);
+        let (app, _) = App::new(rig.app.catalog.clone(), rig.app.engine.clone(), rig.app.info, start);
         assert_eq!(app.page, Page::Tweaks);
         assert!(app.selected_tweaks.contains("activity"));
         assert!(app.job.is_none(), "loading must not run anything");
@@ -2928,12 +3367,11 @@ mod tests {
     /// for a newer WindowCraft.
     fn sample_listings() -> (Listing, Listing, Vec<Listing>) {
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/metadata-stripper.json");
-        let mut stripper: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(manifest).unwrap()).unwrap();
+        let stripper: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(manifest).unwrap()).unwrap();
         let downloads = |version: &str| {
             let url = |arch: &str| format!("https://github.com/nordandev/WindowCraftExtensions/releases/download/metadata-stripper-v{version}/metadata-stripper-{arch}.exe");
             serde_json::json!({ "x64": { "url": url("x64"), "sha256": "0".repeat(64) }, "arm64": { "url": url("arm64"), "sha256": "0".repeat(64) } })
         };
-        stripper["downloads"] = downloads("1.0.0");
         let mut newer = stripper.clone();
         newer["version"] = serde_json::json!("1.1.0");
         newer["downloads"] = downloads("1.1.0");
@@ -2943,7 +3381,7 @@ mod tests {
              "author": "Nordan", "license": "MIT", "min_app": "1.5.0"},
             {"id": "future-tool", "version": "0.2.0", "name": {"en": "Future tool"},
              "summary": {"en": "Sample entry that asks for a newer WindowCraft."},
-             "author": "WindowCraft Dev Team", "license": "Apache-2.0", "min_app": "9.0.0"}
+             "author": "Nordan", "license": "Apache-2.0", "min_app": "9.0.0"}
         ]);
         let parse = |entries: serde_json::Value| extensions::parse_index(&serde_json::json!({ "schema": 1, "extensions": entries }).to_string()).unwrap();
         let stripper_listing = parse(serde_json::json!([stripper])).remove(0);
@@ -3009,7 +3447,7 @@ mod tests {
         assert!(rig.app.job.is_none());
         send(&mut rig.app, Message::Extension(ExtensionMessage::Link(id.clone(), "https://youtu.be/jNQXAC9IVRw".to_owned())));
         assert_eq!(rig.app.extension_link(&id), "https://youtu.be/jNQXAC9IVRw");
-        send(&mut rig.app, Message::Extension(ExtensionMessage::Choice(id.clone(), "mp3".to_owned())));
+        send(&mut rig.app, Message::Extension(ExtensionMessage::Choice(id, "mp3".to_owned())));
         assert_eq!(rig.app.extension_choice(&downloader).as_deref(), Some("mp3"));
         drop(crate::views::view(&rig.app));
         // A cancelled folder picker keeps the folder.
@@ -3025,7 +3463,7 @@ mod tests {
         let (stripper, newer, others) = sample_listings();
         let mut rig = rig("extinstalled");
         send(&mut rig.app, Message::Navigate(Page::Extensions));
-        rig.app.installed_extensions = vec![Installed { listing: stripper.clone(), exe: PathBuf::from("metadata-stripper.exe") }];
+        rig.app.installed_extensions = vec![Installed { listing: stripper, exe: PathBuf::from("metadata-stripper.exe") }];
         rig.app.extensions = ExtensionList::Fetched([vec![newer.clone()], others].concat());
         assert_eq!(rig.app.available_extension("metadata-stripper"), Some(&newer));
         assert!(rig.app.installed_extension("metadata-stripper").is_some());
@@ -3305,7 +3743,7 @@ mod tests {
         texts.iter().rev().find(|(text, _)| text == label).map(|(_, bounds)| *bounds).unwrap_or_else(|| panic!("no '{label}'"))
     }
 
-/// Laid out whole inside the window. A squeezed row gets a height of 0,
+    /// Laid out whole inside the window. A squeezed row gets a height of 0,
     /// so the height has to be a full line.
     fn inside(bounds: iced::Rectangle, size: iced::Size) -> bool {
         bounds.height >= 14.0
@@ -3369,7 +3807,7 @@ mod tests {
         send(&mut rig.app, Message::Apps(AppsMessage::Category(category)));
         assert_eq!(rig.app.categories.len(), 1);
         send(&mut rig.app, Message::Settings(SettingsMessage::Language(Language::Pl)));
-        assert_eq!(rig.app.catalog.tweak("telemetry").unwrap().name, "Wyłącz telemetrię Windows");
+        assert_eq!(rig.app.catalog.tweak("telemetry").unwrap().name, "Ogranicz telemetrię Windows");
         assert!(rig.app.categories.is_empty(), "an English category name would filter out everything");
         send(&mut rig.app, Message::Settings(SettingsMessage::Language(Language::En)));
         assert_eq!(rig.app.catalog.tweak("telemetry").unwrap().name, english);
@@ -3377,6 +3815,35 @@ mod tests {
 
     /// 878x425 is what a 1366x768 screen at 150 % leaves, see `window_layout`.
     const SIZES: [iced::Size; 3] = [iced::Size::new(878.0, 425.0), iced::Size::new(980.0, 600.0), iced::Size::new(1280.0, 800.0)];
+
+    #[test]
+    fn exit_buttons_fit_on_one_line_in_every_language_with_all_queues_visible() {
+        let mut rig = rig("exitbuttons");
+        let app = &mut rig.app;
+        for queue in [Queue::Tweaks, Queue::Apps, Queue::Appx, Queue::Features] {
+            app.selection_mut(queue).insert("pending".into());
+        }
+        let size = SIZES[0];
+        for &lang in Language::ALL {
+            app.language = lang;
+            for (action, label) in [
+                (ExitAction::Close, Msg::ConfirmDiscardAction),
+                (ExitAction::Relaunch, Msg::RestartAsAdministrator),
+                (ExitAction::Update("setup.exe".into()), Msg::AppUpdateInstall),
+            ] {
+                let _ = app.request_exit(action);
+                let found = texts(app, size);
+                let stay = find(&found, t(lang, Msg::ConfirmStay));
+                let leave = find(&found, t(lang, label));
+                for bounds in [stay, leave] {
+                    assert!(inside(bounds, size) && bounds.height <= 21.0, "{lang:?} {label:?}: {bounds:?}");
+                }
+                assert!(stay.x + stay.width < leave.x && (stay.y - leave.y).abs() < 1.0, "{lang:?} {label:?}");
+                send(app, Message::Answer(false));
+                assert_eq!(app.queues().count(), 4);
+            }
+        }
+    }
 
     #[test]
     fn every_question_screen_keeps_its_buttons_in_a_small_window_in_every_language() {
@@ -3500,8 +3967,8 @@ mod tests {
         assert_eq!(rig.app.tip, Some(Area::System), "tips follow once the user asked for the introduction");
     }
 
-    fn key(app: &mut App, key: Key) {
-        let event = keyboard::Event::KeyPressed {
+    fn key_press(key: Key) -> keyboard::Event {
+        keyboard::Event::KeyPressed {
             modified_key: key.clone(),
             key,
             physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
@@ -3509,8 +3976,11 @@ mod tests {
             modifiers: Modifiers::default(),
             text: None,
             repeat: false,
-        };
-        send(app, Message::Keyboard(event));
+        }
+    }
+
+    fn key(app: &mut App, key: Key) {
+        send(app, Message::Keyboard(key_press(key)));
     }
 
     #[test]
@@ -3547,13 +4017,35 @@ mod tests {
 
     /// Draws the view the way the window would with tiny-skia and saves it as a PNG.
     fn render(app: &App, size: iced::Size, path: &std::path::Path) {
+        render_with_focus(app, size, path, false);
+    }
+
+    fn render_with_focus(app: &App, size: iced::Size, path: &std::path::Path, focus_switch: bool) {
         use iced::advanced::renderer::{Headless as _, Style};
-        use iced::advanced::widget::Tree;
+        use iced::advanced::widget::{Id, Operation, Tree, operation::Focusable};
         use iced::advanced::{Layout, layout};
+        struct FirstSwitch(bool);
+        impl Operation for FirstSwitch {
+            fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+                operate(self);
+            }
+
+            fn focusable(&mut self, _: Option<&Id>, bounds: iced::Rectangle, state: &mut dyn Focusable) {
+                if !self.0 && bounds.size() == iced::Size::new(36.0, 20.0) {
+                    state.focus();
+                    self.0 = true;
+                }
+            }
+        }
         let mut renderer = headless::renderer();
         let mut root = crate::views::view(app);
         let mut tree = Tree::new(root.as_widget());
         let node = root.as_widget_mut().layout(&mut tree, &renderer, &layout::Limits::new(iced::Size::ZERO, size));
+        if focus_switch {
+            let mut first = FirstSwitch(false);
+            root.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, &mut first);
+            assert!(first.0, "missing switch");
+        }
         // Past the page entrance, so the body is drawn where it rests.
         std::thread::sleep(std::time::Duration::from_millis(260));
         let palette = app.palette();
@@ -3570,6 +4062,48 @@ mod tests {
         let (width, height) = (size.width as u32, size.height as u32);
         let pixels = renderer.screenshot(iced::Size::new(width, height), 1.0, palette.base);
         image::save_buffer(path, &pixels, width, height, image::ColorType::Rgba8).unwrap();
+    }
+
+    #[test]
+    #[ignore = "writes PNG files to WC_PREVIEW_DIR"]
+    fn render_safety_screens() {
+        let out = std::env::var_os("WC_PREVIEW_DIR").map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("WindowCraft-preview"));
+        std::fs::create_dir_all(&out).unwrap();
+        let size = iced::Size::new(1280.0, 800.0);
+        let mut rig = toured("safetyimages");
+        let app = &mut rig.app;
+        app.language = Language::Pl;
+        app.catalog = Arc::new(Catalog::load_in("pl").unwrap());
+        app.appearance = Appearance::Dark;
+        send(app, Message::Navigate(Page::Tweaks));
+        send(app, Message::TipDismiss);
+        for (id, status) in [
+            ("activity", Detection::Applied),
+            ("hiber", Detection::NotApplied),
+            ("telemetry", Detection::Partial { matched: 4, total: 14 }),
+            ("location", Detection::Unavailable),
+            ("services", Detection::Unknown),
+        ] {
+            app.detections.insert(id.into(), status);
+        }
+        settle(app);
+        render(app, size, &out.join("status.png"));
+        for id in ["delete-temp-files", "disable-bit-locker", "disable-vbs"] {
+            send(app, Message::Tweaks(TweaksMessage::Checked(id.into())));
+        }
+        send(app, Message::Tweaks(TweaksMessage::Apply));
+        assert!(matches!(app.confirm, Some(Confirm::ReviewTweaks(ref ids)) if ids.len() == 3));
+        assert!(app.job.is_none());
+        settle(app);
+        render(app, size, &out.join("review.png"));
+        send(app, Message::Answer(false));
+        assert!(app.job.is_none());
+        send(app, Message::Tweaks(TweaksMessage::Tab(TweakTab::Preferences)));
+        settle(app);
+        render_with_focus(app, size, &out.join("keyboard.png"), true);
+        app.appearance = Appearance::Light;
+        render_with_focus(app, size, &out.join("keyboard-light.png"), true);
     }
 
     /// Writes review images of every page into target/pages-preview. Not part
@@ -3686,7 +4220,7 @@ mod tests {
         send(&mut rig.app, Message::Settings(SettingsMessage::DismissAppUpdate));
         assert!(!rig.app.app_update_banner);
 
-        send(&mut rig.app, Message::Settings(SettingsMessage::AppUpdateChecked(Ok(Some(release.clone())))));
+        send(&mut rig.app, Message::Settings(SettingsMessage::AppUpdateChecked(Ok(Some(release)))));
         send(&mut rig.app, Message::Settings(SettingsMessage::UpdateMode(UpdateMode::Off)));
         assert!(!rig.app.app_update_banner);
         assert_eq!(settings::load().update_mode, UpdateMode::Off);
@@ -3741,7 +4275,7 @@ mod tests {
         let (stripper, newer, others) = sample_listings();
         let installed = Installed { listing: stripper.clone(), exe: PathBuf::from("metadata-stripper.exe") };
         let converter = Installed { listing: listing_with_choices(), exe: PathBuf::from("file-converter.exe") };
-        let mut available = vec![stripper.clone()];
+        let mut available = vec![stripper];
         available.extend(others.iter().cloned());
         let mut updated = vec![newer];
         updated.extend(others.iter().cloned());
@@ -3800,7 +4334,8 @@ mod tests {
                 architecture: "x64".to_owned(),
                 build: "26300".to_owned(),
             };
-            send(&mut rig.app, Message::Iso(IsoMessage::Images(Ok(vec![image]))));
+            rig.app.iso.opening = true;
+            send(&mut rig.app, Message::Iso(IsoMessage::Images(0, Ok(vec![image]))));
             send(&mut rig.app, Message::Iso(IsoMessage::Group("terminal".to_owned(), true)));
             send(&mut rig.app, Message::Iso(IsoMessage::Group("defender".to_owned(), true)));
             send(&mut rig.app, Message::Iso(IsoMessage::DisableOnly("defender".to_owned(), true)));
@@ -3837,8 +4372,23 @@ mod tests {
         shot(&mut rig.app, "tweaks");
         send(&mut rig.app, Message::Inspect(telemetry));
 
+        let app = &mut rig.app;
+        send(app, Message::Navigate(Page::Applications));
+        send(app, Message::Apps(AppsMessage::Category("Utilities".into())));
+        for id in ["7zip", "autohotkey", "bitwarden"] {
+            assert!(app.catalog.app(id).is_some());
+            send(app, Message::Apps(AppsMessage::Toggled(id.into())));
+        }
+        shot(app, "applications");
+        send(app, Message::Tweaks(TweaksMessage::Checked("location".into())));
+        send(app, Message::CloseRequested);
+        assert_eq!(app.confirm, Some(Confirm::DiscardQueue(ExitAction::Close)));
+        shot(app, "pending");
+        send(app, Message::Answer(false));
+        send(app, Message::Apps(AppsMessage::Clear));
+        send(app, Message::Tweaks(TweaksMessage::Checked("location".into())));
+
         for (page, name) in [
-            (Page::Applications, "applications"),
             (Page::System, "system"),
             (Page::Extensions, "extensions"),
             (Page::Settings, "settings"),
@@ -3854,13 +4404,16 @@ mod tests {
                     architecture: "x64".to_owned(),
                     build: "26300".to_owned(),
                 };
-                let images = vec![image(1, "Windows 11 Home", "Core"), image(6, "Windows 11 Pro", "Professional")];
-                send(&mut rig.app, Message::Iso(IsoMessage::Images(Ok(images))));
+                let images = vec![image(1, "Windows 11 Home", "Core"), image(5, "Windows 11 Pro", "Professional")];
+                rig.app.iso.opening = true;
+                send(&mut rig.app, Message::Iso(IsoMessage::Images(0, Ok(images))));
+                assert_eq!(rig.app.iso.selected, Some(5));
             }
             if page == Page::Extensions {
-                // The metadata stripper installed, and the list fetched.
                 let (stripper, _, _) = sample_listings();
-                rig.app.extensions = ExtensionList::Fetched(vec![stripper.clone()]);
+                let listings = vec![stripper.clone(), listing_with_choices(), listing_with_link()];
+                assert!(listings.iter().all(|entry| entry.download_here().is_some()));
+                rig.app.extensions = ExtensionList::Fetched(listings);
                 rig.app.installed_extensions = vec![Installed { listing: stripper, exe: PathBuf::from("metadata-stripper.exe") }];
             }
             shot(&mut rig.app, name);
@@ -3869,6 +4422,9 @@ mod tests {
         let mut first = rig_with("render-readme-first", guided());
         first.app.language = Language::En;
         first.app.appearance = Appearance::Dark;
+        for answer in [Onboard::Goal(Goal::Gaming), Onboard::KeepFiles(true), Onboard::BuildIso(false), Onboard::Depth(Depth::Standard)] {
+            send(&mut first.app, Message::Onboarding(answer));
+        }
         settle(&mut first.app);
         render(&first.app, size, &out.join("first-start.png"));
     }

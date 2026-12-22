@@ -7,13 +7,13 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use windows::Win32::Storage::FileSystem::{
-    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, REPLACEFILE_WRITE_THROUGH, ReplaceFileW,
+    MOVEFILE_WRITE_THROUGH, MoveFileExW, REPLACEFILE_WRITE_THROUGH, ReplaceFileW,
 };
 use windows::core::PCWSTR;
 
-struct RemoveOnDrop(PathBuf);
+pub(crate) struct PendingFile(PathBuf);
 
-impl Drop for RemoveOnDrop {
+impl Drop for PendingFile {
     fn drop(&mut self) {
         // Already renamed away on success; nothing to report on failure.
         let _ = fs::remove_file(&self.0);
@@ -21,28 +21,62 @@ impl Drop for RemoveOnDrop {
 }
 
 /// Replaces `path` with `content` so a crash leaves either the old or the new
-/// file, never a partial one. `.bak` holds the previous version.
+/// file, never a partial one. Keep the first backup without replacing an existing one.
 ///
 /// `ReplaceFileW` keeps the target's ACL and attributes, which matters for
 /// `hosts` and the OpenSSH files.
 pub fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
-    let label = || path.display().to_string();
-    let parent = path.parent().ok_or_else(|| EngineError::Invalid(label()))?;
-    let name = path.file_name().ok_or_else(|| EngineError::Invalid(label()))?.to_string_lossy();
-    let temporary = parent.join(format!(".{name}.wc-{}.tmp", std::process::id()));
-    let cleanup = RemoveOnDrop(temporary.clone());
+    if path.try_exists().map_err(|e| EngineError::io(path.display().to_string(), e))? {
+        let mut backup = path.as_os_str().to_os_string();
+        backup.push(".bak");
+        let backup = PathBuf::from(backup);
+        if !backup.try_exists().map_err(|e| EngineError::io(backup.display().to_string(), e))? {
+            let previous = fs::read(path).map_err(|e| EngineError::io(path.display().to_string(), e))?;
+            write_new(&backup, &previous)?;
+        }
+    }
+    replace(path, content)
+}
 
-    {
-        let mut file = File::create(&temporary).map_err(|e| EngineError::io(temporary.display().to_string(), e))?;
-        file.write_all(content).map_err(|e| EngineError::io(temporary.display().to_string(), e))?;
-        file.sync_all().map_err(|e| EngineError::io(temporary.display().to_string(), e))?;
+pub fn write_new(path: &Path, content: &[u8]) -> Result<()> {
+    let mut file = File::create_new(path).map_err(|e| EngineError::io(path.display().to_string(), e))?;
+    if let Err(error) = file.write_all(content).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(EngineError::io(path.display().to_string(), error));
+    }
+    Ok(())
+}
+
+pub fn replace(path: &Path, content: &[u8]) -> Result<()> {
+    let (temporary, mut file) = PendingFile::create(path)?;
+    file.write_all(content).and_then(|()| file.sync_all()).map_err(|e| EngineError::io(path.display().to_string(), e))?;
+    drop(file);
+    temporary.publish(path)
+}
+
+impl PendingFile {
+    /// Reserve a private sibling. Never truncate a staging file from another operation.
+    pub(crate) fn create(path: &Path) -> Result<(Self, File)> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let parent = path.parent().ok_or_else(|| EngineError::Invalid(path.display().to_string()))?;
+        let name = path.file_name().ok_or_else(|| EngineError::Invalid(path.display().to_string()))?.to_string_lossy();
+        let nonce = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let temporary = parent.join(format!(".{name}.wc-{}-{nonce}.tmp", std::process::id()));
+        let file = File::create_new(&temporary).map_err(|e| EngineError::io(temporary.display().to_string(), e))?;
+        Ok((Self(temporary), file))
     }
 
+    pub(crate) fn publish(self, path: &Path) -> Result<()> {
+        replace_file(&self.0, path)
+    }
+}
+
+fn replace_file(temporary: &Path, path: &Path) -> Result<()> {
+    let label = || path.display().to_string();
     let target = wide(path);
-    let source = wide(&temporary);
-    if path.exists() {
-        let backup = path.with_file_name(format!("{name}.bak"));
-        fs::copy(path, &backup).map_err(|e| EngineError::io(backup.display().to_string(), e))?;
+    let source = wide(temporary);
+    if path.try_exists().map_err(|e| EngineError::io(label(), e))? {
         // Defender and the DNS Client open `hosts` for a moment after every
         // change, so a sharing violation is retried before giving up. With
         // that error nothing has moved yet, so trying again is safe.
@@ -63,10 +97,9 @@ pub fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
         }
     } else {
         // SAFETY: Both strings are null-terminated and outlive the call.
-        unsafe { MoveFileExW(pcwstr(&source), pcwstr(&target), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) }
+        unsafe { MoveFileExW(pcwstr(&source), pcwstr(&target), MOVEFILE_WRITE_THROUGH) }
             .map_err(|error| EngineError::windows("MoveFileExW", label(), &error))?;
     }
-    drop(cleanup);
     Ok(())
 }
 
@@ -157,6 +190,18 @@ mod tests {
         atomic_write(&path, b"two").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"two");
         assert_eq!(fs::read(dir.path().join("hosts.bak")).unwrap(), b"one");
+    }
+
+    #[test]
+    fn a_foreign_backup_is_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("config");
+        fs::write(&target, b"before").unwrap();
+        let backup = dir.path().join("config.bak");
+        fs::write(&backup, b"foreign").unwrap();
+        atomic_write(&target, b"after").unwrap();
+        assert_eq!(fs::read(backup).unwrap(), b"foreign");
+        assert_eq!(fs::read(target).unwrap(), b"after");
     }
 
     #[test]

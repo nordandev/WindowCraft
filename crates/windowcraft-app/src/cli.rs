@@ -1,14 +1,14 @@
 // Made by Nordan
 //! Unattended command line.
 
-use crate::actions::{preset_profile, run_profile};
+use crate::actions::{ProfileSummary, preset_profile, run_confirmed_profile};
 use clap::Parser;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use windowcraft_config::{Catalog, PresetName, ResolvedProfile, import_any};
 use windowcraft_engine::jobs::CancelToken;
-use windowcraft_engine::packages::PackageManager;
+use windowcraft_engine::packages::{self, PackageManager};
 use windowcraft_engine::{Engine, purge, report};
 
 #[derive(Debug, Parser, PartialEq, Eq)]
@@ -28,6 +28,9 @@ pub struct Cli {
     /// Apply the loaded preset or profile, then exit
     #[arg(long)]
     pub run: bool,
+    /// Allow a specific destructive or security-sensitive item in --run. Repeat for each ID.
+    #[arg(long, requires = "run", value_name = "ID")]
+    pub confirm_item: Vec<String>,
     /// Report tweaks reset since they were applied
     #[arg(long)]
     pub check_drift: bool,
@@ -125,6 +128,22 @@ fn report_path(path: &std::path::Path) -> PathBuf {
     if path.is_dir() { path.join("windowcraft-report.json") } else { path.to_path_buf() }
 }
 
+fn report_profile(summary: &ProfileSummary) -> Result<(), String> {
+    if let Some(message) = applied_message(summary.applied, summary.failed.len()) {
+        println!("{message}");
+    }
+    if summary.cancelled {
+        return Err("Profile cancelled".to_owned());
+    }
+    if !summary.failed.is_empty() {
+        for (name, reason) in &summary.failed {
+            eprintln!("Failed: {name}: {reason}");
+        }
+        return Err(format!("{} failed", counted(summary.failed.len(), "item", "items")));
+    }
+    Ok(())
+}
+
 fn run(cli: &Cli) -> Result<(), String> {
     if cli.close_running {
         return close_running();
@@ -142,6 +161,25 @@ fn run(cli: &Cli) -> Result<(), String> {
         return Err("this command changes system settings: run it from an elevated terminal".to_owned());
     }
     let catalog = Arc::new(Catalog::load()?);
+    let selection = cli.run.then(|| load_profile(cli, &catalog)).transpose()?;
+    // The ISO first-logon bundle only installs apps. It needs no history database or purge.
+    if let Some(resolved) = &selection
+        && !cli.check_drift && cli.export_report.is_none() && resolved.profile.apps_only()
+    {
+        let mut summary = ProfileSummary::default();
+        let apps = &resolved.profile.apps;
+        let cancel = CancelToken::new();
+        for (index, id) in apps.iter().enumerate() {
+            let app = catalog.app(id).ok_or_else(|| format!("Unknown application {id}"))?;
+            println!("[{:>3}%] {}", 100 * index / apps.len(), app.name);
+            match packages::install(PackageManager::Winget, app, &cancel, &mut |_| {}) {
+                Ok(()) => summary.applied += 1,
+                Err(error) => summary.failed.push((app.name.clone(), error.to_string())),
+            }
+        }
+        println!("[100%] Finished");
+        return report_profile(&summary);
+    }
     let engine = Engine::system(catalog.clone()).map_err(|e| e.to_string())?;
 
     if let Some(path) = &cli.export_report {
@@ -172,21 +210,29 @@ fn run(cli: &Cli) -> Result<(), String> {
         }
     }
 
-    if cli.run {
-        let resolved = load_profile(cli, &catalog)?;
-        let summary = run_profile(&engine, &resolved, PackageManager::Winget, &CancelToken::new(), |fraction, step| {
-            println!("[{:>3.0}%] {step}", fraction * 100.0);
-        })
-        .map_err(|e| e.to_string())?;
-        if let Some(message) = applied_message(summary.applied, summary.failed.len()) {
-            println!("{message}");
+    if let Some(mut resolved) = selection {
+        for id in resolved.profile.omit_retired(&catalog) {
+            eprintln!("Skipped retired setting: {id}");
         }
-        if !summary.failed.is_empty() {
-            for (name, reason) in &summary.failed {
-                eprintln!("Failed: {name}: {reason}");
+        let profile = &mut resolved.profile;
+        let mut unavailable = Vec::new();
+        for id in profile.tweaks.iter().chain(profile.toggles.keys()).chain(profile.segmented.keys()) {
+            if let Some(tweak) = catalog.tweak(id)
+                && !engine.available(tweak).map_err(|error| error.to_string())?
+            {
+                eprintln!("Skipped unavailable setting: {id}");
+                unavailable.push(id.clone());
             }
-            return Err(format!("{} failed", counted(summary.failed.len(), "item", "items")));
         }
+        profile.tweaks.retain(|id| !unavailable.contains(id));
+        profile.toggles.retain(|id, _| !unavailable.contains(id));
+        profile.segmented.retain(|id, _| !unavailable.contains(id));
+        let summary = run_confirmed_profile(
+            &engine, &resolved, PackageManager::Winget, &CancelToken::new(), &cli.confirm_item,
+            |fraction, step| println!("[{:>3.0}%] {step}", fraction * 100.0),
+        )
+        .map_err(|e| e.to_string())?;
+        return report_profile(&summary);
     }
     Ok(())
 }
@@ -201,7 +247,14 @@ fn close_running() -> Result<(), String> {
 }
 
 fn purge() -> Result<(), String> {
-    let summary = purge::purge_data().map_err(|e| e.to_string())?;
+    let mut summary = purge::purge_data().map_err(|e| e.to_string())?;
+    if !summary.failed.is_empty() {
+        for (item, reason) in &summary.failed {
+            eprintln!("Retrying cleanup of {item}: {reason}");
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        summary = purge::purge_data().map_err(|e| e.to_string())?;
+    }
     for item in &summary.removed {
         println!("Removed {item}");
     }
@@ -342,6 +395,7 @@ mod tests {
             preset: None,
             config: Some(path),
             run: true,
+            confirm_item: Vec::new(),
             check_drift: false,
             fix: false,
             export_report: None,

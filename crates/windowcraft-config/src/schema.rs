@@ -119,6 +119,7 @@ pub enum NativeOp {
     UnblockDirectory { path: String },
     TempCleanup,
     DiskCleanup,
+    ResetComponentBase,
     RestorePoint,
     BitlockerDecrypt,
     RemoveEdge,
@@ -168,14 +169,15 @@ impl NativeOp {
             Self::Hibernate { enabled } => format!("powercfg /hibernate {}", if *enabled { "on" } else { "off" }),
             Self::AclDeny { path, sid, rights } => format!("SetNamedSecurityInfoW DENY {rights:?} for {sid} on {path}"),
             Self::AclClearDeny { path, sid } => format!("SetNamedSecurityInfoW remove DENY for {sid} on {path}"),
-            Self::BlockDirectory { path } => format!("Purge {path} and DENY Write for S-1-1-0"),
+            Self::BlockDirectory { path } => format!("Deny writes to empty folder {path} for S-1-1-0"),
             Self::UnblockDirectory { path } => format!("Remove DENY for S-1-1-0 on {path}"),
             Self::TempCleanup => "Parallel delete of %TEMP% and %SystemRoot%\\Temp, skipping locked files".into(),
-            Self::DiskCleanup => "cleanmgr /VERYLOWDISK, then DISM /StartComponentCleanup /ResetBase".into(),
+            Self::DiskCleanup => "cleanmgr /VERYLOWDISK".into(),
+            Self::ResetComponentBase => "DISM /Online /Cleanup-Image /StartComponentCleanup /ResetBase".into(),
             Self::RestorePoint => "SRSetRestorePointW \"WindowCraft Automatic Restore Point\"".into(),
             Self::BitlockerDecrypt => "Win32_EncryptableVolume.Decrypt on the system drive".into(),
-            Self::RemoveEdge => "Edge setup.exe --uninstall --system-level --force-uninstall".into(),
-            Self::RemoveOnedrive => "OneDriveSetup.exe /uninstall under a deterministic ACL guard".into(),
+            Self::RemoveEdge => "Edge setup.exe --uninstall --system-level".into(),
+            Self::RemoveOnedrive => "OneDriveSetup.exe /uninstall with temporary deletion protection".into(),
             Self::WingetInstall { id } => format!("winget install {id}"),
             Self::ReservedStorage { enabled } => format!("DismSetReservedStorageState {enabled}"),
             Self::HostsBlock { section, .. } => format!("Atomic write of fenced {section} block in drivers\\etc\\hosts"),
@@ -184,7 +186,8 @@ impl NativeOp {
             Self::Teredo { enabled } => format!("netsh interface teredo set state {}", if *enabled { "default" } else { "disabled" }),
             Self::Ipv6Binding { enabled } => format!("INetCfg binding ms_tcpip6 = {enabled}"),
             Self::DownloadAndRun { url, file, .. } => format!("Download {url} to %LocalAppData%\\WindowCraft\\{file} and launch"),
-            Self::UltimatePerformance { enabled } => format!("PowerDuplicateScheme e9a42b02-d5df-448d-aa00-03f14749eb61 = {enabled}"),
+            Self::UltimatePerformance { enabled: true } => "Activate the WindowCraft Ultimate Performance plan".into(),
+            Self::UltimatePerformance { enabled: false } => "Remove the WindowCraft Ultimate Performance plan".into(),
             Self::DisableFeature { name } => format!("DismDisableFeature {name}"),
             Self::RequireKbAbsent { kb } => format!("Check Component Based Servicing for {kb}"),
             Self::BootMenuPolicy { legacy } => format!("bcdedit /set bootmenupolicy {}", if *legacy { "legacy" } else { "standard" }),
@@ -193,7 +196,7 @@ impl NativeOp {
             Self::RemoveRegistryBackupTask => "ITaskFolder::DeleteTask AutoRegBackup".into(),
             Self::FixWindowsUpdate { aggressive } => format!("Windows Update reset ({})", if *aggressive { "aggressive" } else { "standard" }),
             Self::FixNetwork => "netsh winsock reset, netsh int ip reset".into(),
-            Self::FixSystemScan => "chkdsk /scan /perf, sfc /scannow, dism /restorehealth".into(),
+            Self::FixSystemScan => "chkdsk /scan /perf, DISM /Online /Cleanup-Image /RestoreHealth, sfc /scannow".into(),
             Self::FixWinget => "RegisterPackageByFamilyNameAsync Microsoft.DesktopAppInstaller".into(),
             Self::FixNtp => "w32time peers = pool.ntp.org,0x8, resync".into(),
             Self::PowershellProfile { install } => format!("PowerShell 7 profile {}", if *install { "install" } else { "remove" }),
@@ -292,9 +295,21 @@ pub struct Tweak {
 }
 
 impl Tweak {
-    /// Registry state can be compared against the live system.
+    /// Old profiles and Time Machine still need the IDs and undo definitions.
+    pub fn is_retired(&self) -> bool {
+        matches!(self.id.as_str(),
+            "disable-store-search" | "disable-warning-for-unsigned-rdp" | "block-adobe-net"
+            | "disable-ipv6" | "standby-fix" | "s3-sleep")
+    }
+
+    pub fn requires_confirmation(&self) -> bool {
+        self.irreversible || matches!(self.id.as_str(),
+            "widget" | "remove-one-drive" | "disable-vbs" | "oosubutton" | "remove-ult-perf"
+            | "disk-cleanup" | "delete-temp-files" | "reset-component-base" | "reset-folder-views")
+    }
+
     pub fn is_detectable(&self) -> bool {
-        !self.registry.is_empty() || !self.services.is_empty()
+        !self.is_retired() && (!self.registry.is_empty() || !self.services.is_empty())
     }
 }
 
@@ -335,6 +350,12 @@ pub struct Feature {
     pub irreversible: bool,
 }
 
+impl Feature {
+    pub fn has_work(&self) -> bool {
+        !self.features.is_empty() || !self.registry.is_empty() || !self.apply.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AppxPackage {
@@ -350,6 +371,13 @@ pub struct AppxPackage {
     pub store_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
+}
+
+impl AppxPackage {
+    pub fn is_protected(&self) -> bool {
+        // Windows Advanced Settings uses the former Dev Home identity.
+        self.package_id.eq_ignore_ascii_case("Microsoft.Windows.DevHome")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

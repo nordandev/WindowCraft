@@ -72,25 +72,39 @@ pub fn merge_keys(existing: &str, incoming: &str) -> String {
     output
 }
 
+fn read_keys(path: &Path) -> Result<String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) if !text.contains('\0') => Ok(text.trim_start_matches('\u{feff}').to_owned()),
+        Ok(_) => Err(EngineError::Invalid(format!("Invalid key file: {}", path.display()))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(EngineError::io(path.display().to_string(), error)),
+    }
+}
+
+fn merged_file(destination: &Path) -> Result<String> {
+    let source = std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(r".ssh\authorized_keys"))
+        .ok_or_else(|| EngineError::NotFound("USERPROFILE".into()))?;
+    Ok(merge_keys(&read_keys(destination)?, &read_keys(&source)?))
+}
+
 fn migrate_keys(destination: &Path) -> Result<()> {
-    let existing = std::fs::read_to_string(destination).unwrap_or_default();
-    let source = std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(r".ssh\authorized_keys"));
-    let incoming = source.and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
-    atomic_write(destination, merge_keys(&existing, &incoming).as_bytes())?;
+    let content = merged_file(destination)?;
+    atomic_write(destination, content.as_bytes())?;
     apply_sddl(destination, KEYS_SDDL)
 }
 
 pub fn install_server() -> Result<()> {
+    let program_data = PathBuf::from(std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".to_owned()));
+    let directory = program_data.join("ssh");
+    let keys = directory.join("administrators_authorized_keys");
+    merged_file(&keys)?;
     DismSession::online()?.add_capability(CAPABILITY)?;
+    std::fs::create_dir_all(&directory).map_err(|e| EngineError::io(directory.display().to_string(), e))?;
+    migrate_keys(&keys)?;
     for service in ["sshd", "ssh-agent"] {
         ScmBackend.set_startup(service, StartupType::Automatic)?;
     }
     open_firewall()?;
-
-    let program_data = PathBuf::from(std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".to_owned()));
-    let directory = program_data.join("ssh");
-    std::fs::create_dir_all(&directory).map_err(|e| EngineError::io(directory.display().to_string(), e))?;
-    migrate_keys(&directory.join("administrators_authorized_keys"))?;
 
     for service in ["sshd", "ssh-agent"] {
         start(service)?;
@@ -101,6 +115,18 @@ pub fn install_server() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_keys_are_not_replaced_with_an_empty_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test_keys");
+        let original = [0xff, 0xfe, 0x61, 0x00];
+        std::fs::write(&path, original).unwrap();
+        assert!(migrate_keys(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(read_keys(dir.path()).is_err());
+        assert!(read_keys(&dir.path().join("absent")).unwrap().is_empty());
+    }
 
     #[test]
     fn keys_merge_without_duplicates() {

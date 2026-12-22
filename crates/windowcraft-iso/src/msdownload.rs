@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windowcraft_engine::EngineError;
-use windowcraft_engine::download::{block_on, download, http_client};
+use windowcraft_engine::download::{block_on, http_client};
 use windowcraft_engine::dynlib::DynLib;
 use windowcraft_engine::jobs::JobContext;
 use windowcraft_engine::win::from_wide;
@@ -284,15 +284,7 @@ async fn fetch_link_async(release: &Release, language: &Language, arch: Arch) ->
 
 /// Downloads an official Windows 11 ISO and checks its SHA-256 hash when present.
 pub fn download_official(link: &DownloadLink, destination: &Path, context: &JobContext) -> Result<()> {
-    block_on(download(&link.url, destination, link.sha256.as_deref(), &context.cancel, |received, total| {
-        if let Some(total) = total
-            && total > 0
-        {
-            context.progress(received as f32 / total as f32, format!("{} / {} MB", received >> 20, total >> 20));
-        }
-    }))
-    .map_err(IsoError::Engine)?
-    .map_err(IsoError::Engine)
+    crate::pipeline::download_iso(&link.url, destination, link.sha256.as_deref(), context)
 }
 
 /// Returns the current user's preferred Windows UI language tag, such as "pl-PL" or "en-US".
@@ -661,8 +653,7 @@ fn select_download_option(options: &[DownloadOption], arch: Arch) -> Option<&Dow
 
 fn option_matches_arch(kind: Option<&DownloadType>, arch: Arch) -> bool {
     match (kind, arch) {
-        (Some(DownloadType::Code(1)), Arch::X64) => true,
-        (Some(DownloadType::Code(2 | 1 | 13)), Arch::Arm64) => true,
+        (Some(DownloadType::Code(1)), _) | (Some(DownloadType::Code(2 | 13)), Arch::Arm64) => true,
         (Some(DownloadType::Label(label)), Arch::X64) => {
             let lower = label.to_ascii_lowercase();
             (lower.contains("x64") || lower.contains("64-bit") || lower == "1") && !lower.contains("arm")

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windowcraft_engine::EngineError;
 use windowcraft_engine::dism::{
-    CapabilityEntry, DismSession, PackageEntry, ProvisionedAppx, state as dism_state,
+    CapabilityEntry, DismSession, FeatureEntry, PackageEntry, ProvisionedAppx, state as dism_state,
 };
 use windowcraft_engine::dism_exe::{cleanup_components, dism_exe};
 use windowcraft_engine::jobs::{CancelToken, JobContext};
@@ -318,6 +318,15 @@ fn push_unique(list: &mut Vec<String>, item: String) {
     }
 }
 
+fn needs_netfx3(features: &[FeatureEntry], requested: bool) -> Result<bool> {
+    if !requested {
+        return Ok(false);
+    }
+    let feature = features.iter().find(|f| f.name.eq_ignore_ascii_case("NetFx3"))
+        .ok_or_else(windowcraft_engine::dism::netfx3_unavailable)?;
+    Ok(!is_feature_enabled(feature.state))
+}
+
 /// Runs `dism.exe /Enable-Feature /FeatureName:NetFx3` from `media\sources\sxs`.
 fn enable_netfx3(mount: &Path, media: &Path, scratch: &Path, cancel: &CancelToken) -> Result<()> {
     let sxs = media.join(r"sources\sxs");
@@ -353,6 +362,20 @@ fn truncate_winre(path: &Path) -> Result<Option<u64>> {
     Ok(Some(original_bytes))
 }
 
+fn remove_matches(root: &Path, patterns: &[String], counts: &mut GroupCounts, bytes: &mut u64) -> Result<()> {
+    for pattern in patterns {
+        let matches = resolve_relative_paths(root, pattern)?;
+        if matches.is_empty() {
+            counts.not_present += 1;
+        }
+        for target in matches {
+            *bytes = bytes.saturating_add(force_remove(&target)?);
+            counts.removed += 1;
+        }
+    }
+    Ok(())
+}
+
 /// Applies DISM removals, optional .NET 3.5, non-payload paths/tasks, and offline registry hives.
 ///
 /// Payload-group path deletions, component cleanup, `winsxs-trim`, and redundant data
@@ -375,6 +398,7 @@ pub fn apply_groups(
     let mut warnings: Vec<String> = Vec::new();
     let mut removed_logical_bytes = 0u64;
 
+    let enable_framework;
     // Phase 1: DISM API (one DismSession per mounted image, dropped before hives or dism.exe).
     {
         let session = DismSession::image(mount)?;
@@ -382,6 +406,7 @@ pub fn apply_groups(
         let installed_caps = session.capabilities()?;
         let installed_pkgs = session.packages()?;
         let installed_features = session.features()?;
+        enable_framework = needs_netfx3(&installed_features, recipe.options.enable_netfx3)?;
 
         let mut removed_appx: HashSet<String> = HashSet::new();
         let mut removed_caps: HashSet<String> = HashSet::new();
@@ -498,9 +523,12 @@ pub fn apply_groups(
     }
 
     // Phase 2: Optional .NET Framework 3.5 enable (must run before component cleanup and WinSxS trim).
-    if recipe.options.enable_netfx3 {
+    if enable_framework {
         context.cancel.check().map_err(IsoError::Engine)?;
         enable_netfx3(mount, media, scratch, &context.cancel)?;
+        if !DismSession::image(mount)?.feature_enabled("NetFx3")? {
+            return Err(IsoError::Invalid("DISM did not enable NetFx3 in the image".into()));
+        }
     }
 
     // Phase 3: Optional install-image driver injection.
@@ -520,18 +548,7 @@ pub fn apply_groups(
         }
         let group_counts = &mut counts[index];
 
-        for task in &group.tasks {
-            let matches = resolve_relative_paths(&tasks_root, task)?;
-            if matches.is_empty() {
-                group_counts.not_present += 1;
-                continue;
-            }
-            for target in matches {
-                let bytes = force_remove(&target)?;
-                removed_logical_bytes = removed_logical_bytes.saturating_add(bytes);
-                group_counts.removed += 1;
-            }
-        }
+        remove_matches(&tasks_root, &group.tasks, group_counts, &mut removed_logical_bytes)?;
 
         if group.category == Category::Payload {
             continue;
@@ -551,18 +568,7 @@ pub fn apply_groups(
             continue;
         }
 
-        for pattern in &group.paths {
-            let matches = resolve_relative_paths(mount, pattern)?;
-            if matches.is_empty() {
-                group_counts.not_present += 1;
-                continue;
-            }
-            for target in matches {
-                let bytes = force_remove(&target)?;
-                removed_logical_bytes = removed_logical_bytes.saturating_add(bytes);
-                group_counts.removed += 1;
-            }
-        }
+        remove_matches(mount, &group.paths, group_counts, &mut removed_logical_bytes)?;
 
         if group.id == "edge" {
             edge_folders_gone = group.paths.iter().all(|rel| fs::symlink_metadata(mount.join(rel)).is_err());
@@ -1029,6 +1035,16 @@ mod tests {
     }
 
     #[test]
+    fn netfx3_checks_the_actual_image_before_running_dism() {
+        assert!(!needs_netfx3(&[], false).unwrap());
+        assert!(matches!(needs_netfx3(&[], true), Err(IsoError::Engine(EngineError::Unsupported(_)))));
+        let mut image = [FeatureEntry { name: "NetFx3".into(), state: dism_state::STATE_REMOVED }];
+        assert!(needs_netfx3(&image, true).unwrap());
+        image[0].state = dism_state::STATE_INSTALLED;
+        assert!(!needs_netfx3(&image, true).unwrap());
+    }
+
+    #[test]
     fn netfx3_arguments_include_english_all_limit_access_and_sxs_source() {
         let args = netfx3_arguments(
             Path::new(r"D:\work\mount"),
@@ -1056,7 +1072,9 @@ mod tests {
         assert!(!is_pending_error(&EngineError::Invalid("other error".to_owned())));
 
         let lite = Recipe { mode: Mode::Lite, ..Recipe::default() };
-        assert!(!boot_system_ops(&lite).is_empty(), "Lite includes bypass-requirements boot hive ops");
+        assert!(boot_system_ops(&lite).is_empty());
+        let custom = Recipe { mode: Mode::Custom, groups: vec!["bypass-requirements".into()], ..Recipe::default() };
+        assert!(!boot_system_ops(&custom).is_empty());
         assert!(!recipe_needs_legacy_setup(&lite));
 
         let core = Recipe { mode: Mode::Core, ..Recipe::default() };

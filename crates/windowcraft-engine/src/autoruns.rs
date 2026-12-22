@@ -8,7 +8,7 @@ use crate::authenticode::verify_file;
 use crate::error::{EngineError, Result};
 use crate::executor::Engine;
 use crate::registry::{Hive, RegPath, RegValue, RegistryScope};
-use crate::services::{ScmBackend, ServiceBackend, ServiceInfo, guard_change};
+use crate::services::{ScmBackend, ServiceBackend, guard_change};
 use crate::snapshot::Change;
 use crate::win::expand_env;
 use rayon::prelude::*;
@@ -137,7 +137,7 @@ fn folder_entries() -> Vec<AutorunEntry> {
 }
 
 fn task_entries() -> Vec<AutorunEntry> {
-    let Ok(tasks) = crate::tasks::list_folder("\\") else {
+    let Ok(tasks) = crate::tasks::startup_tasks() else {
         return Vec::new();
     };
     tasks
@@ -155,18 +155,12 @@ fn task_entries() -> Vec<AutorunEntry> {
         .collect()
 }
 
-fn is_microsoft_service(service: &ServiceInfo) -> bool {
-    let lower = service.binary_path.to_lowercase();
-    lower.contains(r"\windows\system32\svchost.exe") || lower.contains(r"\windows\system32\")
-}
-
 fn service_entries() -> Vec<AutorunEntry> {
     let Ok(services) = ScmBackend.enumerate() else {
         return Vec::new();
     };
     services
         .into_iter()
-        .filter(|service| !is_microsoft_service(service))
         .filter(|service| {
             matches!(service.startup, StartupType::Automatic | StartupType::AutomaticDelayedStart | StartupType::Disabled)
         })
@@ -202,7 +196,10 @@ pub fn scan() -> Vec<AutorunEntry> {
         || rayon::join(folder_entries, || rayon::join(task_entries, service_entries)),
     );
     let mut entries: Vec<AutorunEntry> = run.into_iter().chain(folders).chain(tasks).chain(services).collect();
-    entries = entries.into_par_iter().map(verify).collect();
+    entries = entries.into_par_iter().map(verify).filter(|entry| {
+        let microsoft = matches!(entry.publisher.as_deref(), Some("Microsoft Corporation" | "Microsoft Windows" | "Microsoft Windows Publisher"));
+        !(entry.source == EntrySource::Service && entry.signed && microsoft)
+    }).collect();
     entries.sort_by_cached_key(|entry| entry.name.to_lowercase());
     entries
 }
@@ -225,6 +222,23 @@ fn approved_location(entry: &AutorunEntry) -> Option<RegPath> {
     }
 }
 
+fn previous_startup(engine: &Engine, service: &str) -> Result<StartupType> {
+    for session in engine.store.sessions()? {
+        if session.state != crate::snapshot::SessionState::Committed {
+            continue;
+        }
+        for record in engine.store.changes(session.id)?.into_iter().rev() {
+            if record.owner == "autoruns" && !record.rolled_back
+                && let Change::Service { name, before: Some(startup), after: StartupType::Disabled } = record.change
+                && name.eq_ignore_ascii_case(service) && startup != StartupType::Disabled
+            {
+                return Ok(startup);
+            }
+        }
+    }
+    Ok(StartupType::Automatic)
+}
+
 /// Toggles an entry through a snapshot, so Time Machine can reverse it.
 pub fn set_enabled_tracked(engine: &Engine, entry: &AutorunEntry, enabled: bool) -> Result<u64> {
     let change = match entry.source {
@@ -240,14 +254,18 @@ pub fn set_enabled_tracked(engine: &Engine, entry: &AutorunEntry, enabled: bool)
         }
         EntrySource::Task => Change::Task { path: entry.command.clone(), before: entry.enabled, after: enabled },
         EntrySource::Service => {
-            let after = if enabled { StartupType::Automatic } else { StartupType::Disabled };
+            let after = if enabled { previous_startup(engine, &entry.name)? } else { StartupType::Disabled };
             guard_change(&entry.name, after)?;
             let before = ScmBackend.query(&entry.name)?.map(|info| info.startup);
             Change::Service { name: entry.name.clone(), before, after }
         }
     };
     let verb = if enabled { "Enable" } else { "Disable" };
-    engine.tracked(&format!("{verb} startup entry: {}", entry.name), "autoruns", change, || set_enabled(entry, enabled))
+    let startup = match &change { Change::Service { after, .. } => Some(*after), _ => None };
+    engine.tracked(&format!("{verb} startup entry: {}", entry.name), "autoruns", change, || match startup {
+        Some(startup) => ScmBackend.set_startup(&entry.name, startup),
+        None => set_enabled(entry, enabled),
+    })
 }
 
 /// Turns an entry on or off without removing it.

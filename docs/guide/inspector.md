@@ -72,12 +72,12 @@ Changes: None (read-only).
 
 Scans four startup locations in parallel so you can see what launches with Windows and turn entries on or off without deleting them. WindowCraft checks embedded and catalog Authenticode signatures offline. Each row shows a green dot for a trusted signature or an amber dot otherwise, next to the publisher name, Unsigned, or COM handler. Every switch change records a [Time Machine](time-machine.md) snapshot.
 
-Changes: Depends on the startup source of the entry you toggle:
+Each switch updates the corresponding startup source.
 
 - Run key: writes a 12-byte binary flag (`0x02` on, `0x03` off) under `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run` in `HKLM` or `HKCU` for entries from `Run` and `RunOnce`.
 - Startup folder: writes a 12-byte binary flag under `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder` in `HKLM` (for `ProgramData`) or `HKCU` (for user `AppData`).
-- Task scheduler: enables or disables tasks in the root folder `\`.
-- Services: sets non-Microsoft services (Automatic, Automatic (Delayed), or Disabled) to Automatic or Disabled. Protected services (`RpcSs`, `DcomLaunch`, `LSM`, `BFE`, `mpssvc`, `WinDefend`, `ProfSvc`) show a Protected badge and cannot be disabled.
+- Task Scheduler covers the root and its subfolders except the `\Microsoft\Windows` tree.
+- Services include automatic, delayed automatic and disabled entries. A trusted Microsoft publisher identifies Microsoft services. The path alone does not. Re-enabling a service uses the previously recorded delay when available. WindowCraft locks protected services including `RpcSs`, `DcomLaunch`, `LSM`, `BFE`, `mpssvc`, `WinDefend` and `ProfSvc`.
 
 Undo: Toggle the switch back or roll back the session in Time Machine.
 
@@ -93,7 +93,7 @@ Changes: None (read-only).
 
 ### Clean Selected
 
-Deletes files inside the built-in targets and reviewed orphan folders you checked. Root cache folders stay in place, and locked files are skipped. Reparse points (junctions or symbolic links) are removed as links only. Their targets stay untouched.
+Deletes files inside the built-in targets and reviewed orphan folders you checked. Root folders stay in place. WindowCraft skips locked files and reparse points. It also skips targets reached through junctions or symbolic links. Review the skipped count in the job result.
 
 Changes: Deletes files inside the checked directories from the table below, plus any checked folders under Possibly Orphaned Folders.
 
@@ -135,7 +135,7 @@ Note: Review every folder manually before cleaning. A folder name alone does not
 
 ### Run Benchmark
 
-Measures DNS response speed across all 8 built-in DNS providers at the same time over UDP port 53, TCP port 53, and DNS-over-HTTPS. The result shows which resolver answers fastest on your network, which is worth knowing before you change the DNS setting. WindowCraft sends 6 rounds of DNS A-record queries across 5 domains (`example.com`, `www.microsoft.com`, `www.wikipedia.org`, `github.com`, `cloudflare.com`), with a 2-second timeout per query. Results show minimum latency, average latency, and jitter in milliseconds per protocol, plus a combined score, fastest first.
+Measures DNS response speed across all 8 built-in DNS providers at the same time over UDP port 53, TCP port 53, and DNS-over-HTTPS. The result shows which resolver answers fastest on your network, which is worth knowing before you change the DNS setting. WindowCraft sends 6 rounds of DNS A-record queries across 5 domains (`example.com`, `www.microsoft.com`, `www.wikipedia.org`, `github.com`, `cloudflare.com`), with a 2-second timeout per query. The minimum, average and jitter describe successful replies for each protocol. The failure count covers all protocols. The combined score includes each failed query as a 2,000 ms timeout. A server with no replies cannot win.
 
 Changes: None. This test runs read-only network queries. To apply a DNS provider, use DNS server in [Tweaks & Privacy](tweaks.md).
 

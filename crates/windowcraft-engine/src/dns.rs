@@ -111,71 +111,182 @@ pub fn adapters() -> Result<Vec<Adapter>> {
     Err(EngineError::Invalid("adapter list kept growing".to_owned()))
 }
 
-fn apply(guid: GUID, servers: &str, ipv6: bool, doh_template: Option<&str>, count: usize) -> Result<()> {
-    let mut server_text = wide(servers);
-    let mut template = doh_template.map(wide).unwrap_or_default();
-    let mut doh = DNS_DOH_SERVER_SETTINGS {
-        Template: PWSTR(template.as_mut_ptr()),
-        // Fallback keeps name resolution alive if the endpoint is unreachable.
-        Flags: u64::from(DNS_DOH_SERVER_SETTINGS_ENABLE | DNS_DOH_SERVER_SETTINGS_FALLBACK_TO_UDP),
-    };
-    let mut properties: Vec<DNS_SERVER_PROPERTY> = (0..count)
-        .map(|index| DNS_SERVER_PROPERTY {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct DnsSettings {
+    servers: String,
+    doh: Vec<Doh>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Doh {
+    index: u32,
+    flags: u64,
+    template: Option<String>,
+}
+
+impl DnsSettings {
+    fn provider(primary: &str, secondary: &str, template: &str) -> Self {
+        Self {
+            servers: format!("{primary},{secondary}"),
+            doh: (0..2).map(|index| Doh {
+                index,
+                flags: u64::from(DNS_DOH_SERVER_SETTINGS_ENABLE | DNS_DOH_SERVER_SETTINGS_FALLBACK_TO_UDP),
+                template: Some(template.to_owned()),
+            }).collect(),
+        }
+    }
+
+    fn read(guid: GUID, ipv6: bool) -> Result<Self> {
+        let mut settings = DNS_INTERFACE_SETTINGS3 {
+            Version: DNS_INTERFACE_SETTINGS_VERSION3,
+            Flags: if ipv6 { u64::from(DNS_SETTING_IPV6) } else { 0 },
+            ..Default::default()
+        };
+        // SAFETY: Version 3 selects the full layout. Windows owns all nested pointers until free.
+        let status = unsafe { GetInterfaceDnsSettings(guid, (&raw mut settings).cast()) };
+        if status.is_err() {
+            return Err(EngineError::win32("GetInterfaceDnsSettings", format!("{guid:?}"), status.0));
+        }
+        // SAFETY: The call succeeded. Copy only static DNS, since effective servers can come from DHCP.
+        let result = unsafe { Self::copy_static(&settings) };
+        // SAFETY: Release the API allocation once, including on an unsupported property.
+        unsafe { FreeInterfaceDnsSettings((&raw mut settings).cast()) };
+        result
+    }
+
+    /// # Safety
+    /// The settings and all pointed-to records must be a live GetInterfaceDnsSettings result.
+    unsafe fn copy_static(settings: &DNS_INTERFACE_SETTINGS3) -> Result<Self> {
+        // SAFETY: NameServer is optional and belongs to the supplied settings.
+        let servers = unsafe { from_pcwstr(PCWSTR(settings.NameServer.0)) };
+        let mut doh = Vec::new();
+        for i in 0..settings.cServerProperties as usize {
+            // SAFETY: Windows supplies cServerProperties records.
+            let entry = unsafe { &*settings.ServerProperties.add(i) };
+            if entry.Version != DNS_SERVER_PROPERTY_VERSION1 || entry.Type != DnsServerDohProperty {
+                return Err(EngineError::Unsupported("unknown DNS server property".into()));
+            }
+            // SAFETY: Type was checked above. A null record cannot be restored safely.
+            let record = unsafe { entry.Property.DohSettings.as_ref() }
+                .ok_or_else(|| EngineError::Invalid("empty DNS server property".into()))?;
+            let template = (!record.Template.is_null()).then(|| {
+                // SAFETY: The non-null template belongs to this DoH record.
+                unsafe { from_pcwstr(PCWSTR(record.Template.0)) }
+            });
+            doh.push(Doh { index: entry.ServerIndex, flags: record.Flags, template });
+        }
+        doh.sort_by_key(|item| item.index);
+        Ok(Self { servers, doh })
+    }
+
+    fn write(&self, guid: GUID, ipv6: bool) -> Result<()> {
+        let mut servers = wide(&self.servers);
+        let mut templates: Vec<_> = self.doh.iter().map(|d| d.template.as_ref().map(wide)).collect();
+        let mut records: Vec<_> = self.doh.iter().zip(&mut templates).map(|(d, text)| DNS_DOH_SERVER_SETTINGS {
+            Template: text.as_mut().map_or(PWSTR::null(), |s| PWSTR(s.as_mut_ptr())),
+            Flags: d.flags,
+        }).collect();
+        let mut properties: Vec<_> = self.doh.iter().zip(&mut records).map(|(d, record)| DNS_SERVER_PROPERTY {
             Version: DNS_SERVER_PROPERTY_VERSION1,
-            ServerIndex: index as u32,
+            ServerIndex: d.index,
             Type: DnsServerDohProperty,
-            Property: DNS_SERVER_PROPERTY_TYPES { DohSettings: &raw mut doh },
-        })
-        .collect();
+            Property: DNS_SERVER_PROPERTY_TYPES { DohSettings: record },
+        }).collect();
+        let mut flags = DNS_SETTING_NAMESERVER;
+        if ipv6 {
+            flags |= DNS_SETTING_IPV6;
+        }
+        if !properties.is_empty() {
+            flags |= DNS_SETTING_DOH;
+        }
+        let settings = DNS_INTERFACE_SETTINGS3 {
+            Version: DNS_INTERFACE_SETTINGS_VERSION3,
+            Flags: u64::from(flags),
+            NameServer: PWSTR(servers.as_mut_ptr()),
+            cServerProperties: properties.len() as u32,
+            ServerProperties: if properties.is_empty() { core::ptr::null_mut() } else { properties.as_mut_ptr() },
+            ..Default::default()
+        };
+        // SAFETY: All backing vectors stay alive and keep their addresses for this call.
+        let status = unsafe { SetInterfaceDnsSettings(guid, (&raw const settings).cast()) };
+        if status.is_err() {
+            return Err(EngineError::win32("SetInterfaceDnsSettings", format!("{guid:?}"), status.0));
+        }
+        Ok(())
+    }
+}
 
-    let mut flags = u64::from(DNS_SETTING_NAMESERVER);
-    if ipv6 {
-        flags |= u64::from(DNS_SETTING_IPV6);
+fn update_all(
+    interfaces: &[GUID],
+    desired: &[DnsSettings; 2],
+    cancel: &crate::CancelToken,
+    read: impl Fn(GUID, bool) -> Result<DnsSettings>,
+    write: impl Fn(&DnsSettings, GUID, bool) -> Result<()>,
+) -> Result<usize> {
+    if interfaces.is_empty() {
+        return Err(EngineError::Network("no connected adapter".into()));
     }
-    if doh_template.is_some() {
-        flags |= u64::from(DNS_SETTING_DOH);
+    let mut changes = Vec::new();
+    for &guid in interfaces {
+        for ipv6 in [false, true] {
+            cancel.check()?;
+            let before = read(guid, ipv6)?;
+            if before != desired[usize::from(ipv6)] {
+                changes.push((guid, ipv6, before));
+            }
+        }
     }
-    let settings = DNS_INTERFACE_SETTINGS3 {
-        Version: DNS_INTERFACE_SETTINGS_VERSION3,
-        Flags: flags,
-        NameServer: PWSTR(server_text.as_mut_ptr()),
-        cServerProperties: if doh_template.is_some() { properties.len() as u32 } else { 0 },
-        ServerProperties: if doh_template.is_some() { properties.as_mut_ptr() } else { core::ptr::null_mut() },
-        ..DNS_INTERFACE_SETTINGS3::default()
+    let save = |target: &DnsSettings, guid, ipv6| -> Result<()> {
+        write(target, guid, ipv6)?;
+        if read(guid, ipv6)? != *target {
+            return Err(EngineError::Network(format!("DNS settings did not match on {guid:?}")));
+        }
+        Ok(())
     };
-    // SAFETY: The structure and everything it points at outlive the call. The
-    // version field tells the API this is the larger V3 layout.
-    let status = unsafe { SetInterfaceDnsSettings(guid, (&raw const settings).cast()) };
-    if status.is_err() {
-        return Err(EngineError::win32("SetInterfaceDnsSettings", servers, status.0));
+    let mut attempted = 0;
+    let result = changes.iter().try_for_each(|&(guid, ipv6, _)| {
+        cancel.check()?;
+        attempted += 1;
+        save(&desired[usize::from(ipv6)], guid, ipv6)?;
+        cancel.check()
+    });
+    if let Err(error) = result {
+        let mut failures = Vec::new();
+        for (guid, ipv6, original) in changes.into_iter().take(attempted).rev() {
+            if read(guid, ipv6).is_ok_and(|current| current == original) {
+                continue;
+            }
+            if let Err(reason) = save(&original, guid, ipv6) {
+                failures.push(format!("{guid:?} IPv{}: {reason}", if ipv6 { 6 } else { 4 }));
+            }
+        }
+        if !failures.is_empty() {
+            return Err(EngineError::Network(format!("{error}. DNS rollback failed on {}", failures.join(", "))));
+        }
+        return Err(error);
     }
-    Ok(())
+    Ok(interfaces.len())
 }
 
-/// Sets IPv4, IPv6 and DoH templates on every connected adapter.
+/// Set both address families on connected adapters, or clear static DNS with None.
+pub fn configure(provider: Option<&DnsProvider>, cancel: &crate::CancelToken) -> Result<usize> {
+    cancel.check()?;
+    let desired = provider.map(|p| [
+        DnsSettings::provider(&p.primary, &p.secondary, &p.doh_template),
+        DnsSettings::provider(&p.primary6, &p.secondary6, &p.doh_template),
+    ]).unwrap_or_default();
+    let interfaces: Vec<_> = adapters()?.into_iter().filter(|a| a.up).map(|a| a.guid).collect();
+    let result = update_all(&interfaces, &desired, cancel, DnsSettings::read, DnsSettings::write);
+    flush_cache();
+    result
+}
+
 pub fn set_provider(provider: &DnsProvider) -> Result<usize> {
-    let v4 = format!("{},{}", provider.primary, provider.secondary);
-    let v6 = format!("{},{}", provider.primary6, provider.secondary6);
-    let mut changed = 0;
-    for adapter in adapters()?.into_iter().filter(|adapter| adapter.up) {
-        apply(adapter.guid, &v4, false, Some(&provider.doh_template), 2)?;
-        apply(adapter.guid, &v6, true, Some(&provider.doh_template), 2)?;
-        changed += 1;
-    }
-    flush_cache();
-    Ok(changed)
+    configure(Some(provider), &crate::CancelToken::new())
 }
 
-/// Clears static servers so adapters return to DHCP-assigned DNS.
 pub fn reset_to_dhcp() -> Result<usize> {
-    let mut changed = 0;
-    for adapter in adapters()?.into_iter().filter(|adapter| adapter.up) {
-        apply(adapter.guid, "", false, None, 0)?;
-        apply(adapter.guid, "", true, None, 0)?;
-        changed += 1;
-    }
-    flush_cache();
-    Ok(changed)
+    configure(None, &crate::CancelToken::new())
 }
 
 /// Flushes the resolver cache. Failure only delays propagation.
@@ -228,6 +339,69 @@ mod tests {
         assert!(adapters.iter().all(|adapter| !adapter.name.is_empty()));
         assert!(adapters.iter().all(|adapter| !adapter.description.is_empty()));
         assert!(adapters.iter().all(|adapter| adapter.guid != GUID::zeroed()));
+    }
+
+    #[test]
+    fn restores_static_doh_and_dhcp_after_denial_or_cancellation() {
+        use std::cell::{Cell, RefCell};
+        let original = DnsSettings::provider("1.1.1.1", "1.0.0.1", "https://example.net/dns-query");
+        let target = [
+            DnsSettings::provider("8.8.8.8", "8.8.4.4", "https://example.org/dns-query"),
+            DnsSettings::provider("2001:db8::1", "2001:db8::2", "https://example.org/dns-query"),
+        ];
+        let interfaces = [GUID::from_u128(1), GUID::from_u128(2)];
+        for failure in ["preflight", "denied", "partial", "cancel", "rollback", "mismatch"] {
+            let cancel = crate::CancelToken::new();
+            let start = [original.clone(), DnsSettings::default(), DnsSettings::default(), original.clone()];
+            let state = RefCell::new(start.clone());
+            let writes = Cell::new(0);
+            let slot = |guid: GUID, ipv6: bool| 2 * usize::from(guid == interfaces[1]) + usize::from(ipv6);
+            let result = update_all(&interfaces, &target, &cancel, |g, v| {
+                if failure == "preflight" && slot(g, v) == 3 {
+                    return Err(EngineError::Unsupported("test read".into()));
+                }
+                Ok(state.borrow()[slot(g, v)].clone())
+            }, |settings, g, v| {
+                let index = slot(g, v);
+                writes.set(writes.get() + 1);
+                if index == 2 && settings == &target[0] {
+                    match failure {
+                        "denied" | "rollback" => return Err(EngineError::NeedsElevation("test write".into())),
+                        "cancel" => cancel.cancel(),
+                        "partial" => {
+                            state.borrow_mut()[index] = settings.clone();
+                            return Err(EngineError::Invalid("failed after write".into()));
+                        }
+                        "mismatch" => return Ok(()),
+                        _ => {}
+                    }
+                }
+                if failure == "rollback" && index == 1 && settings == &start[1] {
+                    return Err(EngineError::Network("test restore".into()));
+                }
+                state.borrow_mut()[index] = settings.clone();
+                Ok(())
+            });
+            let err = result.unwrap_err();
+            if failure == "rollback" {
+                assert!(err.to_string().contains("DNS rollback failed"));
+                assert_eq!(state.borrow()[0], original, "continue after a failed restore");
+            } else {
+                assert_eq!(state.into_inner(), start, "{failure}");
+            }
+            if failure == "preflight" {
+                assert_eq!(writes.get(), 0);
+            }
+            if failure == "cancel" {
+                assert!(matches!(err, EngineError::Cancelled));
+            }
+        }
+    }
+
+    #[test]
+    fn disconnected_adapters_do_not_count_as_a_success() {
+        assert!(update_all(&[], &Default::default(), &crate::CancelToken::new(),
+            |_, _| unreachable!(), |_, _, _| unreachable!()).is_err());
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use crate::i18n::{Language, Msg, format_1, format_2, t};
 use std::collections::BTreeMap;
 use windowcraft_config::{
-    Catalog, NativeOp, PresetName, Profile, ResolvedProfile, ServiceRule, Tweak, TweakGroup, TweakKind,
+    Catalog, PresetName, Profile, ResolvedProfile, ServiceRule, Tweak, TweakGroup, TweakKind,
 };
 use windowcraft_engine::error::Result;
 use windowcraft_engine::jobs::CancelToken;
@@ -36,6 +36,7 @@ pub fn append_log(path: &std::path::Path, label: &str, lines: &[String]) {
 pub fn preset_profile(catalog: &Catalog, preset: PresetName) -> Profile {
     let mut profile = Profile::new();
     profile.tweaks = catalog.preset(preset).to_vec();
+    profile.order_tweaks();
     profile
 }
 
@@ -61,27 +62,39 @@ fn custom_services_tweak(rules: &[ServiceRule]) -> Tweak {
     }
 }
 
+pub(crate) fn cleanup_summary(lang: Language, result: &windowcraft_engine::cleaner::CleanResult) -> String {
+    let freed = format_1(t(lang, Msg::NoticeFreedMb), &(result.removed_bytes >> 20).to_string());
+    let counts = format_2(t(lang, Msg::NoticeCleanupCounts), &result.removed_files.to_string(), &result.skipped.to_string());
+    format!("{freed}. {counts}")
+}
+
 /// Applies the DNS selection. `Fastest` benchmarks first.
 pub fn apply_dns(catalog: &Catalog, selection: &str, lang: Language) -> Result<String> {
+    apply_dns_with_cancel(catalog, selection, lang, &CancelToken::new())
+}
+
+pub(crate) fn apply_dns_with_cancel(catalog: &Catalog, selection: &str, lang: Language, cancel: &CancelToken) -> Result<String> {
+    cancel.check()?;
     use windowcraft_engine::dns_bench::{Target, benchmark, fastest};
     use windowcraft_engine::download::block_on;
     match selection {
         "Default" | "DHCP" => {
-            dns::reset_to_dhcp()?;
+            dns::configure(None, cancel)?;
             Ok(t(lang, Msg::DnsReturnedToDhcp).to_owned())
         }
         "Fastest" => {
             let targets: Vec<Target> =
                 catalog.dns.iter().filter(|provider| provider.benchmark).filter_map(Target::from_provider).collect();
             let results = block_on(benchmark(targets, 5))??;
-            let winner = fastest(&results).ok_or_else(|| EngineError::Network("no resolver answered".to_owned()))?;
+            let winner = fastest(&results).ok_or_else(|| EngineError::Message(t(lang, Msg::DnsNoneAnswered).to_owned()))?;
             let provider = catalog.dns_provider(winner).ok_or_else(|| EngineError::NotFound(winner.to_owned()))?;
-            dns::set_provider(provider)?;
+            cancel.check()?;
+            dns::configure(Some(provider), cancel)?;
             Ok(format_1(t(lang, Msg::DnsSetFastest), winner))
         }
         name => {
             let provider = catalog.dns_provider(name).ok_or_else(|| EngineError::NotFound(name.to_owned()))?;
-            let adapters = dns::set_provider(provider)?;
+            let adapters = dns::configure(Some(provider), cancel)?;
             Ok(format_2(t(lang, Msg::DnsSetOnAdapters), name, &adapters.to_string()))
         }
     }
@@ -100,10 +113,51 @@ pub fn run_profile(
     resolved: &ResolvedProfile,
     manager: PackageManager,
     cancel: &CancelToken,
+    progress: impl FnMut(f32, &str),
+) -> Result<ProfileSummary> {
+    run_confirmed_profile(engine, resolved, manager, cancel, &[], progress)
+}
+
+pub(crate) fn run_confirmed_profile(
+    engine: &Engine,
+    resolved: &ResolvedProfile,
+    manager: PackageManager,
+    cancel: &CancelToken,
+    confirmed: &[String],
     mut progress: impl FnMut(f32, &str),
 ) -> Result<ProfileSummary> {
-    let profile = &resolved.profile;
     let catalog = engine.catalog.clone();
+    let mut profile = resolved.profile.clone().resolve(&catalog)
+        .map_err(|error| EngineError::Invalid(error.to_string()))?.profile;
+    let omitted = profile.omit_retired(&catalog);
+    if !omitted.is_empty() {
+        return Err(EngineError::Unsupported(format!("Retired settings: {}", omitted.join(", "))));
+    }
+    let mut summary = ProfileSummary::default();
+    for rule in &profile.services {
+        if let Err(error) = windowcraft_engine::services::guard_change(&rule.name, rule.startup) {
+            summary.failed.push((rule.name.clone(), error.to_string()));
+        }
+    }
+    let update = profile.update_mode.as_deref().and_then(|id| catalog.update_mode(id));
+    if let Some(mode) = update
+        && let Err(error) = windowcraft_engine::updates::require_confirmation(mode, false)
+    {
+        summary.failed.push((mode.name.clone(), error.to_string()));
+    }
+    for id in profile.tweaks.iter().filter(|id| catalog.tweak(id).is_some_and(Tweak::requires_confirmation))
+        .chain(profile.segmented.iter().filter(|(id, mode)| id.as_str() == "sudo-mode" && mode.as_str() != "Disabled")
+            .map(|(id, _)| id))
+        .chain(&profile.appx_remove)
+    {
+        if !confirmed.contains(id) {
+            summary.failed.push((id.clone(), format!("Review this operation and pass --confirm-item {id} to allow it")));
+        }
+    }
+    if !summary.failed.is_empty() || cancel.is_cancelled() {
+        summary.cancelled = cancel.is_cancelled();
+        return Ok(summary);
+    }
     let custom = (!profile.services.is_empty()).then(|| custom_services_tweak(&profile.services));
 
     let mut items: Vec<(&Tweak, TweakAction)> = Vec::new();
@@ -126,48 +180,78 @@ pub fn run_profile(
         items.push((tweak, TweakAction::Apply));
     }
 
-    let total = (items.len() + profile.features.len() + profile.appx_remove.len() + profile.apps.len()).max(1) as f32;
-    let report = engine.run("Profile", &items, cancel, |index, name| progress(index as f32 / total, name))?;
-    let mut summary =
-        ProfileSummary { applied: report.applied.len(), failed: report.failed, cancelled: report.cancelled };
-    let mut completed = items.len();
+    let total = (items.len() + profile.features.len() + profile.appx_remove.len() + profile.apps.len()
+        + usize::from(profile.dns.is_some()) + usize::from(update.is_some())).max(1) as f32;
+    let mut cleanup = None;
+    if !items.is_empty() {
+        let report = engine.run("Profile", &items, cancel, |index, name| progress(index as f32 / total, name))?;
+        if report.applied.iter().any(|id| id == "delete-temp-files") {
+            cleanup = engine.store.cleanup_result(report.session)?;
+        }
+        summary.applied = report.applied.len();
+        summary.failed = report.failed;
+        summary.cancelled = report.cancelled || cancel.is_cancelled();
+        if summary.cancelled || summary.failed.iter().any(|(id, _)| id == "restore-point") {
+            return Ok(summary);
+        }
+    }
 
-    let mut step = |summary: &mut ProfileSummary, name: &str, outcome: Result<()>| {
+    let mut completed = items.len();
+    let mut step = |name: &str, run: &mut dyn FnMut() -> Result<()>| {
+        if summary.cancelled || cancel.is_cancelled() {
+            summary.cancelled = true;
+            return;
+        }
         progress(completed as f32 / total, name);
-        completed += 1;
-        match outcome {
+        match cancel.check().and_then(|()| run()) {
             Ok(()) => summary.applied += 1,
-            Err(EngineError::Cancelled) => summary.cancelled = true,
+            Err(EngineError::Cancelled) => {
+                summary.cancelled = true;
+                return;
+            }
             Err(error) => summary.failed.push((name.to_owned(), error.to_string())),
         }
+        completed += 1;
     };
 
     for id in &profile.features {
         if let Some(feature) = catalog.feature(id) {
-            step(&mut summary, &feature.name, engine.apply_feature(feature, None, cancel).map(drop));
+            step(&feature.name, &mut || engine.apply_feature(feature, None, cancel).map(drop));
         }
     }
+    let (mut removed, mut deprovisioned) = (0, 0);
     for id in &profile.appx_remove {
         if let Some(package) = catalog.appx_package(id) {
-            let op = NativeOp::RemoveAppx { pattern: package.package_id.clone() };
-            step(&mut summary, &package.name, engine.native.run(&op, cancel));
+            step(&package.name, &mut || {
+                let report = engine.native.remove_appx(&package.package_id, cancel)?;
+                removed += report.removed;
+                deprovisioned += report.deprovisioned;
+                Ok(())
+            });
         }
     }
     for id in &profile.apps {
         if let Some(app) = catalog.app(id) {
-            step(&mut summary, &app.name, packages::install(manager, app, cancel, &mut |_| {}));
+            step(&app.name, &mut || packages::install(manager, app, cancel, &mut |_| {}));
         }
     }
     if let Some(selection) = &profile.dns {
-        step(&mut summary, "DNS", apply_dns(&catalog, selection, Language::En).map(drop));
+        step("DNS", &mut || apply_dns_with_cancel(&catalog, selection, Language::En, cancel).map(drop));
     }
-    if let Some(id) = &profile.update_mode
-        && let Some(mode) = catalog.update_mode(id)
-    {
-        // Unattended runs may not enable a mode that demands confirmation.
-        let outcome = windowcraft_engine::updates::require_confirmation(mode, false)
-            .and_then(|()| engine.apply_update_mode(mode).map(drop));
-        step(&mut summary, &mode.name, outcome);
+    if let Some(mode) = update {
+        step(&mode.name, &mut || engine.apply_update_mode_with_cancel(mode, cancel).map(drop));
+    }
+    if !summary.cancelled && completed > 0 {
+        let mut message = if profile.appx_remove.is_empty() {
+            "Finished".to_owned()
+        } else {
+            format!("Finished. AppX packages removed: {removed}. Families deprovisioned: {deprovisioned}.")
+        };
+        if let Some(result) = cleanup {
+            message.push(' ');
+            message.push_str(&cleanup_summary(Language::En, &result));
+        }
+        progress(completed as f32 / total, &message);
     }
     Ok(summary)
 }
@@ -176,14 +260,10 @@ pub fn run_profile(
 pub fn detect_all(engine: &Engine) -> BTreeMap<String, Detection> {
     let mut states = BTreeMap::new();
     for tweak in &engine.catalog.tweaks {
-        if let Ok(detection) = engine.detect(tweak) {
-            states.insert(tweak.id.clone(), detection);
-        }
+        states.insert(tweak.id.clone(), engine.detect(tweak).unwrap_or(Detection::Unknown));
     }
     for tweak in windowcraft_engine::gaming::display_toggles() {
-        if let Ok(detection) = engine.detect(&tweak) {
-            states.insert(tweak.id.clone(), detection);
-        }
+        states.insert(tweak.id.clone(), engine.detect(&tweak).unwrap_or(Detection::Unknown));
     }
     states
 }
@@ -207,7 +287,7 @@ mod tests {
     use windowcraft_engine::executor::RecordingRunner;
     use windowcraft_engine::services::MemoryServices;
     use windowcraft_engine::testing::Sandbox;
-    use windowcraft_engine::{RegPath, RegValue, SnapshotStore};
+    use windowcraft_engine::{RegPath, SnapshotStore};
 
     struct Rig {
         engine: Engine,
@@ -269,16 +349,17 @@ mod tests {
             "features":["wsl"],
             "appx_remove":["microsoft-windows-feedback-hub"]}"#;
         let resolved = import_any(source, &rig.engine.catalog).unwrap();
-        let mut steps = 0;
+        let mut steps = Vec::new();
         let summary =
-            run_profile(&rig.engine, &resolved, PackageManager::Winget, &CancelToken::new(), |_, _| steps += 1)
+            run_confirmed_profile(&rig.engine, &resolved, PackageManager::Winget, &CancelToken::new(),
+                &resolved.profile.appx_remove, |progress, _| steps.push(progress))
                 .unwrap();
         assert!(summary.failed.is_empty(), "{:?}", summary.failed);
         assert_eq!(summary.applied, 5);
-        assert_eq!(steps, 5);
+        assert_eq!(steps, [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]);
 
         let policy = RegPath::parse(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\System").unwrap();
-        assert_eq!(rig.sandbox.scope.read(&policy, "EnableActivityFeed").unwrap(), Some(RegValue::DWord(1)));
+        assert_eq!(rig.sandbox.scope.read(&policy, "EnableActivityFeed").unwrap(), None);
     }
 
     #[test]
@@ -290,6 +371,38 @@ mod tests {
             run_profile(&rig.engine, &resolved, PackageManager::Winget, &CancelToken::new(), |_, _| {}).unwrap();
         assert_eq!(summary.applied, 0);
         assert!(summary.failed[0].1.contains("protected"), "{:?}", summary.failed);
+    }
+
+    #[test]
+    fn cancellation_before_dns_stops_the_update_mode_and_preserves_partial_progress() {
+        let rig = rig("cancel-dns");
+        let resolved = import_any(r#"{"version":1,"tweaks":["activity"],"dns":"DHCP","update_mode":"security"}"#,
+            &rig.engine.catalog).unwrap();
+        let cancel = CancelToken::new();
+        let mut steps = Vec::new();
+        let summary = run_profile(&rig.engine, &resolved, PackageManager::Winget, &cancel, |progress, name| {
+            steps.push(progress);
+            if name == "DNS" {
+                cancel.cancel();
+            }
+        }).unwrap();
+        assert_eq!(steps, [0.0, 1.0 / 3.0]);
+        assert!(summary.cancelled && summary.failed.is_empty());
+        assert_eq!(summary.applied, 1);
+        assert_eq!(rig.engine.store.sessions().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn profiles_require_each_sensitive_operation_before_applying_anything() {
+        let rig = rig("separate-approvals");
+        let resolved = import_any(r#"{"version":1,"tweaks":["activity","reset-folder-views","reset-component-base"],
+            "appx_remove":["microsoft-windows-feedback-hub"]}"#, &rig.engine.catalog).unwrap();
+        let summary = run_confirmed_profile(&rig.engine, &resolved, PackageManager::Winget, &CancelToken::new(),
+            &["reset-folder-views".into()], |_, _| unreachable!()).unwrap();
+        assert_eq!(summary.failed.len(), 2);
+        assert!(summary.failed.iter().any(|(id, _)| id == "reset-component-base"));
+        assert!(summary.failed.iter().any(|(id, _)| id == "microsoft-windows-feedback-hub"));
+        assert!(rig.engine.store.sessions().unwrap().is_empty());
     }
 
     #[test]

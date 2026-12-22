@@ -151,7 +151,7 @@ fn extract_unknown_field(message: &str) -> Option<String> {
 /// Parses a recipe JSON document and validates it against the catalog.
 pub fn load(text: &str) -> Result<Recipe, RecipeError> {
     let clean = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-    let recipe: Recipe = serde_json::from_str(clean).map_err(|error| {
+    let mut recipe: Recipe = serde_json::from_str(clean).map_err(|error| {
         let message = error.to_string();
         if let Some(field) = extract_unknown_field(&message) {
             RecipeError::UnknownField(field)
@@ -159,6 +159,9 @@ pub fn load(text: &str) -> Result<Recipe, RecipeError> {
             RecipeError::Parse(message)
         }
     })?;
+    // Old presets listed Dev Home explicitly. Its package now contains Windows Advanced Settings.
+    recipe.groups.retain(|group| group != "dev-home");
+    recipe.disable_only.retain(|group| group != "dev-home");
     validate(&recipe)?;
     Ok(recipe)
 }
@@ -240,6 +243,14 @@ fn selected_ids_in<'a>(recipe: &Recipe, catalog: &'a [RemovalGroup]) -> Vec<&'a 
 /// `groups` and adds the transitive `requires` closure.
 pub fn selected_groups(recipe: &Recipe) -> Vec<&'static str> {
     selected_ids_in(recipe, groups::all())
+}
+
+/// Include sensitive choices from imported recipes in the final build confirmation.
+pub fn review_groups(recipe: &Recipe) -> Vec<String> {
+    selected_groups(recipe).into_iter()
+        .filter(|id| matches!(*id, "bypass-requirements" | "no-device-encryption")
+            || groups::group(id).is_some_and(|group| group.breaks_servicing))
+        .map(str::to_owned).collect()
 }
 
 fn validate_with_catalog(recipe: &Recipe, catalog: &[RemovalGroup]) -> Result<(), RecipeError> {
@@ -451,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn minimal_cd_recipe_loads_and_selects_every_group() {
+    fn minimal_cd_requires_explicit_consent_to_change_security_settings() {
         let recipe = load(MINIMAL_CD_JSON).expect("minimal-cd.json must load and validate");
         assert_eq!(recipe.format, 1);
         assert_eq!(recipe.mode, Mode::Custom);
@@ -470,7 +481,10 @@ mod tests {
         assert!(recipe.updates.is_empty());
 
         let selected = selected_groups(&recipe);
-        assert_eq!(selected.len(), groups::all().len());
+        assert_eq!(selected.len(), groups::all().len() - 2);
+        for id in ["no-device-encryption", "bypass-requirements"] {
+            assert!(!selected.contains(&id));
+        }
         for payload in [
             "remove-wow64",
             "remove-desktop-netfx",

@@ -1,5 +1,15 @@
 <!-- Made by Nordan -->
-# Release Checklist
+# Release checklist
+
+## WindowCraft 2.2.3
+
+In Hyper-V, 740 tests passed on Windows 11 Pro 26H2 x64, build 26300.10251. The live checks covered 80 variants of 51 reversible tweaks. Other runs checked profile import, app installation, rollback, update modes, DNS, UAC and the warning about pending selections. See the [release notes](RELEASE-NOTES-2.2.3.md).
+
+ISO Studio built a Polish Windows 11 Pro image from build 26300.9457. After a size limit stopped publication, the build resumed to a second NTFS volume. Both copies had the same SHA-256. A fresh installation showed that changing the Default profile alone left the first account in light mode. Setting the two theme values at first sign-in fixed it. The dark theme stayed on after a restart.
+
+The local ARM64 check covered compilation. The GitHub Actions jobs for the commit and the release tag check the packages separately on x64 and ARM64. The Hyper-V tests used virtual graphics and storage. Physical USB writes, BIOS boot, physical GPUs and Narrator remain untested for 2.2.3.
+
+## Earlier releases
 
 Status as of 2026-12-19: 2.2.2 removes the startup animation and fixes problems found on Windows 11 Pro 26H2 build 26300.10251. See [the release notes](RELEASE-NOTES-2.2.2.md). The VM runs covered the affected tweaks, rollback, update modes and the CLI. Disk Cleanup and DISM finished without a click. Windows kept Edge and CoreAI installed, and restoring Widgets was partial. For the interface changes, 18 focused tests passed in the VM, with another seven checks for category order, switches and frame timing. A live check confirmed that moving the pointer across the startup dialog no longer darkens it on the software renderer. The software renderer benchmark ran at 100% and 150% scaling. The installers, USB export and physical GPUs were not tested for this version.
 
@@ -45,8 +55,7 @@ Home 26H2, build 26300, Polish, in VirtualBox 7.2.22, driven by `crates/windowcr
 and a PowerShell script in `target/vm/` (not in the repository). The results are in
 `docs/RELEASE-NOTES-1.0.1.md`. Section 4 lists what is still open.
 
-Not checked by hand: the eight interface languages on an English Windows and `setup.exe` in each
-language. German, Ukrainian and Polish were captured at 980 by 600 on the development machine.
+The language checks used a Polish Windows installation. The eight languages on English Windows and the installer in every language still need separate checks.
 
 ## 1. Repository
 
@@ -60,8 +69,7 @@ language. German, Ukrainian and Polish were captured at 980 by 600 on the develo
 - [x] Set the repository URL in `Cargo.toml`, `packaging/build.ps1`, the README and the
       installers. It leads nowhere until the repository exists.
 - [x] Add `description` and `authors` to `[workspace.package]` in `Cargo.toml`.
-- [x] Add screenshots to the README. Three from the 1.0.0 release build in `docs/screenshots/`;
-      the Inspector page was left out because it shows the machine's PCI device IDs.
+- [x] Add screenshots to the README. The `render_readme_screens` test writes eight views to `docs/screenshots/` with sample data. The Inspector page can show hardware identifiers, so it stays out of the public set.
 - [x] Add `SECURITY.md` with a private way to report a vulnerability. This tool runs elevated.
 - [x] Add `CONTRIBUTING.md` and issue templates that ask for the output of `--export-report`.
 - [x] Date the 0.1.0 entry in `CHANGELOG.md`.
@@ -84,7 +92,7 @@ language. German, Ukrainian and Polish were captured at 980 by 600 on the develo
 
 ## 3. Build and CI
 
-The workflows have never run. Expect fixes on the first run.
+Check the commit and the tag separately. The Release workflow runs CI again before it publishes the tested packages.
 
 - [x] Run `ci.yml` on GitHub. The runners are elevated Windows Server 2025 machines. All tests pass
       there, and the `wimgapi` test ran its capture, export and split for the first time.
@@ -107,9 +115,8 @@ The workflows have never run. Expect fixes on the first run.
       an ISO build, a USB write, and a Windows install from that USB media on a VM with no TPM,
       through OOBE and the first logon. Found and fixed: CscService on Home, RAM 0 in VMs, dark
       mode ignored by 26H2, the DVD_ROM label.
-- [ ] Run a second install from ISO Studio media with "Dark mode by default", to see the Default
-      hive fix take effect, and with `windowcraft.exe` bundled instead of the test runner, to see
-      the profile applied at first logon.
+- [x] Install an ISO with Dark mode by default. Check the first account and Explorer after restarting Windows.
+- [ ] Install an ISO with the release executable and an app profile. Check the first sign-in and confirm that Setup removes the temporary profile and executable.
 - [x] Add these to the VM plan, which does not cover them yet: uninstall, `--purge-data`, the
       first-logon cleanup and the MSI upgrade below.
 - [x] Fix the plan's exit code steps, which KB-2 affects.
@@ -126,8 +133,7 @@ The workflows have never run. Expect fixes on the first run.
       history byte for byte the same, one uninstall entry with the new version, and the new
       version opened the old history.
 - [ ] Interactive `setup.exe`: logo, license page, install, launch, uninstall from Settings.
-- [ ] First launch from the Start menu. The shortcut is advertised, so time it: the event log showed
-      two unexplained Windows Installer "installed" events 15 seconds apart during a manual test.
+- [ ] Time the first launch from the Start menu and check the Windows Installer events. The shortcut has been a plain .lnk file since 1.1.0.
 - [ ] Interactive MSI: banner and panel images, license page, the "Launch WindowCraft" checkbox.
 - [x] Settings shows exactly one WindowCraft entry after `setup.exe`. Of the two uninstall keys,
       the MSI one has `SystemComponent=1`, so only the `setup.exe` entry is listed (1.0.0).
@@ -144,8 +150,7 @@ The workflows have never run. Expect fixes on the first run.
 
 ### ARM64
 
-- [ ] Run the app, MSI and `setup.exe` on real ARM64 hardware. The files build and have the right
-      platform, but no ARM64 binary has ever run.
+- [ ] Check the interface on an ARM64 PC. The Windows ARM64 runner tests the portable executable, MSI and Setup without a desktop session.
 - [ ] Confirm the uninstall cleanup there. The custom action DLL is x86 and runs under emulation.
 - [ ] Confirm that ISO Studio builds an ARM64 image on ARM64 (DISM API, `dism.exe`, the UEFI-only
       boot record).
@@ -162,8 +167,7 @@ The workflows have never run. Expect fixes on the first run.
 - [ ] 100%, 150% and 200% scaling, plus a small window at the 980 by 600 minimum.
 - [ ] Light mode, dark mode, high contrast, and transparency turned off.
 - [ ] An English Windows. All development happened on a Polish one.
-- [ ] Keyboard-only use and Narrator. The introduction answers to the keys 1 to 4, Enter and
-      Escape; Tab does not move through its answers.
+- [ ] Check the full application with a keyboard and Narrator. The first-start questions accept number keys, Enter and Escape.
 - [x] Introduction and page tips in the VM, 2026-11-09: first start, answers, Start, eight mouse
       clicks on the tips and a second start in all eight languages, 153 of 153 checks.
 
@@ -219,11 +223,9 @@ The workflows have never run. Expect fixes on the first run.
 
 These are intended for the release notes.
 
-- WindowCraft runs on Windows 11 only, on x64 and ARM64. The interface is in eight languages;
-  catalog content, error details, the job log and command line output are in English.
+- WindowCraft runs on Windows 11 x64 and ARM64. The interface and tweak descriptions have eight languages. Package IDs, command output and some error details stay in English.
 - The builds are not code-signed, so SmartScreen shows a warning on first run.
-- Uninstalling deletes Time Machine history for every user, with no warning. Roll changes back
-  first if you want them undone.
+- Uninstalling deletes Time Machine history for every user. Roll changes back first if you want them undone. If a data file is locked, unlock it and retry. The MSI recovery option `WCSKIPCLEANUP=1` skips cleanup when the executable cannot run. See the [removal instructions](../README.md#update-or-uninstall).
 - Uninstalling does not undo settings you changed. That covers tweaks, removed apps, installed
   packages including Chocolatey, OpenSSH Server with its firewall rule, restore points and
   backups kept beside system files, such as `hosts.bak`.
@@ -239,9 +241,7 @@ These are intended for the release notes.
   it has its own separate Time Machine history.
 - Commands that use Time Machine, such as `--run` and `--check-drift`, fail while the app is open,
   because only one process can hold the snapshot database.
-- An ISO Studio build needs about twice the size of the source ISO free on an NTFS volume, and it
-  takes 30 to 60 minutes. Core mode leaves Windows without updates or antivirus; use it only in
-  virtual machines.
+- ISO Studio checks for space on the NTFS work volume and at the output path. Allow extra space for image servicing. Core turns off Windows Update and Defender. Use it only in a VM.
 - Microsoft can block the ISO download from some networks with code `715-123130`. A direct link
   or a local ISO works then.
 - The DNS benchmark needs HTTP/2, because Quad9's DoH endpoint does not answer over HTTP/1.1.
@@ -264,7 +264,7 @@ These do not need repeating unless the code changes.
 | Lockfile | `cargo check --locked` passes |
 | Console program | `windowcraft-cli` waits, passes output through, returns exit codes, and reports a missing `windowcraft.exe` |
 | Install and uninstall, x64 | Final packages: 2 rounds each of MSI and `setup.exe`, 66 of 66 checks, nothing left behind, including data folder, Package Cache, `%TEMP%`, PATH, services and tasks. An install in real use also uninstalled cleanly. |
-| Background footprint | No service, task, Run entry, registry key, child process or startup network traffic. From 1.1.0 one scheduled task per user exists only while the automatic check in Settings is on. |
+| Background activity | WindowCraft runs without a service. By default it checks GitHub at startup. Installed copies also check daily. Drift checks are optional and share the scheduled task with the update check. |
 | Memory and startup | 26 MB against a 30 MB budget. Titled window in 62 to 89 ms over 6 runs, against a 50 ms budget, so startup misses it. |
 | Autoruns | No Windows binary is reported as unsigned |
 | DNS benchmark | All 8 providers answer over UDP, TCP and DoH |

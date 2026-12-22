@@ -7,6 +7,10 @@ use crate::registry::{RegPath, RegTarget, RegValue, RegistryScope, resolve_value
 use crate::services::{ServiceBackend, guard_change};
 use crate::snapshot::{AppliedState, Change, ChangeRecord, FeatureStep, SessionState, SnapshotStore, unix_now};
 
+mod journal;
+mod preferences;
+mod support;
+
 /// Description prefix of a feature step in the timeline.
 const FEATURE_STEP: &str = "Enable Windows feature ";
 use std::sync::Arc;
@@ -18,6 +22,18 @@ use windowcraft_config::{Catalog, Feature, NativeOp, RegistryEntry, ServiceRule,
 /// tests substitute a recorder that can inject failures.
 pub trait NativeRunner: Send + Sync {
     fn remaining_appx(&self, patterns: &[&str]) -> Result<Option<String>>;
+    fn clean_temp(&self, cancel: &CancelToken) -> Result<crate::cleaner::CleanResult> {
+        self.run(&NativeOp::TempCleanup, cancel)?;
+        Ok(crate::cleaner::CleanResult::default())
+    }
+    fn remove_appx(&self, pattern: &str, cancel: &CancelToken) -> Result<crate::appx::RemovalReport> {
+        cancel.check()?;
+        self.run(&NativeOp::RemoveAppx { pattern: pattern.to_owned() }, cancel)?;
+        if let Some(name) = self.remaining_appx(&[pattern])? {
+            return Err(EngineError::Invalid(format!("{name} is still installed")));
+        }
+        Ok(crate::appx::RemovalReport::default())
+    }
     fn run(&self, op: &NativeOp, cancel: &CancelToken) -> Result<()>;
     fn enable_feature(&self, name: &str, cancel: &CancelToken) -> Result<()>;
     fn disable_feature(&self, name: &str, cancel: &CancelToken) -> Result<()>;
@@ -97,6 +113,8 @@ pub enum Detection {
     Applied,
     Partial { matched: usize, total: usize },
     NotApplied,
+    /// A required component is missing from this installation.
+    Unavailable,
     /// Nothing about this entry can be compared with the live system.
     Unknown,
 }
@@ -203,6 +221,39 @@ impl Engine {
         entries.iter().map(|entry| resolve_value(entry, desired_text(entry, action), self.ram_kb)).collect()
     }
 
+    fn read_target(&self, owner: &str, path: &RegPath, name: &str) -> Result<Option<RegValue>> {
+        if self.scope == RegistryScope::System
+            && matches!(name, "Flags" | "MouseSpeed" | "WindowArrangementActive")
+            && let Some(live) = preferences::live_value(owner)?
+        {
+            return Ok(Some(live));
+        }
+        self.scope.read(path, name)
+    }
+
+    fn write_target(&self, owner: &str, path: &RegPath, name: &str, value: Option<&RegValue>) -> Result<()> {
+        if self.scope == RegistryScope::System
+            && matches!((owner, name), ("sticky-keys", "Flags") | ("mouse-acceleration", "MouseSpeed")
+                | ("window-snapping", "WindowArrangementActive"))
+            && let Some(value) = value
+        {
+            return preferences::set_live(owner, value);
+        }
+        self.scope.write_opt(path, name, value)?;
+        if self.scope.read(path, name)?.as_ref() != value {
+            return Err(EngineError::Invalid(format!("Windows did not keep {}\\{name}", path.display())));
+        }
+        Ok(())
+    }
+
+    fn set_service(&self, name: &str, startup: StartupType) -> Result<()> {
+        self.services.set_startup(name, startup)?;
+        if self.services.query(name)?.is_none_or(|s| s.startup != startup) {
+            return Err(EngineError::Invalid(format!("Windows did not keep the startup mode for {name}")));
+        }
+        Ok(())
+    }
+
     fn service_target(rule: &ServiceRule, action: &TweakAction) -> StartupType {
         if matches!(action, TweakAction::Set(false)) { rule.original } else { rule.startup }
     }
@@ -217,54 +268,62 @@ impl Engine {
 
     /// Compares a tweak with the live system.
     pub fn detect(&self, tweak: &Tweak) -> Result<Detection> {
-        if !tweak.is_detectable() {
+        if !self.available(tweak)? {
+            return Ok(Detection::Unavailable);
+        }
+        let system = self.system_check(&tweak.id)?;
+        if !tweak.is_detectable() && system.is_none() {
             return Ok(Detection::Unknown);
         }
         if tweak.kind == TweakKind::Segmented {
             return Ok(if self.current_option(tweak)?.is_some() { Detection::Applied } else { Detection::NotApplied });
         }
 
-        let (mut matched, mut total) = (0, 0);
-        // A missing value can mean "on" by default and also be part of the
-        // exact off state written by a multi-value toggle (New Outlook).
-        let mut exact_off = tweak.kind == TweakKind::Toggle && tweak.registry.len() + tweak.services.len() > 1;
+        let mut matched = usize::from(system.is_some_and(|(_, matches)| matches));
+        let mut total = usize::from(system.is_some());
         for (entry, target) in tweak.registry.iter().zip(self.registry_targets(&tweak.registry, &TweakAction::Apply)?) {
+            // The inspector lists edition-specific items as unavailable. Keep them in the denominator.
             total += 1;
-            let live = extract_key(self.scope.read(&target.path, &target.name)?, target.key.as_deref());
-            let absent = self.absent_value(entry)?;
-            let same = same_value(live.as_ref(), target.value.as_ref(), absent.as_ref().map(Option::as_ref));
-            matched += usize::from(same);
-            if exact_off {
-                let off = resolve_value(entry, entry.original.as_deref(), self.ram_kb)?;
-                exact_off = same_value(live.as_ref(), off.value.as_ref(), None);
+            if !self.supports_entry(&tweak.id, entry)? {
+                continue;
             }
+            let live = extract_key(self.read_target(&tweak.id, &target.path, &target.name)?, target.key.as_deref());
+            let absent = self.absent_value(entry)?;
+            let logical = preferences::logical_target(&tweak.id, live.as_ref())?;
+            let same = same_value(logical.as_ref(), target.value.as_ref(), absent.as_ref().map(Option::as_ref));
+            matched += usize::from(same);
         }
         for rule in &tweak.services {
             if let Some(info) = self.services.query(&rule.name)? {
                 total += 1;
                 matched += usize::from(info.startup == rule.startup);
-                exact_off &= info.startup == rule.original;
+            } else if !rule.optional {
+                return Ok(Detection::Unavailable);
             }
         }
 
         Ok(match matched {
+            0 if total == 0 => Detection::Unavailable,
             0 => Detection::NotApplied,
             n if n == total && self.remaining_appx(tweak)?.is_some() => Detection::Partial { matched, total: total + 1 },
             n if n == total => Detection::Applied,
-            _ if exact_off => Detection::NotApplied,
             n => Detection::Partial { matched: n, total },
         })
     }
 
     /// Finds which segmented option the live registry corresponds to.
     pub fn current_option(&self, tweak: &Tweak) -> Result<Option<String>> {
+        if !self.available(tweak)? {
+            return Ok(None);
+        }
         for option in &tweak.options {
             let action = TweakAction::Select(option.value().to_owned());
             let mut all = true;
             for target in self.registry_targets(&tweak.registry, &action)? {
-                let live = extract_key(self.scope.read(&target.path, &target.name)?, target.key.as_deref());
+                let live = extract_key(self.read_target(&tweak.id, &target.path, &target.name)?, target.key.as_deref());
                 all &= match (&live, &target.value) {
                     (Some(live), Some(want)) => live.matches(want),
+                    (Some(RegValue::DWord(0)), None) if tweak.id == "taskbar-combine" => true,
                     (None, None) => true,
                     _ => false,
                 };
@@ -280,12 +339,26 @@ impl Engine {
     pub fn inspect(&self, tweak: &Tweak, action: &TweakAction) -> Result<Vec<InspectRow>> {
         let snapshot = self.undo_values(&tweak.id)?;
         let mut rows = Vec::new();
+        let available = self.available(tweak)?;
+        if available && let Some((check, matches)) = self.system_check(&tweak.id)? {
+            rows.push(InspectRow {
+                target: check.into(), kind: "System".into(), current: matches.to_string(),
+                desired: "true".into(), undo: String::new(), matches,
+            });
+        }
         for (entry, target) in tweak.registry.iter().zip(self.registry_targets(&tweak.registry, action)?) {
-            let live = extract_key(self.scope.read(&target.path, &target.name)?, target.key.as_deref());
+            let live = extract_key(self.read_target(&tweak.id, &target.path, &target.name)?, target.key.as_deref());
             let key = match &entry.key {
                 Some(k) => format!("{}\\{} [{k}]", entry.path, entry.name),
                 None => format!("{}\\{}", entry.path, entry.name),
             };
+            if !available || !self.supports_entry(&tweak.id, entry)? {
+                rows.push(InspectRow {
+                    target: key, kind: format!("{:?}", entry.kind), current: value_text(live.as_ref()),
+                    desired: "Unavailable".into(), undo: String::new(), matches: false,
+                });
+                continue;
+            }
             let undo = snapshot.as_ref().and_then(|values| values.iter().find(|(k, _)| *k == key)).map_or_else(
                 || match entry.original.as_deref() {
                     None | Some(windowcraft_config::REMOVE_ENTRY) => "(remove value)".to_owned(),
@@ -293,16 +366,15 @@ impl Engine {
                 },
                 |(_, value)| value.clone(),
             );
-            let matches = match (&live, &target.value) {
-                (Some(live), Some(want)) => live.matches(want),
-                (None, None) => true,
-                _ => false,
-            };
+            let absent = self.absent_value(entry)?;
+            let logical = preferences::logical_target(&tweak.id, live.as_ref())?;
+            let matches = same_value(logical.as_ref(), target.value.as_ref(), absent.as_ref().map(Option::as_ref));
+            let desired = preferences::merged_value(&tweak.id, live.as_ref(), target.value.as_ref())?;
             rows.push(InspectRow {
                 target: key,
                 kind: format!("{:?}", entry.kind),
                 current: value_text(live.as_ref()),
-                desired: target.value.as_ref().map_or_else(|| "(remove value)".to_owned(), RegValue::display),
+                desired: desired.as_ref().map_or_else(|| "(remove value)".to_owned(), RegValue::display),
                 undo,
                 matches,
             });
@@ -315,7 +387,9 @@ impl Engine {
                 kind: "StartupType".to_owned(),
                 current: startup_text(live),
                 desired: desired.label().to_owned(),
-                undo: rule.original.label().to_owned(),
+                undo: snapshot.as_ref().and_then(|values| values.iter()
+                    .find(|(target, _)| *target == format!("Service {}", rule.name)))
+                    .map_or_else(|| format!("Default: {}", rule.original.label()), |(_, value)| value.clone()),
                 matches: live == Some(desired),
             });
         }
@@ -329,7 +403,10 @@ impl Engine {
         };
         let records = self.store.changes(state.undo_session())?;
         let mut values = Vec::new();
-        for record in records.iter().filter(|record| record.owner == tweak_id) {
+        for record in records.iter().filter(|record| record.owner == tweak_id && !record.rolled_back) {
+            if let Change::Service { name, before, .. } = &record.change {
+                values.push((format!("Service {name}"), startup_text(*before)));
+            }
             if let Change::Registry { path, name, before, key, .. } = &record.change {
                 let target = match key {
                     Some(key) => format!("{path}\\{name} [{key}]"),
@@ -341,88 +418,60 @@ impl Engine {
         Ok(Some(values))
     }
 
-    /// Applies one tweak inside an open session. On failure every change it
-    /// made is reverted before the error returns.
+    /// On failure, roll back completed steps that have saved undo information.
     pub fn apply_tweak(&self, session: u64, tweak: &Tweak, action: &TweakAction, cancel: &CancelToken) -> Result<()> {
+        if tweak.is_retired() {
+            return Err(EngineError::Unsupported(format!("Retired setting: {}", tweak.id)));
+        }
+        if !self.available(tweak)? {
+            return Err(EngineError::Unsupported(format!("{} is unavailable on this system", tweak.name)));
+        }
+        if matches!(action, TweakAction::Select(option) if !tweak.options.iter().any(|o| o.value() == option))
+            || (tweak.kind == windowcraft_config::TweakKind::Segmented && !matches!(action, TweakAction::Select(_)))
+        {
+            return Err(EngineError::Invalid(format!("Invalid option for {}", tweak.id)));
+        }
+        cancel.check()?;
         // Refuse protected services before anything is written.
         for rule in &tweak.services {
             guard_change(&rule.name, Self::service_target(rule, action))?;
         }
 
-        let targets = self.registry_targets(&tweak.registry, action)?;
-        let mut writes = Vec::with_capacity(targets.len());
-        let mut changes = Vec::with_capacity(targets.len() + tweak.services.len());
-        for target in &targets {
-            let raw = self.scope.read(&target.path, &target.name)?;
-            let merged = merge_key(raw.as_ref(), target.key.as_deref(), target.value.as_ref());
-            // A pair inside a string value is recorded on its own, so undoing
-            // one tweak leaves pairs that other tweaks set later alone.
-            let (before, after) = match &target.key {
-                Some(_) => (extract_key(raw, target.key.as_deref()), target.value.clone()),
-                None => (raw, merged.clone()),
-            };
-            changes.push(Change::Registry {
-                path: target.path.display(),
-                name: target.name.clone(),
-                before,
-                after,
-                key: target.key.clone(),
-            });
-            writes.push(RegTarget { path: target.path.clone(), name: target.name.clone(), value: merged, key: None });
+        let mut targets = Vec::new();
+        for entry in &tweak.registry {
+            if self.supports_entry(&tweak.id, entry)? {
+                targets.push(resolve_value(entry, desired_text(entry, action), self.ram_kb)?);
+            }
         }
         let mut service_targets = Vec::new();
         for rule in &tweak.services {
-            match self.services.query(&rule.name)? {
-                Some(info) => {
-                    let after = Self::service_target(rule, action);
-                    changes.push(Change::Service { name: rule.name.clone(), before: Some(info.startup), after });
-                    service_targets.push((rule.name.clone(), after));
-                }
-                None if rule.optional => {}
-                None => return Err(EngineError::NotFound(format!("service {}", rule.name))),
+            if self.services.query(&rule.name)?.is_some() {
+                service_targets.push((rule.name.clone(), Self::service_target(rule, action)));
+            } else if !rule.optional {
+                return Err(EngineError::NotFound(format!("service {}", rule.name)));
             }
         }
-        let native_ops = self.native_ops(tweak, action);
-        for op in &native_ops {
-            let mut change = Change::native(op.describe());
-            if let NativeOp::BlockDirectory { path } = op
-                && self.scope == RegistryScope::System
-                && let Change::Native { created_directory, .. } = &mut change
-            {
-                let directory = crate::win::expand_env(path);
-                if !std::path::Path::new(&directory).try_exists().map_err(|e| EngineError::io(&directory, e))? {
-                    *created_directory = Some(directory);
-                }
+        let native_ops = Self::native_ops(tweak, action);
+        let prepare = Self::prepare_count(tweak, action);
+        let before = self.store.changes(session)?.len();
+        let outcome = (|| {
+            for op in &native_ops[..prepare] {
+                self.recorded_op(session, &tweak.id, op, false, cancel)?;
             }
-            if let NativeOp::RemoveOnedrive = op {
-                // OneDriveSetup removes the user's sign-in command. Winget
-                // reinstalls the program without restoring that preference.
-                let path = RegPath::parse(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run")?;
-                let before = self.scope.read(&path, "OneDrive")?;
-                changes.push(Change::Registry {
-                    path: path.display(), name: "OneDrive".into(), before, after: None, key: None,
-                });
+            self.write_targets(session, &tweak.id, &targets, &service_targets, cancel)?;
+            for op in &native_ops[prepare..] {
+                self.recorded_op(session, &tweak.id, op, !tweak.undo.is_empty(), cancel)?;
             }
-            changes.push(change);
-        }
-
-        // Write-ahead: the undo record is durable before the first mutation.
-        let indexes = self.store.record(session, &tweak.id, &changes)?;
-
-        let outcome = self.mutate(tweak, action, &writes, &service_targets, &native_ops, cancel);
+            Ok(())
+        })();
         if let Err(error) = outcome {
-            let records: Vec<ChangeRecord> = self
-                .store
-                .changes(session)?
-                .into_iter()
-                .filter(|record| indexes.contains(&record.index))
-                .collect();
-            self.revert_records(session, &records)?;
+            let records = self.store.changes(session)?;
+            self.revert_records(session, &records[before..])?;
             return Err(error);
         }
 
         let blocks_directory = native_ops.iter().any(|op| matches!(op, NativeOp::BlockDirectory { .. }));
-        if self.tracks_drift(tweak, action) || blocks_directory {
+        if tweak.is_detectable() || blocks_directory || (!tweak.undo.is_empty() && !tweak.irreversible) {
             // Applying twice must not forget what was there before the first
             // time, or undo would restore an already-tweaked value.
             let baseline_session = self.store.applied_state(&tweak.id)?.map_or(session, |state| state.undo_session());
@@ -445,51 +494,62 @@ impl Engine {
         Ok(())
     }
 
-    fn tracks_drift(&self, tweak: &Tweak, action: &TweakAction) -> bool {
-        tweak.is_detectable() && !matches!(action, TweakAction::Set(false))
-    }
-
     fn prepare_count(tweak: &Tweak, action: &TweakAction) -> usize {
         if matches!(action, TweakAction::Set(false)) { 0 } else { tweak.prepare.len() }
     }
 
-    fn native_ops<'a>(&self, tweak: &'a Tweak, action: &TweakAction) -> Vec<&'a NativeOp> {
+    fn native_ops<'a>(tweak: &'a Tweak, action: &TweakAction) -> Vec<&'a NativeOp> {
         let main = if matches!(action, TweakAction::Set(false)) { &tweak.undo } else { &tweak.apply };
         tweak.prepare.iter().take(Self::prepare_count(tweak, action)).chain(main).collect()
     }
 
-    fn mutate(
+    pub(crate) fn write_targets(
         &self,
-        tweak: &Tweak,
-        action: &TweakAction,
+        session: u64,
+        owner: &str,
         targets: &[RegTarget],
         services: &[(String, StartupType)],
-        native_ops: &[&NativeOp],
         cancel: &CancelToken,
     ) -> Result<()> {
-        // `prepare` steps clear keys that registry writes then repopulate.
-        let prepare_count = Self::prepare_count(tweak, action);
-        for op in &native_ops[..prepare_count] {
-            cancel.check()?;
-            self.run_op(op, cancel)?;
-        }
         for target in targets {
             cancel.check()?;
-            self.scope.write_opt(&target.path, &target.name, target.value.as_ref())?;
+            let raw = self.read_target(owner, &target.path, &target.name)?;
+            let desired = preferences::merged_value(owner, raw.as_ref(), target.value.as_ref())?;
+            let merged = merge_key(raw.as_ref(), target.key.as_deref(), desired.as_ref());
+            let change = Change::Registry {
+                path: target.path.display(),
+                name: target.name.clone(),
+                before: extract_key(raw, target.key.as_deref()),
+                after: desired,
+                key: target.key.clone(),
+            };
+            let created = if owner == "right-click-menu" && self.scope.open(&target.path)?.is_none() {
+                let parent = target.path.display();
+                let (class, _) = parent.rsplit_once('\\').ok_or_else(|| EngineError::Invalid(parent.clone()))?;
+                1 + u8::from(self.scope.open(&RegPath::parse(class)?)?.is_none())
+            } else {
+                0
+            };
+            self.store.record_target(session, owner, change, created)?;
+            self.write_target(owner, &target.path, &target.name, merged.as_ref())?;
         }
         for (name, startup) in services {
             cancel.check()?;
-            self.services.set_startup(name, *startup)?;
-        }
-        for op in &native_ops[prepare_count..] {
-            cancel.check()?;
-            self.run_op(op, cancel)?;
+            guard_change(name, *startup)?;
+            let info = self.services.query(name)?.ok_or_else(|| EngineError::NotFound(format!("service {name}")))?;
+            self.store.record(session, owner, &[Change::Service {
+                name: name.clone(), before: Some(info.startup), after: *startup,
+            }])?;
+            self.set_service(name, *startup)?;
         }
         Ok(())
     }
 
     /// Enables a feature set inside its own snapshot session.
     pub fn apply_feature(&self, feature: &Feature, option: Option<&str>, cancel: &CancelToken) -> Result<u64> {
+        if !feature.has_work() {
+            return Err(EngineError::Unsupported(format!("No operation for {}", feature.id)));
+        }
         let session = self.store.begin_session(&feature.name)?;
         let outcome = self.feature_inner(session, feature, option, cancel);
         let state = if outcome.is_ok() { SessionState::Committed } else { SessionState::Failed };
@@ -505,47 +565,22 @@ impl Engine {
         cancel: &CancelToken,
     ) -> Result<()> {
         let targets = self.registry_targets(&feature.registry, &TweakAction::Apply)?;
-        let mut changes = Vec::with_capacity(targets.len());
-        for target in &targets {
-            changes.push(Change::Registry {
-                path: target.path.display(),
-                name: target.name.clone(),
-                before: self.scope.read(&target.path, &target.name)?,
-                after: target.value.clone(),
-                key: None,
-            });
-        }
-        for name in &feature.features {
-            // A feature that was already on stays on after a rollback. When
-            // the state cannot be read, it counts as on: turning off something
-            // the user had before is worse than leaving one feature enabled.
-            let was_on = self.native.feature_enabled(name).unwrap_or(true);
-            changes.push(Change::Native {
-                description: format!("{FEATURE_STEP}{name}"),
-                created_directory: None,
-                feature: Some(FeatureStep { name: name.clone(), was_on }),
-            });
-        }
-        for op in &feature.apply {
-            changes.push(Change::native(op.describe()));
-        }
-        self.store.record(session, &feature.id, &changes)?;
-
-        // One missing component must not cost the rest of the set, so the
-        // first error is reported only after every feature was attempted.
-        let mut first_error = None;
+        let mut pending = Vec::new();
         for name in &feature.features {
             cancel.check()?;
-            if let Err(error) = self.native.enable_feature(name, cancel) {
-                first_error.get_or_insert(error);
+            match self.native.feature_enabled(name) {
+                Ok(true) => {}
+                Ok(false) => pending.push(name),
+                Err(error) if name.eq_ignore_ascii_case("NetFx3") && error.is_not_found() => {
+                    return Err(crate::dism::netfx3_unavailable());
+                }
+                Err(error) => return Err(error),
             }
         }
-        if let Some(error) = first_error {
-            return Err(error);
+        for name in pending {
+            self.recorded_feature(session, &feature.id, name, cancel)?;
         }
-        for target in &targets {
-            self.scope.write_opt(&target.path, &target.name, target.value.as_ref())?;
-        }
+        self.write_targets(session, &feature.id, &targets, &[], cancel)?;
         for op in &feature.apply {
             cancel.check()?;
             // The aggressive reset is an option on the same catalog entry.
@@ -555,7 +590,7 @@ impl Engine {
                 }
                 other => other.clone(),
             };
-            self.native.run(&selected, cancel)?;
+            self.recorded_op(session, &feature.id, &selected, !feature.undo.is_empty(), cancel)?;
         }
         Ok(())
     }
@@ -594,7 +629,9 @@ impl Engine {
         let session = self.store.begin_session(label)?;
         let mut report = RunReport { session, ..RunReport::default() };
         let mut committed = false;
-        for (index, (tweak, action)) in items.iter().enumerate() {
+        let restore = items.iter().find(|(tweak, _)| tweak.id == "restore-point");
+        let ordered = restore.into_iter().chain(items.iter().filter(|(tweak, _)| tweak.id != "restore-point"));
+        for (index, (tweak, action)) in ordered.enumerate() {
             if cancel.is_cancelled() {
                 report.cancelled = true;
                 break;
@@ -618,7 +655,12 @@ impl Engine {
                     report.cancelled = true;
                     break;
                 }
-                Err(error) => report.failed.push((tweak.id.clone(), error.to_string())),
+                Err(error) => {
+                    report.failed.push((tweak.id.clone(), error.to_string()));
+                    if tweak.id == "restore-point" {
+                        break;
+                    }
+                }
             }
         }
         let state = if !committed && !report.failed.is_empty() {
@@ -634,10 +676,42 @@ impl Engine {
     pub(crate) fn revert_records(&self, session: u64, records: &[ChangeRecord]) -> Result<()> {
         let mut first_error = None;
         let mut reverted = Vec::with_capacity(records.len());
-        for record in records.iter().rev().filter(|record| !record.rolled_back) {
+        let mut owners = std::collections::BTreeMap::new();
+        for record in records.iter().filter(|record| matches!(record.change, Change::Native { .. })) {
+            if let Some(step) = self.store.step(session, record.index)?
+                && step.state == crate::snapshot::StepState::Undoing
+            {
+                owners.insert(record.owner.clone(), record.rolled_back);
+            }
+        }
+        let pending = || records.iter().rev().filter(|record| !record.rolled_back);
+        // Restore preferences before notifying Explorer or reinstalling a package.
+        let ordered = pending().filter(|r| !matches!(r.change, Change::Native { .. }))
+            .chain(pending().filter(|r| matches!(r.change, Change::Native { .. })));
+        for record in ordered {
             let outcome = match &record.change {
-                Change::Registry { path, name, before, key: None, .. } => crate::registry::RegPath::parse(path)
-                    .and_then(|path| self.scope.write_opt(&path, name, before.as_ref())),
+                Change::Registry { path, name, before, after, key: None } => RegPath::parse(path)
+                    .and_then(|path| {
+                        let mut value = before.clone();
+                        if matches!(record.owner.as_str(), "hide-settings-home" | "num-lock" | "ipv46" | "sticky-keys") {
+                            let live = self.read_target(&record.owner, &path, name)?;
+                            if &live != after {
+                                let old = preferences::logical_target(&record.owner, before.as_ref())?;
+                                value = preferences::merged_value(&record.owner, live.as_ref(), old.as_ref())?;
+                            }
+                        }
+                        self.write_target(&record.owner, &path, name, value.as_ref())?;
+                        if record.owner == "right-click-menu" && name.is_empty() && before.is_none() {
+                            let created = self.store.created_keys(session, record.index)?;
+                            if created >= 1 {
+                                self.scope.remove_if_empty(&path)?;
+                            }
+                            if created == 2 && let Some((parent, _)) = path.display().rsplit_once('\\') {
+                                self.scope.remove_if_empty(&RegPath::parse(parent)?)?;
+                            }
+                        }
+                        Ok(())
+                    }),
                 Change::Registry { path, name, before, key: Some(key), .. } => {
                     crate::registry::RegPath::parse(path).and_then(|path| {
                         let live = self.scope.read(&path, name)?;
@@ -645,11 +719,16 @@ impl Engine {
                         self.scope.write_opt(&path, name, merged.as_ref())
                     })
                 }
-                Change::Service { name, before: Some(before), .. } => self.services.set_startup(name, *before),
-                Change::Native { feature: Some(FeatureStep { name, was_on: false }), .. } => {
-                    self.native.disable_feature(name, &CancelToken::new())
-                }
-                Change::Service { .. } | Change::Native { .. } => Ok(()),
+                Change::Service { name, before: Some(before), .. } => self.set_service(name, *before),
+                Change::Native { .. } => match self.undo_native(record, &mut owners) {
+                    Ok(true) => {
+                        self.store.mark_rolled_back(session, &[record.index])?;
+                        continue;
+                    }
+                    Ok(false) => continue,
+                    Err(error) => Err(error),
+                },
+                Change::Service { .. } => continue,
                 Change::Task { path, before, .. } => crate::tasks::set_enabled(path, *before),
             };
             match outcome {
@@ -672,39 +751,14 @@ impl Engine {
         }
     }
 
-    /// Runs the catalog `undo` steps after `records` were reverted. A tree
-    /// deletion is skipped when it holds a value those records just put back,
-    /// because the value existed before the tweak and has to stay.
-    fn run_undo_ops(&self, owner: &str, records: &[ChangeRecord]) -> Result<()> {
+    fn run_undo_ops(&self, owner: &str) -> Result<()> {
         let tweak = self.catalog.tweak(owner).map(|tweak| &tweak.undo);
         let undo = tweak.or_else(|| self.catalog.feature(owner).map(|feature| &feature.undo));
-        let restored: Vec<String> = records
-            .iter()
-            .filter(|record| record.owner == owner)
-            .filter_map(|record| match &record.change {
-                Change::Registry { path, before: Some(_), .. } => Some(format!("{}\\", path.to_lowercase())),
-                _ => None,
-            })
-            .collect();
         for op in undo.into_iter().flatten() {
-            if let NativeOp::RegDeleteTree { path } = op {
-                let tree = format!("{}\\", RegPath::parse(path)?.display().to_lowercase());
-                if restored.iter().any(|key| key.starts_with(&tree)) {
-                    continue;
-                }
+            if matches!(op, NativeOp::RegDeleteTree { .. }) {
+                return Err(EngineError::Unsupported("Rollback cannot erase a registry tree".into()));
             }
             self.run_op(op, &CancelToken::new())?;
-            if let NativeOp::UnblockDirectory { path } = op
-                && self.scope == RegistryScope::System
-            {
-                let directory = crate::win::expand_env(path);
-                if records.iter().any(|record| {
-                    record.owner == owner && matches!(&record.change,
-                        Change::Native { created_directory: Some(created), .. } if created == &directory)
-                }) {
-                    crate::native::remove_empty_directory(std::path::Path::new(&directory))?;
-                }
-            }
         }
         Ok(())
     }
@@ -714,23 +768,24 @@ impl Engine {
         let records = self.store.changes(session)?;
         let partial = !self.irreversible_in_session(session)?.is_empty();
         self.revert_records(session, &records)?;
-        // Each owner once, in session order, even when its records are not
-        // next to each other: undo steps must not run twice.
         let mut owners: Vec<&str> = Vec::new();
-        for record in &records {
+        for record in records.iter().filter(|record| !record.rolled_back) {
             if !owners.contains(&record.owner.as_str()) {
                 owners.push(record.owner.as_str());
             }
         }
         for owner in owners {
-            self.run_undo_ops(owner, &records)?;
             if let Some(mut state) = self.store.applied_state(owner)? {
                 if state.undo_session() == session {
                     self.store.clear_applied(owner)?;
                 } else if state.session == session {
-                    // Only a re-apply was reverted, so the tweak is still on.
-                    state.session = state.undo_session();
-                    self.store.set_applied(&state)?;
+                    if let Some(previous) = self.store.previous_applied(session, owner)? {
+                        self.store.set_applied(&previous)?;
+                    } else {
+                        // Sessions saved before 2.2.3 have no previous target map.
+                        state.session = state.undo_session();
+                        self.store.set_applied(&state)?;
+                    }
                 }
             }
         }
@@ -741,13 +796,23 @@ impl Engine {
     /// Names of tweaks in a session that a rollback cannot fully restore.
     pub fn irreversible_in_session(&self, session: u64) -> Result<Vec<String>> {
         let mut names = Vec::new();
+        let committed = self.store.session(session)?.is_some_and(|s| s.state == SessionState::Committed);
         for record in self.store.changes(session)? {
             let native = matches!(record.change, Change::Native { .. });
-            let kept = if let Some(tweak) = self.catalog.tweak(&record.owner) {
-                let no_undo = native && tweak.undo.is_empty() && !tweak.apply.is_empty();
+            let step = if native { self.store.step(session, record.index)? } else { None };
+            let kept = if let Some(step) = &step {
+                let incomplete = step.state != crate::snapshot::StepState::Completed && !record.rolled_back;
+                if !step.permanent && !incomplete {
+                    continue;
+                }
+                self.catalog.tweak(&record.owner).map(|t| &t.name)
+                    .or_else(|| self.catalog.feature(&record.owner).map(|f| &f.name)).or(Some(&record.owner))
+            } else if let Some(tweak) = self.catalog.tweak(&record.owner) {
+                let no_undo = native && ((!committed && !record.rolled_back)
+                    || !journal::legacy_reversible(tweak, &record.change));
                 // A Store reinstall for one user cannot restore provisioning
                 // or registrations removed from other accounts.
-                let removed_appx = native && tweak.apply.iter().any(|op| matches!(op, NativeOp::RemoveAppx { .. }));
+                let removed_appx = native && tweak.apply.iter().any(|op| matches!(op, NativeOp::RemoveAppx { .. } | NativeOp::RemoveOnedrive));
                 (tweak.irreversible || no_undo || removed_appx).then_some(&tweak.name)
             } else if let Some(feature) = self.catalog.feature(&record.owner) {
                 // 0.1.0 recorded feature steps without their earlier state,
@@ -755,7 +820,7 @@ impl Engine {
                 let no_undo = match &record.change {
                     Change::Native { feature: Some(_), .. } => false,
                     Change::Native { description, .. } if description.starts_with(FEATURE_STEP) => true,
-                    Change::Native { .. } => feature.undo.is_empty(),
+                    Change::Native { .. } => feature.undo.is_empty() || (!committed && !record.rolled_back),
                     _ => false,
                 };
                 (feature.irreversible || no_undo).then_some(&feature.name)
@@ -778,28 +843,54 @@ impl Engine {
         if record.is_empty() {
             return Err(EngineError::NotFound(format!("change {index} in session {session}")));
         }
-        self.revert_records(session, &record)
+        let entry = &record[0];
+        if entry.rolled_back {
+            return Ok(());
+        }
+        if matches!(entry.change, Change::Native { .. }) {
+            return Err(EngineError::Unsupported("Native operations require session rollback".into()));
+        }
+        self.revert_records(session, &record)?;
+        if let Some(mut state) = self.store.applied_state(&entry.owner)?
+            && (state.session == session || state.undo_session() == session)
+        {
+            match &entry.change {
+                Change::Registry { path, name, .. } => state.registry.retain(|(p, n, _)| p != path || n != name),
+                Change::Service { name, .. } => state.services.retain(|(n, _)| n != name),
+                _ => {}
+            }
+            if state.registry.is_empty() && state.services.is_empty() {
+                self.store.clear_applied(&entry.owner)?;
+            } else {
+                self.store.set_applied(&state)?;
+            }
+        }
+        Ok(())
     }
 
-    /// Reverts a tweak using its snapshot, or the catalog when none exists.
+    pub fn can_undo(&self, tweak: &Tweak) -> Result<bool> {
+        if tweak.irreversible {
+            return Ok(false);
+        }
+        let Some(state) = self.store.applied_state(&tweak.id)? else { return Ok(false) };
+        let records = self.store.changes(state.undo_session())?;
+        Ok(records.iter().any(|r| r.owner == tweak.id && !r.rolled_back))
+    }
+
+    /// Restores only values for which a snapshot exists.
     pub fn undo_tweak(&self, tweak: &Tweak) -> Result<()> {
         if tweak.irreversible {
             return Err(EngineError::Unsupported(format!("{} cannot be undone automatically", tweak.name)));
         }
-        if let Some(state) = self.store.applied_state(&tweak.id)? {
+        if self.can_undo(tweak)? && let Some(state) = self.store.applied_state(&tweak.id)? {
             let session = state.undo_session();
             let records: Vec<ChangeRecord> =
                 self.store.changes(session)?.into_iter().filter(|record| record.owner == tweak.id).collect();
             self.revert_records(session, &records)?;
-            self.run_undo_ops(&tweak.id, &records)?;
             return self.store.clear_applied(&tweak.id);
         }
 
-        let session = self.store.begin_session(&format!("Undo {}", tweak.name))?;
-        let outcome = self.apply_tweak(session, tweak, &TweakAction::Set(false), &CancelToken::new());
-        let state = if outcome.is_ok() { SessionState::Committed } else { SessionState::Failed };
-        self.store.finish_session(session, state)?;
-        outcome
+        Err(EngineError::Unsupported(format!("No snapshot for {}", tweak.name)))
     }
 
     fn lookup_tweak(&self, id: &str) -> Option<Tweak> {
@@ -809,44 +900,72 @@ impl Engine {
             .or_else(|| crate::gaming::display_toggles().into_iter().find(|tweak| tweak.id == id))
     }
 
-    /// Finds applied tweaks whose values no longer hold.
+    fn drift_changes(&self, state: &AppliedState) -> Result<Vec<Change>> {
+        let tweak = self.lookup_tweak(&state.tweak_id);
+        if let Some(tweak) = &tweak && !self.available(tweak)? {
+            return Ok(Vec::new());
+        }
+        let mut changes = Vec::new();
+        for (path, name, expected) in &state.registry {
+            // Old paths remain in history for rollback, never for a new write.
+            let Some(entry) = tweak.as_ref().and_then(|t| t.registry.iter().find(|entry| {
+                entry.name.eq_ignore_ascii_case(name)
+                    && RegPath::parse(&entry.path).is_ok_and(|p| p.display().eq_ignore_ascii_case(path))
+            })) else { continue };
+            if !self.supports_entry(&state.tweak_id, entry)? {
+                continue;
+            }
+            let allowed = if let Some(values) = &entry.values {
+                values.values().any(|text| resolve_value(entry, Some(text), self.ram_kb).is_ok_and(|t| t.value == *expected))
+            } else {
+                resolve_value(entry, entry.value.as_deref(), self.ram_kb)?.value == *expected
+                    || (tweak.as_ref().is_some_and(|t| t.kind == TweakKind::Toggle)
+                        && resolve_value(entry, entry.original.as_deref(), self.ram_kb)?.value == *expected)
+            };
+            if !allowed {
+                continue;
+            }
+            let live = extract_key(self.read_target(&state.tweak_id, &RegPath::parse(path)?, name)?, entry.key.as_deref());
+            let logical = preferences::logical_target(&state.tweak_id, live.as_ref())?;
+            let absent = self.absent_value(entry)?;
+            if !same_value(logical.as_ref(), expected.as_ref(), absent.as_ref().map(Option::as_ref)) {
+                let desired = preferences::merged_value(&state.tweak_id, live.as_ref(), expected.as_ref())?;
+                changes.push(Change::Registry {
+                    path: path.clone(), name: name.clone(), before: live, after: desired, key: entry.key.clone(),
+                });
+            }
+        }
+        for (name, expected) in &state.services {
+            if state.tweak_id != "custom-services" && !tweak.as_ref().is_some_and(|t| t.services.iter().any(|rule| {
+                rule.name.eq_ignore_ascii_case(name)
+                    && (rule.startup == *expected || (t.kind == TweakKind::Toggle && rule.original == *expected))
+            })) {
+                continue;
+            }
+            if let Some(info) = self.services.query(name)?
+                && info.startup != *expected
+            {
+                changes.push(Change::Service { name: name.clone(), before: Some(info.startup), after: *expected });
+            }
+        }
+        Ok(changes)
+    }
+
     pub fn detect_drift(&self) -> Result<Vec<Drift>> {
         let mut drifted = Vec::new();
         for state in self.store.applied()? {
-            let mut entries = Vec::new();
-            let tweak = self.lookup_tweak(&state.tweak_id);
-            for (path, name, expected) in &state.registry {
-                let parsed = crate::registry::RegPath::parse(path)?;
-                let entry = tweak.as_ref().and_then(|tweak| {
-                    tweak.registry.iter().find(|entry| {
-                        entry.name.eq_ignore_ascii_case(name)
-                            && RegPath::parse(&entry.path).is_ok_and(|p| p.display().eq_ignore_ascii_case(path))
-                    })
-                });
-                let key = entry.and_then(|entry| entry.key.as_deref());
-                let live = extract_key(self.scope.read(&parsed, name)?, key);
-                let absent = match entry {
-                    Some(entry) => self.absent_value(entry)?,
-                    None => None,
-                };
-                let same = same_value(live.as_ref(), expected.as_ref(), absent.as_ref().map(Option::as_ref));
-                if !same {
-                    entries.push((format!("{path}\\{name}"), value_text(expected.as_ref()), value_text(live.as_ref())));
+            let entries: Vec<_> = self.drift_changes(&state)?.into_iter().filter_map(|change| {
+                let target = change.target();
+                match change {
+                    Change::Registry { before, after, .. } => Some((target, value_text(after.as_ref()), value_text(before.as_ref()))),
+                    Change::Service { before, after, .. } => Some((target, after.label().into(), startup_text(before))),
+                    _ => None,
                 }
-            }
-            for (name, expected) in &state.services {
-                if let Some(info) = self.services.query(name)?
-                    && info.startup != *expected
-                {
-                    entries.push((format!("Service {name}"), expected.label().to_owned(), info.startup.label().to_owned()));
-                }
-            }
+            }).collect();
             if !entries.is_empty() {
-                let tweak_name =
-                    tweak.as_ref().map_or_else(|| state.tweak_id.clone(), |tweak| tweak.name.clone());
                 drifted.push(Drift {
-                    tweak_id: state.tweak_id.clone(),
-                    tweak_name,
+                    tweak_name: self.lookup_tweak(&state.tweak_id).map_or_else(|| state.tweak_id.clone(), |t| t.name),
+                    tweak_id: state.tweak_id,
                     entries,
                     after_update: state.os_build != self.os_build,
                 });
@@ -855,46 +974,48 @@ impl Engine {
         Ok(drifted)
     }
 
-    /// Re-applies drifted values. The original session stays the undo source,
-    /// so a later rollback still reaches the true pre-tweak state.
+    /// Repairs have their own undo values and leave the original baseline alone.
     pub fn repair_drift(&self) -> Result<usize> {
-        let drifted = self.detect_drift()?;
-        if drifted.is_empty() {
+        let mut plan = Vec::new();
+        for state in self.store.applied()? {
+            let changes = self.drift_changes(&state)?;
+            if !changes.is_empty() {
+                plan.push((state.tweak_id, changes));
+            }
+        }
+        if plan.is_empty() {
             return Ok(0);
         }
-        let session = self.store.begin_session(&format!("Re-apply {} drifted tweaks", drifted.len()))?;
-        let mut repaired = 0;
-        for drift in &drifted {
-            let Some(state) = self.store.applied_state(&drift.tweak_id)? else { continue };
-            let tweak = self.lookup_tweak(&state.tweak_id);
-            let audit = Change::native(format!("Re-applied {}", drift.tweak_name));
-            self.store.record(session, &drift.tweak_id, &[audit])?;
-            for (path, name, expected) in &state.registry {
-                let parsed = crate::registry::RegPath::parse(path)?;
-                let key = tweak.as_ref().and_then(|tweak| {
-                    tweak.registry.iter().find(|entry| {
-                        entry.name.eq_ignore_ascii_case(name)
-                            && RegPath::parse(&entry.path).is_ok_and(|p| p.display().eq_ignore_ascii_case(path))
-                    })
-                }).and_then(|entry| entry.key.as_deref());
-                let merged = if key.is_some() {
-                    let live = self.scope.read(&parsed, name)?;
-                    merge_key(live.as_ref(), key, expected.as_ref())
-                } else {
-                    expected.clone()
-                };
-                self.scope.write_opt(&parsed, name, merged.as_ref())?;
-            }
-            for (name, expected) in &state.services {
-                guard_change(name, *expected)?;
-                if self.services.query(name)?.is_some() {
-                    self.services.set_startup(name, *expected)?;
+        let session = self.store.begin_session(&format!("Re-apply {} drifted tweaks", plan.len()))?;
+        let result = (|| {
+            for (id, changes) in &plan {
+                for change in changes {
+                    self.store.record(session, id, std::slice::from_ref(change))?;
+                    match change {
+                        Change::Registry { path, name, after, key, .. } => {
+                            let path = RegPath::parse(path)?;
+                            let raw = self.scope.read(&path, name)?;
+                            let merged = merge_key(raw.as_ref(), key.as_deref(), after.as_ref());
+                            self.write_target(id, &path, name, merged.as_ref())?;
+                        }
+                        Change::Service { name, after, .. } => {
+                            guard_change(name, *after)?;
+                            self.set_service(name, *after)?;
+                        }
+                        _ => unreachable!("only registry and service targets can drift"),
+                    }
                 }
             }
-            repaired += 1;
+            Ok(plan.len())
+        })();
+        if result.is_err() {
+            let rollback = self.store.changes(session).and_then(|records| self.revert_records(session, &records));
+            self.store.finish_session(session, SessionState::Failed)?;
+            rollback?;
+        } else {
+            self.store.finish_session(session, SessionState::Committed)?;
         }
-        self.store.finish_session(session, SessionState::Committed)?;
-        Ok(repaired)
+        result
     }
 
     /// Banner text for the drift guard.

@@ -59,6 +59,8 @@ pub struct Press<'a, Message> {
     hover: Option<Color>,
     pressed: Option<Color>,
     radius: f32,
+    answer: Option<bool>,
+    inert: bool,
 }
 
 #[derive(Default)]
@@ -167,10 +169,21 @@ fn mix(a: Color, b: Color, k: f32) -> Color {
 }
 
 pub fn press<'a, Message>(content: impl Into<Element<'a, Message>>) -> Press<'a, Message> {
-    Press { content: content.into(), on_press: None, hover: None, pressed: None, radius: 6.0 }
+    Press { content: content.into(), on_press: None, hover: None, pressed: None, radius: 6.0, answer: None, inert: false }
 }
 
 impl<'a, Message> Press<'a, Message> {
+    pub(crate) fn answer(mut self, answer: Option<bool>) -> Self {
+        self.answer = answer;
+        self
+    }
+
+    /// Keep the page's scroll and focus state while a modal owns input.
+    pub(crate) fn inert(mut self, inert: bool) -> Self {
+        self.inert = inert;
+        self
+    }
+
     pub fn on_press(mut self, message: Message) -> Self {
         self.on_press = Some(message);
         self
@@ -199,7 +212,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(State::default())
+        tree::State::new(State { focused: self.answer == Some(false), ..State::default() })
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -229,8 +242,12 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
+        if self.inert {
+            return;
+        }
         if self.on_press.is_some() {
-            operation.focusable(None, layout.bounds(), tree.state.downcast_mut::<State>());
+            let id = self.answer.map(answer_id);
+            operation.focusable(id.as_ref(), layout.bounds(), tree.state.downcast_mut::<State>());
         }
         self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
     }
@@ -246,6 +263,9 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        if self.inert && !matches!(event, Event::Window(_)) {
+            return;
+        }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -300,11 +320,13 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
         }
 
         match event {
-            Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(named), .. })
-                if state.focused && matches!(named, key::Named::Enter | key::Named::Space) =>
+            Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(named), repeat, .. })
+                if state.focused && !shell.is_event_captured() && matches!(named, key::Named::Enter | key::Named::Space) =>
             {
                 if let Some(message) = &self.on_press {
-                    shell.publish(message.clone());
+                    if !repeat {
+                        shell.publish(message.clone());
+                    }
                     shell.capture_event();
                 }
             }
@@ -428,6 +450,9 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
+        if self.inert {
+            return mouse::Interaction::None;
+        }
         let inner =
             self.content.as_widget().mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer);
         if inner == mouse::Interaction::None && self.on_press.is_some() && cursor.is_over(layout.bounds()) {
@@ -445,8 +470,21 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        if self.inert {
+            return None;
+        }
         self.content.as_widget_mut().overlay(&mut tree.children[0], layout, renderer, viewport, translation)
     }
+}
+
+pub(crate) fn answer_id(accept: bool) -> iced::widget::Id {
+    iced::widget::Id::new(if accept { "confirm-accept" } else { "confirm-cancel" })
+}
+
+/// Move focus before the same redraw, even when animations are off.
+pub(crate) fn cycle_answer<T: Send + 'static>() -> impl Operation<T> {
+    use iced::advanced::widget::operation::{self, focusable};
+    operation::then(focusable::is_focused(answer_id(false)), |cancel| focusable::focus(answer_id(cancel)))
 }
 
 impl<'a, Message: Clone + 'a> From<Press<'a, Message>> for Element<'a, Message> {
@@ -649,14 +687,25 @@ mod tests {
         assert!(!state.press.is_down());
     }
 
-    fn renderer() -> Renderer {
-        use iced::advanced::renderer::Headless as _;
-        use std::task::{Context, Poll, Waker};
-        let future = Renderer::new(iced::Font::DEFAULT, iced::Pixels(16.0), Some("tiny-skia"));
-        let mut future = std::pin::pin!(future);
-        match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
-            Poll::Ready(Some(renderer)) => renderer,
-            _ => panic!("tiny-skia must be available without waiting"),
+    use crate::test_renderer as renderer;
+
+    #[test]
+    fn tab_moves_the_dialog_ring_before_the_next_frame() {
+        use iced::advanced::widget::operation::Outcome;
+        let renderer = renderer();
+        let button = |answer| press(space().width(90).height(32)).answer(Some(answer)).on_press(answer);
+        let mut row: Element<'_, bool> = iced::widget::row![button(false), button(true)].into();
+        let mut tree = Tree::new(&row);
+        let limits = layout::Limits::new(Size::ZERO, Size::new(220.0, 40.0));
+        let node = row.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let focus = |tree: &Tree| tree.children.iter().map(|t| t.state.downcast_ref::<State>().focused).collect::<Vec<_>>();
+        assert_eq!(focus(&tree), [true, false]);
+        for expected in [[false, true], [true, false]] {
+            let mut query = cycle_answer::<()>();
+            row.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, &mut query);
+            let Outcome::Chain(mut change) = query.finish() else { panic!("focus change must run in this pass") };
+            row.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, change.as_mut());
+            assert_eq!(focus(&tree), expected);
         }
     }
 

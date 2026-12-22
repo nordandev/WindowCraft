@@ -26,20 +26,21 @@ fn windows_binaries_in_autoruns_are_not_reported_as_unsigned() {
 async fn dns_benchmark_reports_each_protocol_honestly() {
     let catalog = windowcraft_config::Catalog::load().unwrap();
     let targets = catalog.dns.iter().filter_map(dns_bench::Target::from_provider).collect();
-    let results = dns_bench::benchmark(targets, 3).await.unwrap();
+    let rounds = 3;
+    let results = dns_bench::benchmark(targets, rounds).await.unwrap();
     for result in &results {
         let protocols: Vec<String> = result
             .measurements
             .iter()
             .map(|m| format!("{}: {:.0} ms, {} failed", m.protocol.label(), m.average_ms, m.failures))
             .collect();
-        println!("{}: score {:?} [{}]", result.id, result.score(), protocols.join(", "));
+        println!("{}: score {:?} [{}]", result.id, result.score_with_timeouts(rounds), protocols.join(", "));
     }
     println!("fastest: {:?}", dns_bench::fastest(&results));
     assert!(dns_bench::fastest(&results).is_some());
     let broken: Vec<&str> = results
         .iter()
-        .filter(|result| result.measurements.iter().any(|m| m.failures >= 3))
+        .filter(|result| result.measurements.iter().any(|m| m.failures >= u32::from(rounds)))
         .map(|result| result.id.as_str())
         .collect();
     assert!(broken.is_empty(), "every round failed for {broken:?}");

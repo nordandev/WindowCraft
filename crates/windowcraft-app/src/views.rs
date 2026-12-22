@@ -98,7 +98,11 @@ pub fn view(app: &App) -> El<'_> {
 
     // Layers come after the workspace, so the workspace keeps its place in
     // the tree and its scroll offset whether a tip or a dialog is up or not.
-    let mut layers = stack![container(columns).width(Length::Fill).height(Length::Fill)];
+    let workspace = container(columns).width(Length::Fill).height(Length::Fill);
+    let mut layers = stack![
+        crate::outside::window_input(),
+        press(workspace).inert(app.confirm.is_some() || app.wizard.is_some()),
+    ];
     if let Some(area) = app.tip.filter(|_| app.wizard.is_none() && app.confirm.is_none()) {
         // Under the card: a press anywhere else closes the tip and still
         // reaches the page.
@@ -106,7 +110,7 @@ pub fn view(app: &App) -> El<'_> {
         layers = layers.push(tip_card(app, p, area, drawer_width));
     }
     if let Some(wizard) = app.wizard {
-        layers = layers.push(wizard_view(app, p, wizard));
+        layers = layers.push(press(wizard_view(app, p, wizard)).inert(app.confirm.is_some()));
     }
     if app.confirm.is_some() {
         layers = layers.push(confirm_dialog(app, p));
@@ -168,7 +172,7 @@ fn center(app: &App, p: Palette) -> El<'_> {
         if app.needs_elevation {
             actions.push((t(app.language, Msg::RestartAsAdministrator), Message::Relaunch));
         }
-        if app.notice_failed.as_ref() == Some(notice) {
+        if app.notice_warning {
             banner(p, Icon::Alert, p.amber, notice.clone(), actions, Some(Message::DismissNotice))
         } else {
             banner(p, Icon::Check, p.ink_secondary, notice.clone(), actions, Some(Message::DismissNotice))
@@ -375,6 +379,17 @@ fn page_toolbar(app: &App, p: Palette) -> El<'_> {
     }
 }
 
+fn queue_label(lang: Language, queue: Queue, count: usize) -> String {
+    let (one, few, many) = match queue {
+        Queue::Apps => (Msg::AppsSelectedOne, Msg::AppsSelectedFew, Msg::AppsSelectedMany),
+        Queue::Appx => (Msg::PackagesSelectedOne, Msg::PackagesSelectedFew, Msg::PackagesSelectedMany),
+        Queue::Features => (Msg::FeaturesSelectedOne, Msg::FeaturesSelectedFew, Msg::FeaturesSelectedMany),
+        Queue::Tweaks => (Msg::TweaksQueuedOne, Msg::TweaksQueuedFew, Msg::TweaksQueuedMany),
+    };
+    let noun = lang.plural(count, t(lang, one), t(lang, few), t(lang, many));
+    format!("{count} {noun}")
+}
+
 fn dock<'a>(app: &'a App, p: Palette, progress_value: f32) -> El<'a> {
     let content: El<'a> = if let Some(job) = &app.job {
         column![
@@ -391,73 +406,32 @@ fn dock<'a>(app: &'a App, p: Palette, progress_value: f32) -> El<'a> {
         .spacing(5)
         .into()
     } else {
-        let (count, noun, actions): (usize, &str, Vec<El<'a>>) = match app.page {
-            Page::Applications => {
-                let count = app.selected_apps.len();
-                let noun = app.language.plural(
-                    count,
-                    t(app.language, Msg::AppsSelectedOne),
-                    t(app.language, Msg::AppsSelectedFew),
-                    t(app.language, Msg::AppsSelectedMany),
-                );
-                (
-                    count,
-                    noun,
-                    vec![
-                        button(p, t(app.language, Msg::Uninstall), Some(Icon::Trash), Tone::Destructive, Some(Message::Apps(AppsMessage::Uninstall))),
-                        button(p, t(app.language, Msg::InstallUpgrade), Some(Icon::Download), Tone::Primary, Some(Message::Apps(AppsMessage::Install))),
-                    ],
-                )
-            }
-            Page::Tweaks if app.tab == TweakTab::Appx => {
-                let count = app.selected_appx.len();
-                let noun = app.language.plural(
-                    count,
-                    t(app.language, Msg::PackagesSelectedOne),
-                    t(app.language, Msg::PackagesSelectedFew),
-                    t(app.language, Msg::PackagesSelectedMany),
-                );
-                (
-                    count,
-                    noun,
-                    vec![
-                        button(p, t(app.language, Msg::Install), Some(Icon::Download), Tone::Secondary, Some(Message::Tweaks(TweaksMessage::InstallAppx))),
-                        button(p, t(app.language, Msg::Remove), Some(Icon::Trash), Tone::Destructive, Some(Message::Tweaks(TweaksMessage::RemoveAppx))),
-                    ],
-                )
-            }
-            Page::System => {
-                let count = app.selected_features.len();
-                let noun = app.language.plural(
-                    count,
-                    t(app.language, Msg::FeaturesSelectedOne),
-                    t(app.language, Msg::FeaturesSelectedFew),
-                    t(app.language, Msg::FeaturesSelectedMany),
-                );
-                (
-                    count,
-                    noun,
-                    vec![button(p, t(app.language, Msg::InstallFeatures), Some(Icon::Download), Tone::Primary, Some(Message::System(SystemMessage::InstallFeatures)))],
-                )
-            }
-            _ => {
-                let count = app.selected_tweaks.len();
-                let noun = app.language.plural(
-                    count,
-                    t(app.language, Msg::TweaksQueuedOne),
-                    t(app.language, Msg::TweaksQueuedFew),
-                    t(app.language, Msg::TweaksQueuedMany),
-                );
-                (
-                    count,
-                    noun,
-                    vec![button(p, t(app.language, Msg::RunTweaks), Some(Icon::Play), Tone::Primary, Some(Message::Tweaks(TweaksMessage::Apply)))],
-                )
-            }
+        let (queue, actions) = match app.page {
+            Page::Applications => (
+                Queue::Apps,
+                vec![
+                    button(p, t(app.language, Msg::Uninstall), Some(Icon::Trash), Tone::Destructive, Some(Message::Apps(AppsMessage::Uninstall))),
+                    button(p, t(app.language, Msg::InstallUpgrade), Some(Icon::Download), Tone::Primary, Some(Message::Apps(AppsMessage::Install))),
+                ],
+            ),
+            Page::Tweaks if app.tab == TweakTab::Appx => (
+                Queue::Appx,
+                vec![
+                    button(p, t(app.language, Msg::Install), Some(Icon::Download), Tone::Secondary, Some(Message::Tweaks(TweaksMessage::InstallAppx))),
+                    button(p, t(app.language, Msg::Remove), Some(Icon::Trash), Tone::Destructive, Some(Message::Tweaks(TweaksMessage::RemoveAppx))),
+                ],
+            ),
+            Page::System => (
+                Queue::Features,
+                vec![button(p, t(app.language, Msg::InstallFeatures), Some(Icon::Download), Tone::Primary, Some(Message::System(SystemMessage::InstallFeatures)))],
+            ),
+            _ => (
+                Queue::Tweaks,
+                vec![button(p, t(app.language, Msg::RunTweaks), Some(Icon::Play), Tone::Primary, Some(Message::Tweaks(TweaksMessage::Apply)))],
+            ),
         };
         let mut bar = row![
-            mono(count.to_string(), p.ink),
-            caption(noun, p.ink_secondary).width(Length::Fill)
+            body(queue_label(app.language, queue, app.queue_len(queue)), p.ink_secondary).width(Length::Fill)
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -593,7 +567,15 @@ impl std::fmt::Display for Choice {
 }
 
 fn choices(options: &[windowcraft_config::ChoiceOption]) -> Vec<Choice> {
-    options.iter().map(|option| Choice { value: option.value().to_owned(), label: option.label.clone() }).collect()
+    options.iter().map(|option| {
+        // Keep the 2.2.2 profile values even where a driver may ignore the setting.
+        let label = match option.label.as_str() {
+            "Disabled (Compatibility)" => "Compatibility test",
+            "Fully Disabled" => "Extended test",
+            _ => &option.label,
+        };
+        Choice { value: option.value().to_owned(), label: label.to_owned() }
+    }).collect()
 }
 
 fn chosen(options: &[Choice], value: Option<&str>) -> Option<Choice> {
@@ -635,18 +617,49 @@ fn confirm_dialog(app: &App, p: Palette) -> El<'_> {
             t(app.language, Msg::ConfirmIsoRecoverDetail).to_owned(),
             t(app.language, Msg::ConfirmIsoRecoverAction),
         ),
-        Some(Confirm::IsoBreaksServicing(_)) => (
-            t(app.language, Msg::ConfirmIsoBreaksTitle).to_owned(),
-            t(app.language, Msg::ConfirmIsoBreaksDetail).to_owned(),
-            t(app.language, Msg::ConfirmIsoBreaksAction),
+        Some(Confirm::IsoResume(changes)) => {
+            let Some(info) = app.iso.resume.as_ref() else { return space().into() };
+            let output = changes.output.as_ref().unwrap_or(&info.output);
+            let output = if output.as_os_str().is_empty() {
+                windowcraft_engine::win::local_app_dir().join("iso").join("media").display().to_string()
+            } else {
+                output.display().to_string()
+            };
+            let compression = match changes.compression.unwrap_or(info.compression) {
+                Compression::Fast => Msg::IsoCompressionFast,
+                Compression::Max => Msg::IsoCompressionMax,
+                Compression::Recovery => Msg::IsoCompressionRecovery,
+            };
+            let keep = if changes.keep_working_files.unwrap_or(info.keep_working_files) {
+                Msg::IsoKeepWork
+            } else {
+                Msg::IsoDiscardWork
+            };
+            (
+                t(app.language, Msg::IsoResume).to_owned(),
+                format!("{} · {}\n{}\n{}", info.edition, t(app.language, compression), output, t(app.language, keep)),
+                t(app.language, if changes.remove_size_limit { Msg::IsoRemoveLimit } else { Msg::IsoResume }),
+            )
+        }
+        Some(Confirm::IsoReview { .. }) => (
+            t(app.language, Msg::ConfirmIsoReviewTitle).to_owned(),
+            t(app.language, Msg::ConfirmIsoReviewDetail).to_owned(),
+            t(app.language, Msg::ConfirmIsoReviewAction),
         ),
-        Some(Confirm::IrreversibleTweak(id)) => (
+        Some(Confirm::IrreversibleTweak(_) | Confirm::ReviewTweaks(_) | Confirm::RunAction(_)
+            | Confirm::RemoveAppx(_) | Confirm::RunFeature(_)) => (
             t(app.language, Msg::ConfirmIrreversibleTweakTitle).to_owned(),
-            format_1(
-                t(app.language, Msg::ConfirmIrreversibleTweakDetail),
-                app.catalog.tweak(id).map_or(id.as_str(), |tweak| tweak.name.as_str()),
-            ),
+            t(app.language, Msg::ConfirmIrreversibleTweakDetail).to_owned(),
             t(app.language, Msg::ConfirmIrreversibleTweakAction),
+        ),
+        Some(Confirm::DiscardQueue(exit)) => (
+            t(app.language, Msg::ConfirmDiscardTitle).to_owned(),
+            t(app.language, Msg::ConfirmDiscardDetail).to_owned(),
+            t(app.language, match exit {
+                ExitAction::Close => Msg::ConfirmDiscardAction,
+                ExitAction::Relaunch => Msg::RestartAsAdministrator,
+                ExitAction::Update(_) => Msg::AppUpdateInstall,
+            }),
         ),
         Some(Confirm::QuitDuringJob) => (
             t(app.language, Msg::ConfirmQuitDuringJobTitle).to_owned(),
@@ -658,21 +671,64 @@ fn confirm_dialog(app: &App, p: Palette) -> El<'_> {
         ),
         None => (String::new(), String::new(), ""),
     };
+    let ids = match &app.confirm {
+        Some(Confirm::IrreversibleTweak(id) | Confirm::RunAction(id) | Confirm::RunFeature(id)) => std::slice::from_ref(id),
+        Some(Confirm::ReviewTweaks(ids) | Confirm::RemoveAppx(ids)) => ids.as_slice(),
+        Some(Confirm::IsoReview { groups, .. }) => groups.as_slice(),
+        Some(Confirm::IsoResume(_)) => app.iso.resume.as_ref().map_or(&[][..], |info| info.review_groups.as_slice()),
+        _ => &[],
+    };
+    let mut content = column![
+        row![Icon::Alert.view(18.0, p.amber), strong(title, p.ink).size(16)]
+            .align_y(Alignment::Center).spacing(9),
+        body(detail, p.ink_secondary),
+    ].spacing(12);
+    let discard = matches!(app.confirm, Some(Confirm::DiscardQueue(_)));
+    if discard || matches!(app.confirm, Some(Confirm::QuitDuringJob)) && app.queues().next().is_some() {
+        if !discard {
+            content = content.push(body(t(app.language, Msg::ConfirmDiscardDetail), p.ink_secondary));
+        }
+        let mut queued = Column::new().spacing(3);
+        for (queue, count) in app.queues() {
+            queued = queued.push(strong(queue_label(app.language, queue, count), p.ink));
+        }
+        content = content.push(queued);
+    }
+    if !ids.is_empty() {
+        let mut list = Column::new().spacing(10).padding(Padding { right: 12.0, ..Padding::ZERO });
+        for id in ids {
+            if matches!(app.confirm, Some(Confirm::IsoReview { .. } | Confirm::IsoResume(_))) {
+                let (name, reason) = groups::localized(id, app.language.tag());
+                list = list.push(column![strong(name, p.ink), caption(reason, p.ink_secondary)].spacing(2));
+                continue;
+            }
+            let (name, reason) = if let Some(item) = app.catalog.tweak(id) {
+                (&item.name, item.notice.as_ref().unwrap_or(&item.description))
+            } else if let Some(item) = app.catalog.appx_package(id) {
+                (&item.name, item.warning.as_ref().unwrap_or(&item.package_id))
+            } else if let Some(item) = app.catalog.feature(id) {
+                (&item.name, &item.description)
+            } else {
+                continue;
+            };
+            list = list.push(column![strong(name.as_str(), p.ink), caption(reason.as_str(), p.ink_secondary)].spacing(2));
+        }
+        content = content.push(container(scrollable(list)).max_height(244));
+    }
+    let cancel = t(app.language, if discard { Msg::ConfirmStay } else { Msg::Cancel });
+    let width: f32 = if ids.is_empty() && !discard { 420.0 } else { 480.0 };
+    let padding = 20.0;
+    let gap = 8.0;
+    let buttons = button_width(&[cancel]) + gap + button_width(&[action]);
     let dialog = container(
-        column![
-            strong(title, p.ink),
-            caption(detail, p.ink_secondary),
-            row![
-                space().width(Length::Fill),
-                button(p, t(app.language, Msg::Cancel), None, Tone::Secondary, Some(Message::Answer(false))),
-                button(p, action, None, Tone::Destructive, Some(Message::Answer(true))),
-            ]
-            .spacing(8),
-        ]
-        .spacing(10),
+        content.push(row![
+            space().width(Length::Fill),
+            button(p, cancel, None, Tone::Secondary, Some(Message::Answer(false))),
+            button(p, action, None, Tone::Destructive, Some(Message::Answer(true))),
+        ].spacing(gap)),
     )
-    .width(420)
-    .padding(18)
+    .width(width.max(buttons + 2.0 * padding))
+    .padding(padding)
     .style(move |_| container::Style {
         background: Some(p.elevated.into()),
         border: Border { color: p.specular, width: 1.0, radius: GROUP_RADIUS.into() },

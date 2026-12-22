@@ -37,7 +37,7 @@ pub(super) fn change_row<'a>(lang: Language, p: Palette, view: &'a ChangeView) -
     };
     let drifted = !view.live.is_empty() && view.live != after && !view.record.rolled_back;
     let line = if view.live.is_empty() {
-        before.clone()
+        before
     } else {
         format_3(t(lang, Msg::LiveFormat), &before, &after, &view.live)
     };

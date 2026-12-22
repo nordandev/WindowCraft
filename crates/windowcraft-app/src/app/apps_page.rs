@@ -1,5 +1,4 @@
 // Made by Nordan
-//! Messages of the Applications page.
 
 use super::*;
 
@@ -13,6 +12,7 @@ pub enum AppsMessage {
     ShowInstalled,
     InstalledLoaded(Vec<InstalledProgram>),
     UpgradesLoaded(Vec<(String, String)>),
+    UpgradesFailed(String),
     Install,
     Uninstall,
     UpgradeAll,
@@ -46,11 +46,15 @@ impl App {
                 // The registry scan is instant and WinGet takes seconds, so
                 // installed versions appear first and latest versions follow.
                 self.checking_upgrades = true;
+                let lang = self.language;
                 return Task::batch([
                     self.blocking(|_| packages::installed_programs(), |value| Message::Apps(AppsMessage::InstalledLoaded(value))),
                     self.blocking(
-                        |_| packages::available_upgrades(&CancelToken::new()).unwrap_or_default(),
-                        |value| Message::Apps(AppsMessage::UpgradesLoaded(value)),
+                        |_| packages::available_upgrades(&CancelToken::new()),
+                        move |value| Message::Apps(match value {
+                            Ok(upgrades) => AppsMessage::UpgradesLoaded(upgrades),
+                            Err(error) => AppsMessage::UpgradesFailed(i18n::error_text(lang, &error)),
+                        }),
                     ),
                 ]);
             }
@@ -63,6 +67,10 @@ impl App {
                         packages::match_installed(app, &programs).map(|found| (app.id.clone(), found.version.clone()))
                     })
                     .collect();
+            }
+            AppsMessage::UpgradesFailed(error) => {
+                self.checking_upgrades = false;
+                self.show_warning(format_1(t(self.language, Msg::NoticeFailedPrefix), &error));
             }
             AppsMessage::UpgradesLoaded(upgrades) => {
                 self.upgrades = upgrades.into_iter().collect();

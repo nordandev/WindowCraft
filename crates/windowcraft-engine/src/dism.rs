@@ -406,6 +406,21 @@ impl DismSession {
         self.api.check(status, "DismAddCapability", name)
     }
 
+    pub fn reserved_storage(&self) -> Result<bool> {
+        type Get = unsafe extern "system" fn(Session, *mut u32) -> HRESULT;
+        // SAFETY: the export accepts a DISM session and one writable DWORD.
+        let get = unsafe { self.api.library.symbol::<Get>(c"DismGetReservedStorageState")? };
+        let mut state = u32::MAX;
+        // SAFETY: this session stays open and the out parameter is valid.
+        let status = unsafe { get(self.session, &mut state) };
+        self.api.check(status, "DismGetReservedStorageState", "online image")?;
+        match state {
+            RESERVED_ENABLED => Ok(true),
+            RESERVED_DISABLED => Ok(false),
+            other => Err(EngineError::Unsupported(format!("Reserved storage state {other}"))),
+        }
+    }
+
     pub fn set_reserved_storage(&self, enabled: bool) -> Result<()> {
         type Set = unsafe extern "system" fn(Session, u32) -> HRESULT;
         // SAFETY: The signature matches the documented export.
@@ -691,6 +706,10 @@ pub fn online_feature_enabled(name: &str) -> Result<bool> {
     DismSession::online()?.feature_enabled(name)
 }
 
+pub fn netfx3_unavailable() -> EngineError {
+    EngineError::Unsupported("NetFx3 is absent from this image. Use the standalone .NET Framework 3.5 installer after setup.".into())
+}
+
 /// A mounted WIM. The image is discarded on drop unless committed, so an
 /// aborted build can never leave a stale mount or a half-written image.
 pub struct MountedImage {
@@ -945,8 +964,12 @@ mod tests {
             return;
         }
         let session = DismSession::online().unwrap();
-        // Present in every Windows 11 and Server 2025 image, on or off.
-        session.feature_enabled("NetFx3").unwrap();
+        let installed = session.features().unwrap();
+        let netfx = installed.iter().find(|f| f.name.eq_ignore_ascii_case("NetFx3"));
+        match netfx {
+            Some(feature) => assert_eq!(session.feature_enabled("NetFx3").unwrap(), is_enabled_state(feature.state)),
+            None => assert!(session.feature_enabled("NetFx3").unwrap_err().is_not_found()),
+        }
         let missing = session.feature_enabled("WindowCraft-No-Such-Feature").unwrap_err();
         assert!(missing.is_not_found(), "{missing}");
     }

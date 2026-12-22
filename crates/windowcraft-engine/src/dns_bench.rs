@@ -11,9 +11,7 @@ use tokio::time::timeout;
 use windowcraft_config::DnsProvider;
 
 const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
-/// A protocol that never answers scores as a full timeout. Skipping it would
-/// reward a resolver for failing its slowest protocol.
-const FAILED_PROTOCOL_MS: f64 = 2_000.0;
+const TIMEOUT_MS: f64 = QUERY_TIMEOUT.as_millis() as f64;
 const DOMAINS: [&str; 5] = ["example.com", "www.microsoft.com", "www.wikipedia.org", "github.com", "cloudflare.com"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -65,16 +63,30 @@ pub struct BenchResult {
 }
 
 impl BenchResult {
-    /// Average across every measured protocol, or `None` if none answered.
+    /// Mean of the protocol averages. A protocol with no replies counts as a timeout.
     pub fn score(&self) -> Option<f64> {
+        self.mean_score(None)
+    }
+
+    /// The benchmark ranks each failed query as a timeout. Protocol statistics
+    /// still describe the replies that actually arrived.
+    pub fn score_with_timeouts(&self, rounds: u16) -> Option<f64> {
+        if rounds == 0 { return None; }
+        self.mean_score(Some(rounds))
+    }
+
+    fn mean_score(&self, rounds: Option<u16>) -> Option<f64> {
         if !self.measurements.iter().any(|m| m.average_ms.is_finite()) {
             return None;
         }
-        let total: f64 = self
-            .measurements
-            .iter()
-            .map(|m| if m.average_ms.is_finite() { m.average_ms } else { FAILED_PROTOCOL_MS })
-            .sum();
+        let total: f64 = self.measurements.iter().map(|m| {
+            if !m.average_ms.is_finite() {
+                return TIMEOUT_MS;
+            }
+            let Some(rounds) = rounds else { return m.average_ms };
+            let lost = (f64::from(m.failures) / f64::from(rounds)).min(1.0);
+            m.average_ms * (1.0 - lost) + TIMEOUT_MS * lost
+        }).sum();
         Some(total / self.measurements.len() as f64)
     }
 }
@@ -93,13 +105,12 @@ pub fn build_query(id: u16, name: &str) -> Vec<u8> {
     packet
 }
 
-/// A response counts when the id matches, the QR bit is set and it is not a
-/// server failure. NXDOMAIN still measures a complete round trip.
+/// NOERROR and NXDOMAIN count as answers to the query.
 pub fn response_ok(id: u16, response: &[u8]) -> bool {
     response.len() >= 12
         && response[..2] == id.to_be_bytes()
         && response[2] & 0x80 != 0
-        && !matches!(response[3] & 0x0F, 2 | 5)
+        && matches!(response[3] & 0x0F, 0 | 3)
 }
 
 async fn query_udp(server: SocketAddr, id: u16, name: &str) -> Result<()> {
@@ -205,14 +216,16 @@ pub async fn benchmark(targets: Vec<Target>, rounds: u16) -> Result<Vec<BenchRes
     for task in tasks {
         results.push(task.await.map_err(|e| EngineError::Network(e.to_string()))?);
     }
-    results.sort_by(|a, b| {
-        let (a, b) = (a.score().unwrap_or(f64::MAX), b.score().unwrap_or(f64::MAX));
-        a.total_cmp(&b)
-    });
+    rank(&mut results, rounds);
     Ok(results)
 }
 
-/// The provider a `Fastest` DNS selection resolves to.
+fn rank(results: &mut [BenchResult], rounds: u16) {
+    let score = |r: &BenchResult| r.score_with_timeouts(rounds).unwrap_or(f64::MAX);
+    results.sort_by(|a, b| score(a).total_cmp(&score(b)));
+}
+
+/// The first responding provider in the order returned by `benchmark`.
 pub fn fastest(results: &[BenchResult]) -> Option<&str> {
     results.iter().find(|result| result.score().is_some()).map(|result| result.id.as_str())
 }
@@ -235,8 +248,10 @@ mod tests {
         let mut response = vec![0x12, 0x34, 0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0];
         assert!(response_ok(0x1234, &response));
         assert!(!response_ok(0x4321, &response), "mismatched id");
-        response[3] = 0x82;
-        assert!(!response_ok(0x1234, &response), "SERVFAIL");
+        for code in [1, 2, 4, 5, 9] {
+            response[3] = 0x80 | code;
+            assert!(!response_ok(0x1234, &response), "RCODE {code}");
+        }
         response[3] = 0x83;
         assert!(response_ok(0x1234, &response), "NXDOMAIN is a real answer");
         response[2] = 0x01;
@@ -316,6 +331,25 @@ mod tests {
             measurements: vec![summarize(Protocol::Udp, &[20.0], 0), summarize(Protocol::Doh, &[60.0], 0)],
         };
         assert!(healthy.score().unwrap() < fast_but_broken.score().unwrap());
+    }
+
+    #[test]
+    fn one_fast_reply_out_of_three_does_not_win_against_three_reliable_replies() {
+        let result = |id: &str, samples: &[f64], failures| BenchResult {
+            id: id.into(),
+            measurements: vec![summarize(Protocol::Udp, samples, failures)],
+        };
+        let mut results = [
+            result("lossy", &[5.0], 2),
+            result("dead", &[], 3),
+            result("healthy", &[20.0; 3], 0),
+        ];
+        assert_eq!(results[0].score(), Some(5.0));
+        assert_eq!(results[0].score_with_timeouts(0), None);
+        assert!(results[0].score_with_timeouts(3).is_some_and(|s| (s - 1335.0).abs() < 0.001));
+        rank(&mut results, 3);
+        assert_eq!(fastest(&results), Some("healthy"));
+        assert_eq!(results[2].score_with_timeouts(3), None);
     }
 
     #[tokio::test]

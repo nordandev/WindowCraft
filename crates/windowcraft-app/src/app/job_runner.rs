@@ -9,9 +9,10 @@ impl App {
         let apps: Vec<windowcraft_config::App> =
             self.selected_apps.iter().filter_map(|id| self.catalog.app(id)).cloned().collect();
         let lang = self.language;
-        self.start_queue_job(label, Some(Queue::Apps), move |context| {
+        self.start_tracked_job(label, Some(Queue::Apps), move |context, done| {
             let total = apps.len().max(1) as f32;
-            let mut failures = Vec::new();
+            let mut failure_count = 0;
+            let mut first_error = None;
             for (index, app) in apps.iter().enumerate() {
                 context.cancel.check()?;
                 context.progress(index as f32 / total, &app.name);
@@ -21,13 +22,21 @@ impl App {
                     packages::uninstall(manager, app, &context.cancel, &mut |line| context.log(line))
                 };
                 if let Err(error) = outcome {
-                    failures.push(format!("{}: {error}", app.name));
+                    if matches!(error, EngineError::Cancelled) {
+                        return Err(error);
+                    }
+                    let message = format!("{}: {}", app.name, i18n::error_text(lang, &error));
+                    context.log(&message);
+                    failure_count += 1;
+                    first_error.get_or_insert(message);
+                } else {
+                    done(&app.id);
                 }
             }
-            if failures.is_empty() {
-                Ok(format_1(t(lang, Msg::NoticeApplicationsProcessed), &apps.len().to_string()))
+            if let Some(first) = first_error {
+                Err(batch_failure(lang, failure_count, first))
             } else {
-                Err(EngineError::Invalid(format_2(t(lang, Msg::NoticeFailures), &failures.len().to_string(), &failures[0])))
+                Ok(format_1(t(lang, Msg::NoticeApplicationsProcessed), &apps.len().to_string()))
             }
         })
     }
@@ -36,20 +45,26 @@ impl App {
         let engine = self.engine.clone();
         let option = self.fix_modes.get("update").cloned();
         let lang = self.language;
-        self.start_queue_job(label, queue, move |context| {
+        self.start_tracked_job(label, queue, move |context, done| {
             let total = features.len().max(1) as f32;
+            let mut scan = None;
             for (index, feature) in features.iter().enumerate() {
+                context.cancel.check()?;
                 context.progress(index as f32 / total, &feature.name);
-                // The scan reports per-stage results and live progress, which
-                // the generic operation path has no way to carry.
                 if feature.apply.contains(&NativeOp::FixSystemScan) {
-                    let results = fixes::system_scan(&context.cancel, |fraction, line| context.progress(fraction, line))?;
+                    let results = fixes::system_scan(&context.cancel, |fraction, line| {
+                        context.progress((index as f32 + fraction) / total, line);
+                    })?;
+                    let summary = fixes::scan_summary(&results);
+                    context.log(&summary);
                     fixes::require_clean(&results)?;
-                    return Ok(fixes::scan_summary(&results));
+                    scan = Some(summary);
+                } else {
+                    engine.apply_feature(feature, option.as_deref(), &context.cancel)?;
                 }
-                engine.apply_feature(feature, option.as_deref(), &context.cancel)?;
+                done(&feature.id);
             }
-            Ok(format_1(t(lang, Msg::NoticeItemsCompleted), &features.len().to_string()))
+            Ok(scan.unwrap_or_else(|| format_1(t(lang, Msg::NoticeItemsCompleted), &features.len().to_string())))
         })
     }
 
@@ -57,10 +72,15 @@ impl App {
         let engine = self.engine.clone();
         let catalog = self.catalog.clone();
         let lang = self.language;
-        self.start_job(t(lang, Msg::JobChangingUpdatePolicy), move |_| {
+        self.start_job(t(lang, Msg::JobChangingUpdatePolicy), move |context| {
             let mode = catalog.update_mode(&id).ok_or_else(|| EngineError::NotFound(id.clone()))?;
-            engine.apply_update_mode(mode)?;
-            Ok(format_1(t(lang, Msg::NoticeWindowsUpdatesSetTo), &mode.name))
+            let session = engine.apply_update_mode_with_cancel(mode, &context.cancel)?;
+            let mut message = format_1(t(lang, Msg::NoticeWindowsUpdatesSetTo), &mode.name);
+            if let Some(result) = engine.store.cleanup_result(session)? {
+                message.push_str(". ");
+                message.push_str(&actions::cleanup_summary(lang, &result));
+            }
+            Ok(message)
         })
     }
 
@@ -68,8 +88,19 @@ impl App {
     /// path; with one the build stops at the media tree, which then goes to
     /// the USB drive.
     pub(super) fn iso_job(&mut self, disk: Option<(u32, DiskIdentity)>) -> Task<Message> {
-        let Some(edition_index) = self.iso.selected else { return Task::none() };
-        let profile = self.iso.recipe.options.bundle_apps.then(|| {
+        if !self.iso.ready() {
+            return Task::none();
+        }
+        let Some(selected) = self.iso.images.iter().find(|image| Some(image.index) == self.iso.selected).cloned() else {
+            return Task::none();
+        };
+        let edition_index = selected.index;
+        let updates = self.iso.recipe.updates.iter().map(|path| windowcraft_iso::report::UpdateDigest {
+            source: PathBuf::from(path),
+            staged: PathBuf::new(),
+            sha256: self.iso.update_hashes[path].clone(),
+        }).collect();
+        let profile = (self.iso.recipe.options.bundle_apps && !self.selected_apps.is_empty()).then(|| {
             let mut profile = Profile::new();
             profile.apps = self.selected_apps.iter().cloned().collect();
             profile
@@ -84,7 +115,8 @@ impl App {
         };
         let (work, catalog, lang) = (work_dir(), self.catalog.clone(), self.language);
         self.start_job(t(lang, Msg::JobBuildingMedia), move |context| {
-            let report = builder::build(&request, &work, &catalog, context).map_err(|error| build_error(lang, error))?;
+            let report = builder::build_checked(&request, &work, &catalog, context, Some(&selected), updates)
+                .map_err(|error| build_error(lang, error))?;
             match disk {
                 Some((number, identity)) => {
                     pipeline::write_built_media_to_usb(&work, number, &identity, context).map_err(iso_error)?;
@@ -126,6 +158,7 @@ impl App {
                     },
                     None => Vec::new(),
                 };
+                let cancelled = job.as_ref().is_some_and(|job| job.cancel.is_cancelled());
                 let mut lines = job.map_or_else(Vec::new, |job| job.log.snapshot());
                 lines.push(match &outcome {
                     Ok(summary) => summary.clone(),
@@ -133,6 +166,13 @@ impl App {
                 });
                 if kind != JobKind::ExtensionRun {
                     actions::append_log(&windowcraft_engine::win::local_app_dir().join("windowcraft.log"), &label, &lines);
+                }
+                if kind == JobKind::Dns {
+                    if outcome.is_ok() {
+                        self.imported.dns = Some(self.dns_choice.clone());
+                    } else {
+                        self.dns_choice = self.imported.dns.clone().unwrap_or_default();
+                    }
                 }
                 if kind == JobKind::ExtensionChange {
                     self.installed_extensions = extensions::installed();
@@ -155,12 +195,16 @@ impl App {
                         }
                     }
                 }
+                if self.confirm == Some(Confirm::QuitDuringJob) {
+                    let pending = self.queues().next().is_some();
+                    self.confirm = pending.then_some(Confirm::DiscardQueue(ExitAction::Close));
+                }
                 match outcome {
-                    Ok(summary) => self.notice = Some(summary),
+                    Ok(summary) if cancelled => self.show_warning(summary),
+                    Ok(summary) => self.show_notice(summary),
                     Err(error) => {
+                        self.show_warning(format!("{label}: {}", failure_text(self.language, &error)));
                         self.needs_elevation = error.needs_elevation;
-                        self.notice = Some(format!("{label}: {}", failure_text(self.language, &error)));
-                        self.notice_failed.clone_from(&self.notice);
                     }
                 }
                 self.update_dock();

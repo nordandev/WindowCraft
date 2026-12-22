@@ -11,7 +11,6 @@
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "DeferQualityUpdatesPeriodInDays", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoUpdate", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoRebootWithLoggedOnUsers", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
-      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Device Metadata", "name": "PreventDeviceMetadataFromNetwork", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DriverSearching", "name": "DontSearchWindowsUpdate", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings", "name": "DeferFeatureUpdatesPeriodInDays", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings", "name": "DeferQualityUpdatesPeriodInDays", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
@@ -39,7 +38,6 @@
     "description": "Excludes drivers from Windows Update, defers feature updates by 365 days and quality updates by 4 days, blocks restarts while a user is signed in, and turns automatic updates, the update services and the update tasks back on.",
     "registry": [
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "ExcludeWUDriversInQualityUpdate", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
-      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Device Metadata", "name": "PreventDeviceMetadataFromNetwork", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DriverSearching", "name": "DontSearchWindowsUpdate", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "DeferFeatureUpdates", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "DeferFeatureUpdatesPeriodInDays", "kind": "DWord", "value": "365", "original": "<RemoveEntry>" },
@@ -76,7 +74,6 @@
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "TargetReleaseVersion", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "TargetReleaseVersionInfo", "kind": "String", "value": "{display_version}", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "ExcludeWUDriversInQualityUpdate", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
-      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Device Metadata", "name": "PreventDeviceMetadataFromNetwork", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DriverSearching", "name": "DontSearchWindowsUpdate", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "DeferFeatureUpdates", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "DeferFeatureUpdatesPeriodInDays", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },

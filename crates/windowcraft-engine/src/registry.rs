@@ -120,6 +120,15 @@ impl RegistryScope {
         }
     }
 
+    pub(crate) fn remove_if_empty(&self, path: &RegPath) -> Result<()> {
+        let Some(key) = self.open(path)? else { return Ok(()) };
+        if key.subkeys()?.is_empty() && key.value_names()?.is_empty() {
+            drop(key);
+            delete_empty_key(&self.resolve(path))?;
+        }
+        Ok(())
+    }
+
     pub fn delete_tree(&self, path: &RegPath) -> Result<()> {
         delete_tree(&self.resolve(path))
     }

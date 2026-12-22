@@ -5,7 +5,7 @@ use crate::catalog::Catalog;
 use crate::schema::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 pub const PROFILE_VERSION: u32 = 1;
@@ -34,6 +34,32 @@ pub fn parse_json(text: &str) -> serde_json::Result<Value> {
     serde_json::from_str(text.strip_prefix('\u{FEFF}').unwrap_or(text))
 }
 
+fn unique_map<'de, D, V>(input: D) -> Result<BTreeMap<String, V>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    V: Deserialize<'de>,
+{
+    struct Unique<V>(std::marker::PhantomData<V>);
+    impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for Unique<V> {
+        type Value = BTreeMap<String, V>;
+
+        fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            out.write_str("a map of unique setting IDs")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut values = BTreeMap::new();
+            while let Some((id, value)) = map.next_entry::<String, V>()? {
+                if values.insert(id.clone(), value).is_some() {
+                    return Err(serde::de::Error::custom(format!("duplicate setting '{id}'")));
+                }
+            }
+            Ok(values)
+        }
+    }
+    input.deserialize_map(Unique(std::marker::PhantomData))
+}
+
 /// Extended WindowCraft configuration. Every field is optional except the
 /// version so hand-written profiles stay short.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -42,9 +68,9 @@ pub struct Profile {
     pub version: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tweaks: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, deserialize_with = "unique_map", skip_serializing_if = "BTreeMap::is_empty")]
     pub toggles: BTreeMap<String, bool>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, deserialize_with = "unique_map", skip_serializing_if = "BTreeMap::is_empty")]
     pub segmented: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<String>,
@@ -72,13 +98,20 @@ impl Profile {
         Self { version: PROFILE_VERSION, ..Self::default() }
     }
 
-    pub fn parse(source: &str) -> Result<Self, ProfileError> {
-        let value = parse_json(source).map_err(|e| ProfileError::Malformed(e.to_string()))?;
-        Self::from_value(value)
+    pub fn apps_only(&self) -> bool {
+        !self.apps.is_empty() && self.tweaks.is_empty() && self.toggles.is_empty()
+            && self.segmented.is_empty() && self.features.is_empty() && self.appx_remove.is_empty()
+            && self.dns.is_none() && self.update_mode.is_none() && self.services.is_empty()
     }
 
-    fn from_value(value: Value) -> Result<Self, ProfileError> {
-        let profile: Self = serde_json::from_value(value).map_err(|e| ProfileError::Shape(e.to_string()))?;
+    pub fn parse(source: &str) -> Result<Self, ProfileError> {
+        let profile: Self = serde_json::from_str(source.strip_prefix('\u{feff}').unwrap_or(source)).map_err(|error| {
+            if error.is_data() {
+                ProfileError::Shape(error.to_string())
+            } else {
+                ProfileError::Malformed(error.to_string())
+            }
+        })?;
         if profile.version > PROFILE_VERSION {
             return Err(ProfileError::Version(profile.version));
         }
@@ -89,13 +122,73 @@ impl Profile {
         serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".to_owned())
     }
 
-    /// Confirms every reference exists before anything touches the system.
-    pub fn resolve(self, catalog: &Catalog) -> Result<ResolvedProfile, ProfileError> {
+    /// Preserve the user's order after moving the restore point ahead of all writes.
+    pub fn order_tweaks(&mut self) {
+        if let Some(position) = self.tweaks.iter().position(|id| id == "restore-point") {
+            self.tweaks[..=position].rotate_right(1);
+        }
+    }
+
+    pub fn omit_retired(&mut self, catalog: &Catalog) -> Vec<String> {
+        let mut omitted = Vec::new();
+        for tweak in catalog.tweaks.iter().filter(|t| t.is_retired()) {
+            let id = &tweak.id;
+            if self.tweaks.contains(id) || self.toggles.contains_key(id) || self.segmented.contains_key(id) {
+                self.tweaks.retain(|other| other != id);
+                self.toggles.remove(id);
+                self.segmented.remove(id);
+                omitted.push(id.clone());
+            }
+        }
+        self.features.retain(|id| {
+            if id == "install" {
+                omitted.push(id.clone());
+                return false;
+            }
+            true
+        });
+        self.appx_remove.retain(|id| {
+            if catalog.appx_package(id).is_some_and(|p| p.is_protected()) {
+                omitted.push(id.clone());
+                return false;
+            }
+            true
+        });
+        omitted
+    }
+
+    pub fn resolve(mut self, catalog: &Catalog) -> Result<ResolvedProfile, ProfileError> {
+        if self.version != PROFILE_VERSION {
+            return Err(ProfileError::Shape(format!("unsupported profile version {}", self.version)));
+        }
         let check = |known: bool, kind: &'static str, id: &str| {
             known.then_some(()).ok_or_else(|| ProfileError::UnknownId { kind, id: id.to_owned() })
         };
-        for id in self.tweaks.iter().chain(self.toggles.keys()).chain(self.segmented.keys()) {
-            check(catalog.tweak(id).is_some(), "tweak", id)?;
+        for (section, ids) in [
+            ("tweaks", &self.tweaks), ("features", &self.features),
+            ("apps", &self.apps), ("appx_remove", &self.appx_remove),
+        ] {
+            let mut seen = BTreeSet::new();
+            if let Some(id) = ids.iter().find(|id| !seen.insert(*id)) {
+                return Err(ProfileError::Shape(format!("duplicate {section} entry '{id}'")));
+            }
+        }
+        let mut services = BTreeSet::new();
+        for rule in &self.services {
+            if rule.name.trim().is_empty() || rule.name.contains('\0') || !services.insert(rule.name.to_lowercase()) {
+                return Err(ProfileError::Shape(format!("invalid or duplicate service '{}'", rule.name)));
+            }
+        }
+        for (id, kind, section) in self.tweaks.iter().map(|id| (id, TweakKind::Check, "tweaks"))
+            .chain(self.toggles.keys().map(|id| (id, TweakKind::Toggle, "toggles")))
+            .chain(self.segmented.keys().map(|id| (id, TweakKind::Segmented, "segmented")))
+        {
+            let Some(tweak) = catalog.tweak(id) else {
+                return Err(ProfileError::UnknownId { kind: "tweak", id: id.clone() });
+            };
+            if tweak.kind != kind {
+                return Err(ProfileError::Shape(format!("'{id}' is a {:?} and cannot appear in {section}", tweak.kind)));
+            }
         }
         for (position, id) in self.tweaks.iter().enumerate() {
             if let Some(other) = self.tweaks[position + 1..].iter().find(|other| catalog.exclusive_peers(id).any(|peer| peer == *other)) {
@@ -107,7 +200,12 @@ impl Profile {
             check(known, "option", option)?;
         }
         for id in &self.features {
-            check(catalog.feature(id).is_some(), "feature", id)?;
+            check(catalog.feature(id).is_some_and(|f| f.kind == FeatureKind::Feature && (f.has_work() || id == "install")), "feature", id)?;
+        }
+        if self.features.iter().any(|id| id == "enable-legacy-recovery")
+            && self.features.iter().any(|id| id == "disable-legacy-recovery")
+        {
+            return Err(ProfileError::Exclusive("enable-legacy-recovery".into(), "disable-legacy-recovery".into()));
         }
         for id in &self.apps {
             check(catalog.app(id).is_some(), "application", id)?;
@@ -122,6 +220,7 @@ impl Profile {
             let known = matches!(dns.as_str(), "Default" | "DHCP" | "Fastest") || catalog.dns_provider(dns).is_some();
             check(known, "DNS provider", dns)?;
         }
+        self.order_tweaks();
         Ok(ResolvedProfile { profile: self })
     }
 }
@@ -143,6 +242,13 @@ fn from_winutil(map: &serde_json::Map<String, Value>, catalog: &Catalog) -> Resu
         return Err(ProfileError::UnknownKeys(unknown.join(", ")));
     }
 
+    for (field, values) in map {
+        if !values.as_array().is_some_and(|items| items.iter().all(|value| {
+            if field == "Install" { value.is_object() } else { value.is_string() }
+        })) {
+            return Err(ProfileError::Shape(format!("invalid WinUtil field {field}")));
+        }
+    }
     let mut profile = Profile::new();
     for legacy in map.get("WPFTweaks").map(strings).unwrap_or_default() {
         let tweak = catalog
@@ -150,7 +256,9 @@ fn from_winutil(map: &serde_json::Map<String, Value>, catalog: &Catalog) -> Resu
             .ok_or_else(|| ProfileError::UnknownId { kind: "tweak", id: legacy.clone() })?;
         match tweak.kind {
             TweakKind::Toggle => {
-                profile.toggles.insert(tweak.id.clone(), true);
+                if profile.toggles.insert(tweak.id.clone(), true).is_some() {
+                    return Err(ProfileError::Shape(format!("duplicate toggle '{}'", tweak.id)));
+                }
             }
             _ => profile.tweaks.push(tweak.id.clone()),
         }
@@ -159,7 +267,9 @@ fn from_winutil(map: &serde_json::Map<String, Value>, catalog: &Catalog) -> Resu
         let tweak = catalog
             .tweak_by_legacy(&legacy)
             .ok_or_else(|| ProfileError::UnknownId { kind: "toggle", id: legacy.clone() })?;
-        profile.toggles.insert(tweak.id.clone(), true);
+        if profile.toggles.insert(tweak.id.clone(), true).is_some() {
+            return Err(ProfileError::Shape(format!("duplicate toggle '{}'", tweak.id)));
+        }
     }
     for legacy in map.get("WPFFeature").map(strings).unwrap_or_default() {
         let feature = catalog
@@ -212,7 +322,7 @@ pub fn import_any(source: &str, catalog: &Catalog) -> Result<ResolvedProfile, Pr
     const PROFILE_KEYS: [&str; 9] =
         ["tweaks", "toggles", "segmented", "features", "apps", "appx_remove", "dns", "update_mode", "services"];
     let profile = if map.contains_key("version") {
-        Profile::from_value(value)?
+        Profile::parse(source)?
     } else if map.keys().any(|key| PROFILE_KEYS.contains(&key.as_str())) {
         return Err(ProfileError::MissingVersion);
     } else {
@@ -257,6 +367,51 @@ mod tests {
 
         let minimal = Profile::new().to_json();
         assert_eq!(minimal, "{\n  \"version\": 1\n}");
+    }
+
+    #[test]
+    fn only_a_pure_app_install_can_skip_history() {
+        let mut profile = Profile::new();
+        assert!(!profile.apps_only());
+        profile.apps.push("7zip".into());
+        assert!(profile.apps_only());
+        for other in [
+            r#""tweaks":["activity"]"#,
+            r#""toggles":{"game-mode":false}"#,
+            r#""segmented":{"taskbar-combine":"Never"}"#,
+            r#""features":["wsl"]"#,
+            r#""appx_remove":["microsoft-get-help"]"#,
+            r#""dns":"DHCP""#,
+            r#""update_mode":"security""#,
+        ] {
+            let input = format!(r#"{{"version":1,"apps":["7zip"],{other}}}"#);
+            assert!(!Profile::parse(&input).unwrap().apps_only());
+        }
+    }
+
+    #[test]
+    fn invalid_sections_and_duplicate_fields_fail_before_execution() {
+        let catalog = catalog();
+        for input in [
+            r#"{"version":1,"toggles":{"delete-temp-files":true}}"#,
+            r#"{"version":1,"tweaks":["show-ext"]}"#,
+            r#"{"version":1,"tweaks":["activity","activity"]}"#,
+            r#"{"version":1,"toggles":{"show-ext":true,"show-ext":false}}"#,
+            r#"{"version":1,"tweaks":[],"tweaks":["activity"]}"#,
+            r#"{"WPFToggle":["WPFTweaksActivity"]}"#,
+            r#"{"WPFTweaks":[42]}"#,
+        ] {
+            assert!(import_any(input, &catalog).is_err(), "{input}");
+        }
+        let source = r#"{"version":1,"tweaks":["activity","restore-point","disable-ipv6","telemetry"]}"#;
+        let mut profile = import_any(source, &catalog).unwrap().profile;
+        assert_eq!(profile.omit_retired(&catalog), ["disable-ipv6"]);
+        assert_eq!(profile.tweaks, ["restore-point", "activity", "telemetry"]);
+        let source = r#"{"version":1,"features":["install","wsl"],"appx_remove":["microsoft-windows-dev-home"]}"#;
+        let mut profile = import_any(source, &catalog).unwrap().profile;
+        assert_eq!(profile.omit_retired(&catalog), ["install", "microsoft-windows-dev-home"]);
+        assert_eq!(profile.features, ["wsl"]);
+        assert!(profile.appx_remove.is_empty());
     }
 
     #[test]

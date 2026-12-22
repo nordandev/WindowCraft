@@ -183,6 +183,8 @@ pub struct BuildState {
     pub mounted_image: Option<PathBuf>,
     #[serde(default)]
     pub update_digests: Vec<UpdateDigest>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drivers: Vec<crate::drivers::DriverTarget>,
     #[serde(default)]
     pub deferred_items: Vec<String>,
     #[serde(default)]
@@ -272,6 +274,8 @@ pub struct BuildReport {
     pub iso_path: PathBuf,
     pub iso_size_bytes: u64,
     pub iso_sha256: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drivers: Vec<crate::drivers::DriverTarget>,
     pub deferred_items: Vec<String>,
     pub warnings: Vec<String>,
 }
@@ -293,6 +297,7 @@ impl BuildReport {
             iso_path: state.output.clone(),
             iso_size_bytes: state.iso_size_bytes.unwrap_or(0),
             iso_sha256: state.iso_sha256.clone().unwrap_or_default(),
+            drivers: state.drivers.clone(),
             deferred_items: state.deferred_items.clone(),
             warnings: state.warnings.clone(),
         }
@@ -300,6 +305,7 @@ impl BuildReport {
 
     /// Writes `report.json` atomically to `path`.
     pub fn save(&self, path: &Path) -> Result<()> {
+        check_report_path(path).map_err(|issue| IsoError::Preflight(vec![issue]))?;
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
@@ -310,6 +316,16 @@ impl BuildReport {
         atomic_write(path, text.as_bytes())?;
         Ok(())
     }
+}
+
+/// The user picks the ISO name, but the adjacent report name is fixed.
+pub(crate) fn check_report_path(path: &Path) -> std::result::Result<(), crate::PreflightIssue> {
+    match fs::File::open(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Ok(file) if serde_json::from_reader::<_, BuildReport>(std::io::BufReader::new(&file)).is_ok() => return Ok(()),
+        _ => {}
+    }
+    Err(crate::PreflightIssue::ReportConflict { path: path.display().to_string() })
 }
 
 /// Path of `report.json` next to the published ISO.
@@ -340,6 +356,7 @@ mod tests {
             language: "en-US".to_owned(),
             stage_reached: BuildStage::Commit,
             mounted_image: None,
+            drivers: Vec::new(),
             update_digests: vec![UpdateDigest {
                 source: PathBuf::from(r"D:\updates\ssu.cab"),
                 staged: PathBuf::from(r"D:\work\updates\0_ssu.cab"),
@@ -419,8 +436,12 @@ mod tests {
 
         let report = BuildReport::from_state(&sample_state());
         report.save(&report_path).unwrap();
+        report.save(&report_path).unwrap();
         let text = fs::read_to_string(&report_path).unwrap();
         let parsed: BuildReport = serde_json::from_str(&text).unwrap();
         assert_eq!(parsed, report);
+        fs::write(&report_path, b"unrelated").unwrap();
+        assert!(report.save(&report_path).is_err());
+        assert_eq!(fs::read(report_path).unwrap(), b"unrelated");
     }
 }

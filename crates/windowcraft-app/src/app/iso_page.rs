@@ -2,6 +2,7 @@
 //! ISO Builder: picking, downloading and opening an image, the build options, the build and the USB write.
 
 use super::*;
+use std::path::Path;
 
 /// Messages of the ISO Builder page.
 #[derive(Debug, Clone)]
@@ -18,7 +19,7 @@ pub enum IsoMessage {
     MsLanguage(String),
     MsDownload,
     Open,
-    Images(Result<Vec<ImageInfo>, String>),
+    Images(u64, Result<Vec<ImageInfo>, String>),
     Edition(u32),
     Mode(Mode),
     StartFrom(IsoStart),
@@ -29,6 +30,7 @@ pub enum IsoMessage {
     SizeLimit(String),
     AddUpdates,
     UpdatesPicked(Vec<PathBuf>),
+    UpdateHashes(u64, Vec<(String, Result<String, String>)>),
     RemoveUpdate(usize),
     SaveRecipe,
     RecipeSaveTo(Option<PathBuf>),
@@ -48,10 +50,85 @@ pub enum IsoMessage {
     WriteUsb(u32),
 }
 
+fn download_notice(expected: Option<&str>) -> Msg {
+    if expected.is_some_and(|s| !s.trim().is_empty()) { Msg::NoticeDownloadVerified } else { Msg::NoticeDownloadUnverified }
+}
+
+impl IsoState {
+    fn clear_editions(&mut self) {
+        self.image_request = self.image_request.wrapping_add(1);
+        self.images.clear();
+        self.selected = None;
+        self.opening = false;
+    }
+
+    pub(super) fn set_source(&mut self, path: String) {
+        self.clear_editions();
+        self.preferred_edition.clear();
+        self.path = path;
+    }
+
+    pub(super) fn choose_edition(&mut self) {
+        let image = if self.preferred_edition.is_empty() {
+            pipeline::default_edition(&self.images)
+        } else {
+            self.images.iter().find(|image| image.edition == self.preferred_edition)
+        };
+        self.selected = image.map(|image| image.index);
+    }
+
+    pub fn ready(&self) -> bool {
+        !self.opening && self.images.iter().any(|image| Some(image.index) == self.selected)
+            && self.recipe.updates.iter().all(|path| self.update_hashes.contains_key(path))
+    }
+
+    pub(crate) fn resume_changes(&self, remove_size_limit: bool) -> Option<ResumeChanges> {
+        let info = self.resume.as_ref().filter(|info| info.can_resume)?;
+        let output = PathBuf::from(&self.output);
+        if output.as_os_str().is_empty() && !info.output.as_os_str().is_empty() {
+            return None;
+        }
+        Some(ResumeChanges {
+            output: (output != info.output).then_some(output),
+            keep_working_files: Some(self.keep_work),
+            compression: Some(self.recipe.compression),
+            remove_size_limit,
+        })
+    }
+}
+
 impl App {
+    fn can_export(&mut self, path: &Path, extension: &str) -> bool {
+        let output = Path::new(&self.iso.output);
+        let report = (!output.as_os_str().is_empty()).then(|| windowcraft_iso::report::report_path_for_iso(output));
+        let inputs = [Path::new(&self.iso.path), output].into_iter()
+            .filter(|path| !path.as_os_str().is_empty())
+            .chain(report.as_deref())
+            .chain(self.iso.recipe.updates.iter().map(Path::new));
+        if windowcraft_iso::preflight::check_export(&work_dir(), inputs, path, extension).is_err() {
+            self.show_warning(format_1(t(self.language, Msg::NoticeExportLocation), &format!(".{extension}")));
+            return false;
+        }
+        true
+    }
+
+    fn hash_updates(&mut self) -> Task<Message> {
+        self.iso.update_request = self.iso.update_request.wrapping_add(1);
+        let request = self.iso.update_request;
+        let pending: Vec<_> = self.iso.recipe.updates.iter()
+            .filter(|path| !self.iso.update_hashes.contains_key(*path)).cloned().collect();
+        if pending.is_empty() {
+            return Task::none();
+        }
+        self.blocking(move |_| pending.into_iter().map(|path| {
+            let hash = windowcraft_engine::download::sha256_file(Path::new(&path)).map_err(|e| e.to_string());
+            (path, hash)
+        }).collect(), move |result| Message::Iso(IsoMessage::UpdateHashes(request, result)))
+    }
+
     pub(super) fn update_iso(&mut self, message: IsoMessage) -> Task<Message> {
         match message {
-            IsoMessage::Path(path) => self.iso.path = path,
+            IsoMessage::Path(path) => self.iso.set_source(path),
             IsoMessage::Browse => {
                 return Task::perform(
                     platform::pick_open_file(
@@ -64,7 +141,7 @@ impl App {
             }
             IsoMessage::Picked(path) => {
                 if let Some(path) = path {
-                    self.iso.path = path.display().to_string();
+                    self.iso.set_source(path.display().to_string());
                 }
             }
             IsoMessage::DownloadUrl(url) => self.iso.url = url,
@@ -72,13 +149,13 @@ impl App {
             IsoMessage::Download => {
                 let (url, hash) = (self.iso.url.clone(), self.iso.hash.trim().to_owned());
                 let destination = work_dir().join("Win11.iso");
-                self.iso.path = destination.display().to_string();
+                self.iso.set_source(destination.display().to_string());
                 let lang = self.language;
                 return self.start_job(t(lang, Msg::JobDownloadingWin11), move |context| {
                     let hash = (!hash.is_empty()).then_some(hash);
                     pipeline::download_iso(&url, &destination, hash.as_deref(), context)
                         .map_err(iso_error)?;
-                    Ok(t(lang, Msg::NoticeDownloadVerified).to_owned())
+                    Ok(t(lang, download_notice(hash.as_deref())).to_owned())
                 });
             }
             IsoMessage::MsArch(arch) => {
@@ -102,7 +179,7 @@ impl App {
                         msdownload::match_language(&release, &tag).map(|language| language.sku_id.clone());
                     self.iso.ms_release = Some(release);
                 }
-                Err(sentence) => self.notice = Some(sentence),
+                Err(sentence) => self.show_warning(sentence),
             },
             IsoMessage::MsLanguage(sku) => self.iso.ms_language = Some(sku),
             IsoMessage::MsDownload => {
@@ -118,35 +195,44 @@ impl App {
                 };
                 let arch = self.iso.ms_arch;
                 let destination = work_dir().join("Win11.iso");
-                self.iso.path = destination.display().to_string();
+                self.iso.set_source(destination.display().to_string());
                 let lang = self.language;
                 return self.start_job(t(lang, Msg::JobDownloadingWin11), move |context| {
                     let link = msdownload::fetch_link(&release, &language, arch)
                         .map_err(|error| EngineError::Message(microsoft_error(lang, &error)))?;
                     msdownload::download_official(&link, &destination, context).map_err(iso_error)?;
-                    let notice = if link.sha256.is_some() { Msg::NoticeDownloadVerified } else { Msg::NoticeDownloadUnverified };
-                    Ok(t(lang, notice).to_owned())
+                    Ok(t(lang, download_notice(link.sha256.as_deref())).to_owned())
                 });
             }
             IsoMessage::Open => {
+                self.iso.clear_editions();
                 self.iso.opening = true;
+                let request = self.iso.image_request;
                 let iso = PathBuf::from(&self.iso.path);
                 return self.blocking(
                     move |_| pipeline::read_editions(&iso).map_err(|error| error.to_string()),
-                    |value| Message::Iso(IsoMessage::Images(value)),
+                    move |value| Message::Iso(IsoMessage::Images(request, value)),
                 );
             }
-            IsoMessage::Images(result) => {
+            IsoMessage::Images(request, result) => {
+                if request != self.iso.image_request || !self.iso.opening {
+                    return Task::none();
+                }
                 self.iso.opening = false;
                 match result {
                     Ok(images) => {
-                        self.iso.selected = pipeline::default_edition(&images).map(|image| image.index);
                         self.iso.images = images;
+                        self.iso.choose_edition();
                     }
-                    Err(error) => self.notice = Some(error),
+                    Err(error) => self.show_warning(error),
                 }
             }
-            IsoMessage::Edition(index) => self.iso.selected = Some(index),
+            IsoMessage::Edition(index) => {
+                if self.iso.images.iter().any(|image| image.index == index) {
+                    self.iso.selected = Some(index);
+                    self.iso.preferred_edition.clear();
+                }
+            }
             IsoMessage::Mode(mode) => {
                 if mode == Mode::Custom && self.iso.recipe.mode != Mode::Custom {
                     // Custom starts from the groups the page showed a moment ago.
@@ -223,10 +309,23 @@ impl App {
                         self.iso.recipe.updates.push(path);
                     }
                 }
+                return self.hash_updates();
+            }
+            IsoMessage::UpdateHashes(request, hashes) => {
+                if request == self.iso.update_request {
+                    for (path, hash) in hashes {
+                        match hash {
+                            Ok(value) => { self.iso.update_hashes.insert(path, value); }
+                            Err(error) => self.show_warning(format!("{path}\n{error}")),
+                        }
+                    }
+                }
             }
             IsoMessage::RemoveUpdate(index) => {
                 if index < self.iso.recipe.updates.len() {
-                    self.iso.recipe.updates.remove(index);
+                    let path = self.iso.recipe.updates.remove(index);
+                    self.iso.update_hashes.remove(&path);
+                    return self.hash_updates();
                 }
             }
             IsoMessage::SaveRecipe => {
@@ -236,12 +335,12 @@ impl App {
                 );
             }
             IsoMessage::RecipeSaveTo(path) => {
-                if let Some(path) = path {
+                if let Some(path) = path && self.can_export(&path, "json") {
                     let text = recipe::save(&self.current_recipe());
-                    self.notice = Some(match windowcraft_engine::atomicfs::atomic_write(&path, text.as_bytes()) {
-                        Ok(()) => format_1(t(self.language, Msg::NoticeRecipeSaved), &path.display().to_string()),
-                        Err(error) => error.to_string(),
-                    });
+                    match windowcraft_engine::atomicfs::atomic_write(&path, text.as_bytes()) {
+                        Ok(()) => self.show_notice(format_1(t(self.language, Msg::NoticeRecipeSaved), &path.display().to_string())),
+                        Err(error) => self.show_engine_error(&error),
+                    }
                 }
             }
             IsoMessage::LoadRecipe => {
@@ -259,13 +358,14 @@ impl App {
                     let loaded = std::fs::read_to_string(&path)
                         .map_err(|error| error.to_string())
                         .and_then(|text| recipe::load(&text).map_err(|error| error.to_string()));
-                    self.notice = Some(match loaded {
+                    match loaded {
                         Ok(loaded) => {
                             self.apply_recipe(loaded);
-                            format_1(t(self.language, Msg::NoticeRecipeLoaded), &path.display().to_string())
+                            self.show_notice(format_1(t(self.language, Msg::NoticeRecipeLoaded), &path.display().to_string()));
+                            return self.hash_updates();
                         }
-                        Err(error) => format_1(t(self.language, Msg::NoticeRecipeInvalid), &error),
-                    });
+                        Err(error) => self.show_warning(format_1(t(self.language, Msg::NoticeRecipeInvalid), &error)),
+                    }
                 }
             }
             IsoMessage::ExportInventory => {
@@ -276,9 +376,16 @@ impl App {
             }
             IsoMessage::InventoryTo(path) => {
                 let (Some(path), Some(index)) = (path, self.iso.selected) else { return Task::none() };
+                if !self.can_export(&path, "txt") {
+                    return Task::none();
+                }
+                let Some(expected) = self.iso.images.iter().find(|image| image.index == index).cloned() else {
+                    return Task::none();
+                };
                 let (iso, work, lang) = (PathBuf::from(&self.iso.path), work_dir(), self.language);
                 return self.start_job(t(lang, Msg::JobExportingInventory), move |context| {
-                    windowcraft_iso::export_inventory(&iso, index, &work, &path, context).map_err(iso_error)?;
+                    windowcraft_iso::inventory::export_inventory_checked(&iso, index, &work, &path, context, Some(&expected))
+                        .map_err(|error| build_error(lang, error))?;
                     Ok(format_1(t(lang, Msg::NoticeInventoryWritten), &path.display().to_string()))
                 });
             }
@@ -295,14 +402,11 @@ impl App {
                 }
             }
             IsoMessage::Build => return self.request_iso_build(None),
-            IsoMessage::Resume => {
-                let output = (!self.iso.output.is_empty()).then(|| PathBuf::from(&self.iso.output));
-                let changes = ResumeChanges { output, keep_working_files: Some(self.iso.keep_work), ..ResumeChanges::default() };
-                return self.resume_job(changes);
-            }
-            IsoMessage::RemoveSizeLimit => {
-                let changes = ResumeChanges { remove_size_limit: true, ..ResumeChanges::default() };
-                return self.resume_job(changes);
+            IsoMessage::Resume | IsoMessage::RemoveSizeLimit => {
+                let remove = matches!(message, IsoMessage::RemoveSizeLimit);
+                if let Some(changes) = self.iso.resume_changes(remove) {
+                    self.confirm = Some(Confirm::IsoResume(changes));
+                }
             }
             IsoMessage::Recover => self.confirm = Some(Confirm::IsoRecover),
             IsoMessage::RefreshDisks => return self.blocking(|_| usb::eligible_disks(), |value| Message::Iso(IsoMessage::Disks(value))),
@@ -314,5 +418,17 @@ impl App {
             }
         }
         Task::none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_checked_download_is_labeled_verified() {
+        assert_eq!(download_notice(None), Msg::NoticeDownloadUnverified);
+        assert_eq!(download_notice(Some("  ")), Msg::NoticeDownloadUnverified);
+        assert_eq!(download_notice(Some(&"f".repeat(64))), Msg::NoticeDownloadVerified);
     }
 }

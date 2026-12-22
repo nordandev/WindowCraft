@@ -255,6 +255,8 @@ pub(super) fn iso_resume(app: &App, p: Palette) -> Option<El<'_>> {
     };
     if !ready {
         actions.clear();
+    } else if app.iso.resume_changes(false).is_none() {
+        actions.retain(|(_, msg)| matches!(msg, Message::Iso(IsoMessage::Recover)));
     }
     Some(banner(p, Icon::Alert, p.amber, text, actions, None))
 }
@@ -280,7 +282,7 @@ pub(super) fn iso_studio(app: &App, p: Palette) -> El<'_> {
         })
         .collect();
 
-    let configured = iso.selected.is_some();
+    let configured = iso.ready();
     let mut export_rows: Vec<El<'_>> = vec![
         container(
             row![

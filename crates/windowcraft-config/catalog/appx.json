@@ -41,9 +41,9 @@
   },
   {
     "id": "microsoft-microsoft-office-hub",
-    "name": "Microsoft 365",
+    "name": "Microsoft 365 Copilot",
     "category": "Microsoft 365 and Teams",
-    "description": "Start portal for opening Office web apps, viewing OneDrive files, and managing a Microsoft 365 subscription.",
+    "description": "The Microsoft 365 home app for web apps, files and Copilot. Removing it keeps the installed Office desktop apps.",
     "package_id": "Microsoft.MicrosoftOfficeHub",
     "store_id": "9WZDNCRD29V9"
   },

@@ -1,6 +1,19 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 2.2.3 - 2026-12-22
+
+WindowCraft asks before closing with pending tweaks, application downloads, AppX removals or optional features. Press Escape to return to the queue. A partial tweak status counts the settings that already match. Open the inspector for details.
+
+- WindowCraft creates the requested restore point first and stops the queue if that step fails. Time Machine records progress between steps so it can undo completed work after an interruption.
+- Imported profiles skip six retired methods and list what was skipped. History from earlier versions remains available. The CLI asks for `--confirm-item` for each operation that needs separate approval.
+- Telemetry leaves Defender sample submission alone. Recall, resetting folder views and removing old component versions have separate controls. Availability depends on the Windows build, edition and hardware.
+- WinGet and Microsoft Store packages use their own sources. AppX results distinguish installed packages from provisioning. Extension updates keep the previous version while moving its data.
+- DNS changes cover both address families and restore earlier adapters if a later one fails. The benchmark shows failed queries and counts each one as a timeout when ranking providers. Windows Update modes leave the separate device metadata policy alone.
+- ISO Studio checks the source edition again before a build, keeps the previous output until the replacement is ready and prepares large files before erasing a USB drive. Hardware checks and automatic encryption have separate Custom options.
+- ISO downloads say whether WindowCraft checked a SHA-256 hash. Recipe and component exports use `.json` and `.txt` and refuse to overwrite the selected image or build files.
+- First sign-in applies the selected dark theme and waits for bundled applications before cleaning up their files. MSI removal reports cleanup errors.
+
 ## 2.2.2 - 2026-12-19
 
 WindowCraft opens without the logo animation. The switch is gone from Settings. The first-start questions and page tips are still available.

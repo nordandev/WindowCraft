@@ -188,6 +188,15 @@ pub(super) fn dns_view(app: &App, p: Palette) -> El<'_> {
             })
             .collect::<Vec<_>>()
             .join("   ");
+        let failures: u32 = result.measurements.iter().map(|m| m.failures).sum();
+        let score = result.score_with_timeouts(DNS_ROUNDS)
+            .map_or_else(|| t(app.language, Msg::DnsNoAnswer).to_owned(), |score| format!("{score:>7.1} ms"));
+        let mut summary = row![body(result.id.as_str(), p.ink).width(Length::Fill)]
+            .align_y(Alignment::Center)
+            .spacing(12);
+        if failures > 0 {
+            summary = summary.push(caption(format_1(t(app.language, Msg::DnsQueryFailures), &failures.to_string()), p.amber));
+        }
         let track = container(
             container(space().height(3).width(Length::FillPortion((fraction * 1000.0) as u16 + 1)))
                 .style(move |_| container::background(p.accent)),
@@ -195,11 +204,8 @@ pub(super) fn dns_view(app: &App, p: Palette) -> El<'_> {
         rows.push(
             container(
                 column![
-                    row![
-                        body(result.id.as_str(), p.ink).width(Length::Fill),
-                        mono(result.score().map_or_else(|| t(app.language, Msg::DnsNoAnswer).to_owned(), |score| format!("{score:>7.1} ms")), p.ink)
-                    ],
-                    track.width(Length::Fixed(fraction * 520.0)),
+                    summary.push(mono(score, p.ink)),
+                    track.width(Length::Fixed(fraction * DNS_BAR_PIXELS as f32)),
                     mono(figures, p.ink_tertiary),
                 ]
                 .spacing(4),

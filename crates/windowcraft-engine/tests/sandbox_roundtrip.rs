@@ -61,7 +61,7 @@ fn full_lifecycle_apply_detect_snapshot_drift_rollback() {
 
     // A pre-existing value must come back exactly, not a catalog default.
     let policy = RegPath::parse(SYSTEM_POLICY).unwrap();
-    scope.write(&policy, "EnableActivityFeed", &RegValue::DWord(7)).unwrap();
+    scope.write(&policy, "UploadUserActivities", &RegValue::DWord(7)).unwrap();
 
     assert_eq!(rig.engine.detect(&activity).unwrap(), Detection::NotApplied);
 
@@ -72,14 +72,14 @@ fn full_lifecycle_apply_detect_snapshot_drift_rollback() {
 
     // Detect
     assert_eq!(rig.engine.detect(&activity).unwrap(), Detection::Applied);
-    assert_eq!(dword(&rig, SYSTEM_POLICY, "EnableActivityFeed"), Some(RegValue::DWord(1)));
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "UploadUserActivities"), Some(RegValue::DWord(0)));
 
     // Snapshot holds the true pre-change values
     let records = rig.engine.store.changes(report.session).unwrap();
-    assert_eq!(records.len(), 3);
+    assert_eq!(records.len(), 2);
     assert!(records.iter().any(|record| matches!(
         &record.change,
-        Change::Registry { name, before: Some(RegValue::DWord(7)), .. } if name == "EnableActivityFeed"
+        Change::Registry { name, before: Some(RegValue::DWord(7)), .. } if name == "UploadUserActivities"
     )));
     assert_eq!(rig.engine.store.session(report.session).unwrap().unwrap().state, SessionState::Committed);
 
@@ -93,7 +93,7 @@ fn full_lifecycle_apply_detect_snapshot_drift_rollback() {
     assert_eq!(drifted[0].tweak_id, "activity");
     assert_eq!(drifted[0].entries[0].1, "0");
     assert_eq!(drifted[0].entries[0].2, "1");
-    assert_eq!(rig.engine.detect(&activity).unwrap(), Detection::Partial { matched: 2, total: 3 });
+    assert_eq!(rig.engine.detect(&activity).unwrap(), Detection::Partial { matched: 1, total: 2 });
 
     // Repair keeps the original undo point
     assert_eq!(rig.engine.repair_drift().unwrap(), 1);
@@ -101,9 +101,9 @@ fn full_lifecycle_apply_detect_snapshot_drift_rollback() {
 
     // Rollback restores the pre-existing value, and removes values that were absent
     rig.engine.rollback_session(report.session).unwrap();
-    assert_eq!(dword(&rig, SYSTEM_POLICY, "EnableActivityFeed"), Some(RegValue::DWord(7)));
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "UploadUserActivities"), Some(RegValue::DWord(7)));
     assert_eq!(dword(&rig, SYSTEM_POLICY, "PublishUserActivities"), None);
-    assert_eq!(dword(&rig, SYSTEM_POLICY, "UploadUserActivities"), None);
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "EnableActivityFeed"), None);
     assert_eq!(rig.engine.detect(&activity).unwrap(), Detection::NotApplied);
     assert_eq!(rig.engine.store.session(report.session).unwrap().unwrap().state, SessionState::RolledBack);
     assert!(rig.engine.store.applied().unwrap().is_empty());
@@ -116,17 +116,18 @@ fn applying_twice_keeps_the_true_original_for_undo() {
     let activity = tweak(&rig, "activity").clone();
     let cancel = CancelToken::new();
     let policy = RegPath::parse(SYSTEM_POLICY).unwrap();
-    scope.write(&policy, "EnableActivityFeed", &RegValue::DWord(7)).unwrap();
+    scope.write(&policy, "UploadUserActivities", &RegValue::DWord(7)).unwrap();
 
     let first = rig.engine.run("First", &[(&activity, TweakAction::Apply)], &cancel, |_, _| {}).unwrap();
     let second = rig.engine.run("Second", &[(&activity, TweakAction::Apply)], &cancel, |_, _| {}).unwrap();
     assert_ne!(first.session, second.session);
 
     let rows = rig.engine.inspect(&activity, &TweakAction::Apply).unwrap();
-    assert_eq!(rows[0].undo, "7", "the inspector must show the true original");
+    let upload = rows.iter().find(|row| row.target.ends_with("UploadUserActivities")).unwrap();
+    assert_eq!(upload.undo, "7", "the inspector must show the true original");
 
     rig.engine.undo_tweak(&activity).unwrap();
-    assert_eq!(dword(&rig, SYSTEM_POLICY, "EnableActivityFeed"), Some(RegValue::DWord(7)));
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "UploadUserActivities"), Some(RegValue::DWord(7)));
     assert_eq!(dword(&rig, SYSTEM_POLICY, "PublishUserActivities"), None);
     assert!(rig.engine.store.applied_state("activity").unwrap().is_none());
 }
@@ -140,12 +141,12 @@ fn rolling_back_only_a_reapply_keeps_the_tweak_tracked() {
     let second = rig.engine.run("Second", &[(&activity, TweakAction::Apply)], &cancel, |_, _| {}).unwrap();
 
     rig.engine.rollback_session(second.session).unwrap();
-    assert_eq!(dword(&rig, SYSTEM_POLICY, "EnableActivityFeed"), Some(RegValue::DWord(1)), "still applied");
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "UploadUserActivities"), Some(RegValue::DWord(0)), "still applied");
     let state = rig.engine.store.applied_state("activity").unwrap().unwrap();
     assert_eq!(state.session, first.session);
 
     rig.engine.rollback_session(first.session).unwrap();
-    assert_eq!(dword(&rig, SYSTEM_POLICY, "EnableActivityFeed"), None);
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "UploadUserActivities"), None);
     assert!(rig.engine.store.applied_state("activity").unwrap().is_none());
 }
 
@@ -155,7 +156,7 @@ fn an_interrupted_session_can_still_be_rolled_back() {
     let scope = &rig.sandbox.scope;
     let activity = tweak(&rig, "activity").clone();
     let policy = RegPath::parse(SYSTEM_POLICY).unwrap();
-    scope.write(&policy, "EnableActivityFeed", &RegValue::DWord(7)).unwrap();
+    scope.write(&policy, "UploadUserActivities", &RegValue::DWord(7)).unwrap();
 
     // A crash leaves the session open with its writes already on disk.
     let session = rig.engine.store.begin_session("Crashed").unwrap();
@@ -163,24 +164,26 @@ fn an_interrupted_session_can_still_be_rolled_back() {
     assert_eq!(rig.engine.store.session(session).unwrap().unwrap().state, SessionState::Open);
 
     rig.engine.rollback_session(session).unwrap();
-    assert_eq!(dword(&rig, SYSTEM_POLICY, "EnableActivityFeed"), Some(RegValue::DWord(7)));
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "UploadUserActivities"), Some(RegValue::DWord(7)));
 }
 
 #[test]
 fn a_rollback_names_what_it_cannot_restore() {
     let rig = rig("irreversiblenames");
-    let ai = tweak(&rig, "windows-ai").clone();
-    rig.services.force("WSAIFabricSvc", StartupType::Manual);
+    let ai = tweak(&rig, "reset-component-base").clone();
     let report = rig.engine.run("AI", &[(&ai, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     assert_eq!(rig.engine.irreversible_in_session(report.session).unwrap(), std::slice::from_ref(&ai.name));
 }
 
 #[test]
-fn protected_coreai_reports_partial_application_and_keeps_policy_undo() {
+fn protected_package_reports_partial_application_and_keeps_policy_undo() {
     let rig = rig("protected-coreai");
-    let ai = tweak(&rig, "windows-ai");
+    let mut ai = tweak(&rig, "windows-ai").clone();
     let package = "MicrosoftWindows.Client.CoreAI";
+    assert!(ai.apply.is_empty());
+    ai.apply.push(NativeOp::RemoveAppx { pattern: package.to_owned() });
+    let ai = &ai;
     rig.native.installed_appx.lock().unwrap().push(package.to_owned());
     let report = rig.engine.run("AI", &[(ai, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
     assert!(report.applied.is_empty());
@@ -202,7 +205,9 @@ fn widget_reinstall_does_not_count_as_a_full_rollback() {
     assert!(report.failed.is_empty());
     rig.engine.rollback_session(report.session).unwrap();
     assert_eq!(rig.engine.store.session(report.session).unwrap().unwrap().state, SessionState::PartlyRolledBack);
-    assert!(rig.native.ran.lock().unwrap().contains(&widget.undo[0]));
+    rig.engine.rollback_session(report.session).unwrap();
+    assert_eq!(rig.native.ran.lock().unwrap().iter().filter(|op| **op == widget.undo[0]).count(), 1);
+    assert_eq!(session_state(&rig, report.session), SessionState::PartlyRolledBack);
 }
 
 #[test]
@@ -262,6 +267,11 @@ fn every_catalog_tweak_applies_and_rolls_back_in_the_sandbox() {
             _ => TweakAction::Apply,
         };
         let report = rig.engine.run(&tweak.name, &[(&tweak, action)], &cancel, |_, _| {}).unwrap();
+        if tweak.is_retired() {
+            assert_eq!(report.failed.len(), 1);
+            assert!(rig.engine.store.changes(report.session).unwrap().is_empty());
+            continue;
+        }
         assert!(report.failed.is_empty(), "{}: {:?}", tweak.id, report.failed);
         let detection = rig.engine.detect(&tweak).unwrap();
         if tweak.is_detectable() {
@@ -290,11 +300,13 @@ fn single_key_rollback_leaves_the_rest_applied() {
     let report =
         rig.engine.run("One", &[(&activity, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
     let records = rig.engine.store.changes(report.session).unwrap();
-    rig.engine.rollback_change(report.session, records[1].index).unwrap();
+    rig.engine.rollback_change(report.session, records[0].index).unwrap();
+    assert!(rig.engine.detect_drift().unwrap().is_empty());
+    assert_eq!(rig.engine.repair_drift().unwrap(), 0);
 
-    assert_eq!(dword(&rig, SYSTEM_POLICY, "EnableActivityFeed"), Some(RegValue::DWord(1)));
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "UploadUserActivities"), Some(RegValue::DWord(0)));
     assert_eq!(dword(&rig, SYSTEM_POLICY, "PublishUserActivities"), None);
-    assert!(rig.engine.store.changes(report.session).unwrap()[1].rolled_back);
+    assert!(rig.engine.store.changes(report.session).unwrap()[0].rolled_back);
     assert!(rig.engine.rollback_change(report.session, 999).is_err());
 }
 
@@ -348,7 +360,7 @@ fn folder_discovery_rollback_brings_back_the_folder_type_it_replaced() {
     let discovery = tweak(&rig, "disable-explorer-auto-discovery").clone();
     let report = rig.engine.run("discovery", &[(&discovery, TweakAction::Apply)], &cancel, |_, _| {}).unwrap();
     assert_eq!(report.applied, ["disable-explorer-auto-discovery"]);
-    assert_eq!(rig.sandbox.scope.read(&saved_view, "Mode").unwrap(), None, "prepare clears saved views");
+    assert_eq!(rig.sandbox.scope.read(&saved_view, "Mode").unwrap(), Some(RegValue::DWord(4)), "saved views must survive");
     assert_eq!(
         rig.sandbox.scope.read(&all_folders, "FolderType").unwrap(),
         Some(RegValue::String("NotSpecified".to_owned()))
@@ -364,13 +376,24 @@ fn undo_deletes_a_tree_only_when_the_tweak_created_what_is_in_it() {
     let clsid = RegPath::parse(r"HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}").unwrap();
     let server = RegPath::parse(r"HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32").unwrap();
 
-    // Nothing there before: undo removes the whole key, as the catalog asks.
+    // Both keys belonged to this change.
     let new = rig("undo-tree-new");
     let menu = tweak(&new, "right-click-menu").clone();
     let report = new.engine.run("menu", &[(&menu, TweakAction::Apply)], &cancel, |_, _| {}).unwrap();
     assert!(new.sandbox.scope.read(&server, "").unwrap().is_some());
     new.engine.rollback_session(report.session).unwrap();
     assert!(new.sandbox.scope.open(&clsid).unwrap().is_none());
+
+    let sibling = RegPath::parse(&format!(r"{}\Other", clsid.display())).unwrap();
+    let foreign = rig("undo-tree-siblings");
+    foreign.sandbox.scope.open_for_write(&clsid).unwrap();
+    let report = foreign.engine.run("menu", &[(&menu, TweakAction::Apply)], &cancel, |_, _| {}).unwrap();
+    foreign.sandbox.scope.write(&sibling, "unrelated", &RegValue::DWord(42)).unwrap();
+    foreign.sandbox.scope.write(&server, "ThreadingModel", &RegValue::String("Both".into())).unwrap();
+    foreign.engine.rollback_session(report.session).unwrap();
+    assert_eq!(foreign.sandbox.scope.read(&server, "").unwrap(), None);
+    assert_eq!(foreign.sandbox.scope.read(&server, "ThreadingModel").unwrap(), Some(RegValue::String("Both".into())));
+    assert_eq!(foreign.sandbox.scope.read(&sibling, "unrelated").unwrap(), Some(RegValue::DWord(42)));
 
     // A value set before the tweak comes back and stays.
     let kept = rig("undo-tree-kept");
@@ -395,17 +418,17 @@ fn toggles_switch_both_ways_with_catalog_values() {
     rig.engine.apply_tweak(session, &toggle, &TweakAction::Set(false), &cancel).unwrap();
     assert_eq!(dword(&rig, path, "HideFileExt"), Some(RegValue::DWord(1)));
     assert_eq!(rig.engine.detect(&toggle).unwrap(), Detection::NotApplied);
-    assert!(rig.engine.store.applied_state("show-ext").unwrap().is_none());
+    assert!(rig.engine.store.applied_state("show-ext").unwrap().is_some());
 
     let ran = rig.native.ran.lock().unwrap();
     assert_eq!(ran.iter().filter(|op| **op == NativeOp::RestartExplorer).count(), 2);
 }
 
 #[test]
-fn turning_a_toggle_off_clears_its_applied_status() {
+fn turning_a_toggle_off_tracks_the_off_preference() {
     let rig = rig("toggle-off");
     let cancel = CancelToken::new();
-    for toggle in rig.engine.catalog.tweaks.iter().filter(|t| t.kind == TweakKind::Toggle) {
+    for toggle in rig.engine.catalog.tweaks.iter().filter(|t| t.kind == TweakKind::Toggle && !t.is_retired()) {
         let session = rig.engine.store.begin_session(&toggle.id).unwrap();
         rig.engine.apply_tweak(session, toggle, &TweakAction::Set(true), &cancel).unwrap();
         assert_eq!(rig.engine.detect(toggle).unwrap(), Detection::Applied, "{}", toggle.id);
@@ -416,14 +439,17 @@ fn turning_a_toggle_off_clears_its_applied_status() {
 }
 
 #[test]
-fn outlook_defaults_and_mixed_settings_still_show_up() {
+fn outlook_visibility_leaves_the_current_client_and_migration_alone() {
     let rig = rig("outlook-defaults");
     let outlook = tweak(&rig, "new-outlook");
     assert_eq!(rig.engine.detect(outlook).unwrap(), Detection::Applied);
 
     let path = RegPath::parse(r"HKCU\SOFTWARE\Microsoft\Office\16.0\Outlook\Preferences").unwrap();
     rig.sandbox.scope.write(&path, "UseNewOutlook", &RegValue::DWord(0)).unwrap();
-    assert_eq!(rig.engine.detect(outlook).unwrap(), Detection::Partial { matched: 3, total: 4 });
+    assert_eq!(rig.engine.detect(outlook).unwrap(), Detection::Applied);
+    rig.engine.run("Hide", &[(outlook, TweakAction::Set(false))], &CancelToken::new(), |_, _| {}).unwrap();
+    assert_eq!(rig.engine.detect(outlook).unwrap(), Detection::NotApplied);
+    assert_eq!(rig.sandbox.scope.read(&path, "UseNewOutlook").unwrap(), Some(RegValue::DWord(0)));
 }
 
 #[test]
@@ -461,10 +487,12 @@ fn ram_token_and_binary_values_are_written_correctly() {
         Some(RegValue::DWord(16 * 1024 * 1024))
     );
 
+    let desktop = RegPath::parse(r"HKCU\Control Panel\Desktop").unwrap();
+    rig.sandbox.scope.write(&desktop, "UserPreferencesMask", &RegValue::Binary(vec![1, 2, 127, 3])).unwrap();
     rig.engine.apply_tweak(session, tweak(&rig, "display"), &TweakAction::Apply, &cancel).unwrap();
     assert_eq!(
         dword(&rig, r"HKCU\Control Panel\Desktop", "UserPreferencesMask"),
-        Some(RegValue::Binary(vec![144, 18, 3, 128, 16, 0, 0, 0]))
+        Some(RegValue::Binary(vec![1, 2, 127, 3]))
     );
 }
 
@@ -507,7 +535,7 @@ fn cancellation_stops_between_tweaks_and_keeps_a_valid_session() {
     let report = rig.engine.run("Cancelled", &[(&activity, TweakAction::Apply)], &cancel, |_, _| {}).unwrap();
     assert!(report.cancelled);
     assert!(report.applied.is_empty());
-    assert_eq!(dword(&rig, SYSTEM_POLICY, "EnableActivityFeed"), None);
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "UploadUserActivities"), None);
 }
 
 #[test]
@@ -526,20 +554,18 @@ fn protected_service_in_custom_config_writes_nothing() {
         rig.engine.run("Bad", &[(&malicious, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
     assert_eq!(report.failed.len(), 1);
     assert!(report.failed[0].1.contains("protected"));
-    assert_eq!(dword(&rig, SYSTEM_POLICY, "EnableActivityFeed"), None, "no partial apply");
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "UploadUserActivities"), None, "no partial apply");
     assert_eq!(rig.services.startup("WinDefend"), Some(StartupType::Automatic));
 }
 
 #[test]
-fn undo_without_snapshot_falls_back_to_catalog_values() {
+fn undo_without_snapshot_preserves_existing_values() {
     let rig = rig("undofallback");
-    let scope = &rig.sandbox.scope;
-    let policy = RegPath::parse(SYSTEM_POLICY).unwrap();
-    for name in ["EnableActivityFeed", "PublishUserActivities", "UploadUserActivities"] {
-        scope.write(&policy, name, &RegValue::DWord(1)).unwrap();
-    }
-    rig.engine.undo_tweak(tweak(&rig, "activity")).unwrap();
-    assert_eq!(dword(&rig, SYSTEM_POLICY, "EnableActivityFeed"), None);
+    let path = RegPath::parse(SYSTEM_POLICY).unwrap();
+    rig.sandbox.scope.write(&path, "PublishUserActivities", &RegValue::DWord(7)).unwrap();
+    assert!(rig.engine.undo_tweak(tweak(&rig, "activity")).is_err());
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "PublishUserActivities"), Some(RegValue::DWord(7)));
+    assert!(rig.engine.store.sessions().unwrap().is_empty());
 }
 
 #[test]
@@ -614,7 +640,7 @@ fn preset_runs_end_to_end() {
 #[test]
 fn profile_with_winutil_ids_resolves_for_execution() {
     let rig = rig("profile");
-    let catalog = rig.engine.catalog.clone();
+    let catalog = rig.engine.catalog;
     let resolved = import_any(r#"{"WPFTweaks":["WPFTweaksActivity","WPFToggleDarkMode"]}"#, &catalog).unwrap();
     let profile: Profile = resolved.profile;
     assert_eq!(profile.tweaks, ["activity"]);
@@ -759,8 +785,9 @@ fn a_feature_set_that_failed_halfway_rolls_back_what_it_enabled() {
     assert!(!enabled.is_empty() && !enabled.contains(&broken));
 
     rig.engine.rollback_session(session).unwrap();
-    assert_eq!(session_state(&rig, session), SessionState::RolledBack);
+    assert_eq!(session_state(&rig, session), SessionState::PartlyRolledBack);
     let disabled = rig.native.disabled_features.lock().unwrap().clone();
+    assert!(!disabled.contains(&broken));
     for name in &enabled {
         assert!(disabled.contains(name), "{name} stayed on after the rollback");
     }
@@ -795,14 +822,12 @@ fn rolling_back_leaves_features_that_were_already_on() {
 }
 
 #[test]
-fn rolling_back_with_failed_feature_query_disables_nothing() {
+fn a_failed_feature_query_prevents_enablement() {
     let rig = rig("featurequeryfail");
     rig.native.feature_query_fails.store(true, std::sync::atomic::Ordering::Relaxed);
     let feature = rig.engine.catalog.feature("wsl").unwrap().clone();
-    let session = rig.engine.apply_feature(&feature, None, &CancelToken::new()).unwrap();
-
-    rig.engine.rollback_session(session).unwrap();
-    assert_eq!(session_state(&rig, session), SessionState::RolledBack);
+    assert!(rig.engine.apply_feature(&feature, None, &CancelToken::new()).is_err());
+    assert!(rig.native.features.lock().unwrap().is_empty());
     assert!(rig.native.disabled_features.lock().unwrap().is_empty());
 }
 
@@ -852,6 +877,7 @@ fn audited_tweak_fixes_write_correct_registry_types_and_paths() {
     // sticky-keys: Flags must be REG_SZ (String), not REG_DWORD
     let sticky = tweak(&rig, "sticky-keys").clone();
     let sticky_path = r"HKCU\Control Panel\Accessibility\StickyKeys";
+    rig.sandbox.scope.write(&RegPath::parse(sticky_path).unwrap(), "Flags", &RegValue::String("62".into())).unwrap();
     rig.engine.apply_tweak(session, &sticky, &TweakAction::Set(false), &cancel).unwrap();
     assert_eq!(dword(&rig, sticky_path, "Flags"), Some(RegValue::String("58".to_owned())));
 
@@ -861,20 +887,13 @@ fn audited_tweak_fixes_write_correct_registry_types_and_paths() {
     rig.engine.apply_tweak(session, &hidden, &TweakAction::Set(false), &cancel).unwrap();
     assert_eq!(dword(&rig, adv_path, "Hidden"), Some(RegValue::DWord(2)));
 
-    // standby-fix: HKLM power policy for both AC and DC
-    let standby = tweak(&rig, "standby-fix").clone();
-    let power_pol = r"HKLM\SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9";
-    rig.engine.apply_tweak(session, &standby, &TweakAction::Set(false), &cancel).unwrap();
-    assert_eq!(dword(&rig, power_pol, "ACSettingIndex"), Some(RegValue::DWord(0)));
-    assert_eq!(dword(&rig, power_pol, "DCSettingIndex"), Some(RegValue::DWord(0)));
+    let retired = tweak(&rig, "standby-fix");
+    assert!(rig.engine.apply_tweak(session, retired, &TweakAction::Set(false), &cancel).is_err());
 
-    // bing-search: off sets DisableSearchBoxSuggestions = 1 under HKCU Explorer policy
-    let bing = tweak(&rig, "bing-search").clone();
-    let bing_pol = r"HKCU\Software\Policies\Microsoft\Windows\Explorer";
-    rig.engine.apply_tweak(session, &bing, &TweakAction::Set(false), &cancel).unwrap();
-    assert_eq!(dword(&rig, bing_pol, "DisableSearchBoxSuggestions"), Some(RegValue::DWord(1)));
-    rig.engine.apply_tweak(session, &bing, &TweakAction::Set(true), &cancel).unwrap();
-    assert_eq!(dword(&rig, bing_pol, "DisableSearchBoxSuggestions"), None);
+    let bing = tweak(&rig, "bing-search");
+    let policy = r"HKCU\Software\Policies\Microsoft\Windows\Explorer";
+    rig.engine.apply_tweak(session, bing, &TweakAction::Set(false), &cancel).unwrap();
+    assert_eq!(dword(&rig, policy, "DisableSearchBoxSuggestions"), None);
 
     // sudo-mode: segmented 0..3 modes
     let sudo = tweak(&rig, "sudo-mode").clone();
@@ -885,4 +904,171 @@ fn audited_tweak_fixes_write_correct_registry_types_and_paths() {
         Some(RegValue::DWord(3))
     );
     assert_eq!(rig.engine.current_option(&sudo).unwrap().as_deref(), Some("Inline"));
+}
+
+#[test]
+fn failed_restore_point_blocks_all_changes_even_when_selected_last() {
+    let rig = rig("restore-failure");
+    let restore = tweak(&rig, "restore-point");
+    let activity = tweak(&rig, "activity");
+    *rig.native.fail_on.lock().unwrap() = Some(restore.apply[0].clone());
+    let mut started = Vec::new();
+    let report = rig.engine.run("Guard", &[(activity, TweakAction::Apply), (restore, TweakAction::Apply)],
+        &CancelToken::new(), |_, name| started.push(name.to_owned())).unwrap();
+    assert_eq!(started, std::slice::from_ref(&restore.name));
+    assert!(report.applied.is_empty());
+    assert_eq!(report.failed[0].0, "restore-point");
+    assert_eq!(session_state(&rig, report.session), SessionState::Failed);
+    assert!(rig.engine.store.changes(report.session).unwrap().iter().all(|r| r.owner == restore.id));
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "PublishUserActivities"), None);
+}
+
+#[test]
+fn failed_native_steps_never_schedule_an_unstarted_reinstall() {
+    let rig = rig("widget-partial");
+    let widget = tweak(&rig, "widget");
+    for (index, failing) in widget.apply.iter().enumerate() {
+        rig.native.ran.lock().unwrap().clear();
+        *rig.native.fail_on.lock().unwrap() = Some(failing.clone());
+        let report = rig.engine.run("Widgets", &[(widget, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(rig.engine.store.changes(report.session).unwrap().len(), index + 1);
+        let removed = widget.apply[..index].iter().any(|op| matches!(op, NativeOp::RemoveAppx { .. }));
+        rig.engine.rollback_session(report.session).unwrap();
+        rig.engine.rollback_session(report.session).unwrap();
+        let runs = rig.native.ran.lock().unwrap();
+        assert_eq!(runs.iter().filter(|op| **op == widget.undo[0]).count(), usize::from(removed));
+        assert_eq!(session_state(&rig, report.session), SessionState::PartlyRolledBack);
+    }
+}
+
+#[test]
+fn an_interrupted_reinstall_is_not_replayed_by_a_second_rollback() {
+    let rig = rig("widget-interrupted");
+    let widget = tweak(&rig, "widget");
+    let report = rig.engine.run("Widgets", &[(widget, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
+    *rig.native.fail_on.lock().unwrap() = Some(widget.undo[0].clone());
+    assert!(rig.engine.rollback_session(report.session).is_err());
+    *rig.native.fail_on.lock().unwrap() = None;
+    rig.engine.rollback_session(report.session).unwrap();
+    assert_eq!(session_state(&rig, report.session), SessionState::PartlyRolledBack);
+    assert!(!rig.native.ran.lock().unwrap().contains(&widget.undo[0]));
+}
+
+#[test]
+fn older_sessions_require_a_confirmed_native_change_and_keep_the_same_result() {
+    let rig = rig("legacy-undo");
+    let legacy = tweak(&rig, "show-ext");
+    for committed in [false, true] {
+        let session = rig.engine.store.begin_session("2.2.2").unwrap();
+        rig.engine.store.record(session, &legacy.id, &[Change::native(legacy.apply[0].describe())]).unwrap();
+        if committed {
+            rig.engine.store.finish_session(session, SessionState::Committed).unwrap();
+        }
+        let expected = if committed { SessionState::RolledBack } else { SessionState::PartlyRolledBack };
+        for _ in 0..2 {
+            rig.engine.rollback_session(session).unwrap();
+            assert_eq!(session_state(&rig, session), expected);
+            assert_eq!(rig.native.ran.lock().unwrap().len(), usize::from(committed));
+        }
+    }
+}
+
+#[test]
+fn drift_repair_restores_the_manual_value_without_moving_the_original_snapshot() {
+    let rig = rig("repair-undo");
+    let activity = tweak(&rig, "activity");
+    let report = rig.engine.run("Activity", &[(activity, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
+    let path = RegPath::parse(SYSTEM_POLICY).unwrap();
+    rig.sandbox.scope.write(&path, "PublishUserActivities", &RegValue::DWord(42)).unwrap();
+    assert_eq!(rig.engine.repair_drift().unwrap(), 1);
+    let repair = rig.engine.store.sessions().unwrap()[0].id;
+    assert_ne!(repair, report.session);
+    assert_eq!(rig.engine.store.changes(repair).unwrap().len(), 1);
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "PublishUserActivities"), Some(RegValue::DWord(0)));
+    rig.engine.rollback_session(repair).unwrap();
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "PublishUserActivities"), Some(RegValue::DWord(42)));
+    assert_eq!(rig.engine.store.applied_state("activity").unwrap().unwrap().session, report.session);
+    rig.engine.undo_tweak(activity).unwrap();
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "PublishUserActivities"), None);
+}
+
+#[test]
+fn refused_service_repair_restores_the_registry_and_closes_the_failed_session() {
+    let rig = rig("repair-failed");
+    let location = tweak(&rig, "location");
+    let entry = &location.registry[0];
+    let path = RegPath::parse(&entry.path).unwrap();
+    rig.services.force("lfsvc", StartupType::Automatic);
+    rig.engine.run("Location", &[(location, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
+    let inspect = rig.engine.inspect(location, &TweakAction::Apply).unwrap();
+    assert_eq!(inspect.iter().find(|r| r.target == "Service lfsvc").unwrap().undo, StartupType::Automatic.label());
+    let manual = RegValue::String("Allow".into());
+    rig.sandbox.scope.write(&path, &entry.name, &manual).unwrap();
+    rig.services.force("lfsvc", StartupType::Manual);
+    rig.services.pin("lfsvc");
+    assert!(rig.engine.repair_drift().is_err());
+    let latest = rig.engine.store.sessions().unwrap()[0].clone();
+    assert_eq!(latest.state, SessionState::Failed);
+    assert_eq!(rig.sandbox.scope.read(&path, &entry.name).unwrap(), Some(manual));
+    assert_eq!(rig.services.startup("lfsvc"), Some(StartupType::Manual));
+    assert_eq!(rig.engine.detect_drift().unwrap()[0].entries.len(), 2);
+}
+
+#[test]
+fn old_paint_and_retired_targets_survive_in_history_but_cannot_be_repaired() {
+    use windowcraft_engine::snapshot::AppliedState;
+    let rig = rig("obsolete-targets");
+    let path = r"HKLM\SOFTWARE\Policies\Microsoft\Paint";
+    for id in ["windows-ai", "s3-sleep", "removed-id"] {
+        let session = rig.engine.store.begin_session("2.2.2").unwrap();
+        rig.engine.store.set_applied(&AppliedState {
+            tweak_id: id.into(), session, baseline_session: 0, applied_unix: 1, os_build: "22631".into(),
+            registry: vec![(path.into(), "DisableCocreator".into(), Some(RegValue::DWord(1)))],
+            services: Vec::new(),
+        }).unwrap();
+    }
+    assert!(rig.engine.detect_drift().unwrap().is_empty());
+    assert_eq!(rig.engine.repair_drift().unwrap(), 0);
+    assert_eq!(rig.engine.store.applied().unwrap().len(), 3);
+    assert_eq!(dword(&rig, path, "DisableCocreator"), None);
+}
+
+#[test]
+fn reapply_then_rollback_keeps_the_previous_off_target() {
+    let rig = rig("off-target");
+    let toggle = tweak(&rig, "show-ext");
+    let run = |on| rig.engine.run("Visibility", &[(toggle, TweakAction::Set(on))], &CancelToken::new(), |_, _| {}).unwrap();
+    let initial = run(false);
+    let prior = rig.engine.store.applied_state(&toggle.id).unwrap().unwrap();
+    let latest = run(true);
+    rig.engine.rollback_session(latest.session).unwrap();
+    assert_eq!(rig.engine.store.applied_state(&toggle.id).unwrap().unwrap(), prior);
+    assert_eq!(rig.engine.detect(toggle).unwrap(), Detection::NotApplied);
+    assert!(rig.engine.detect_drift().unwrap().is_empty());
+    rig.engine.rollback_session(initial.session).unwrap();
+    assert!(rig.engine.irreversible_in_session(initial.session).unwrap().is_empty());
+    assert!(rig.engine.store.applied_state(&toggle.id).unwrap().is_none());
+}
+
+#[test]
+fn rollback_preserves_later_changes_in_shared_registry_values() {
+    let rig = rig("later-bits");
+    let key = |n: u32| RegValue::String(n.to_string());
+    for (id, on, before, modified, expected) in [
+        ("num-lock", true, key(0x80000000), key(0x80000007), key(0x80000005)),
+        ("ipv46", true, RegValue::DWord(1), RegValue::DWord(0x31), RegValue::DWord(0x11)),
+        ("hide-settings-home", false, RegValue::String("hide:usb".into()),
+            RegValue::String("hide:usb;home;network".into()), RegValue::String("hide:usb;network".into())),
+    ] {
+        let t = tweak(&rig, id);
+        let entry = &t.registry[0];
+        let path = RegPath::parse(&entry.path).unwrap();
+        rig.sandbox.scope.write(&path, &entry.name, &before).unwrap();
+        let report = rig.engine.run("Shared", &[(t, TweakAction::Set(on))], &CancelToken::new(), |_, _| {}).unwrap();
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        rig.sandbox.scope.write(&path, &entry.name, &modified).unwrap();
+        rig.engine.rollback_session(report.session).unwrap();
+        assert_eq!(rig.sandbox.scope.read(&path, &entry.name).unwrap(), Some(expected), "{id}");
+    }
 }

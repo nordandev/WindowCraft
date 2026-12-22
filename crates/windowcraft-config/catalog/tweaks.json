@@ -1,18 +1,11 @@
 [
   {
     "id": "activity",
-    "name": "Turn off activity history",
-    "description": "Stops Windows from recording and uploading user activity history while keeping the activity feed active for clipboard history.",
+    "name": "Stop Windows from sharing activity history",
+    "description": "Prevents Windows from publishing and uploading user activities. Keeps the current activity feed policy.",
     "group": "essential",
     "kind": "check",
     "registry": [
-      {
-        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System",
-        "name": "EnableActivityFeed",
-        "kind": "DWord",
-        "value": "1",
-        "original": "<RemoveEntry>"
-      },
       {
         "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System",
         "name": "PublishUserActivities",
@@ -32,17 +25,10 @@
   {
     "id": "hiber",
     "name": "Turn off hibernation",
-    "description": "Disables system hibernation, deletes the hiberfil.sys file to free disk space, and hides the hibernate power menu option.",
+    "description": "Turns off hibernation and removes hiberfil.sys. Fast Startup and hybrid sleep also need this file.",
     "group": "essential",
     "kind": "check",
     "registry": [
-      {
-        "path": "HKLM\\System\\CurrentControlSet\\Control\\Session Manager\\Power",
-        "name": "HibernateEnabled",
-        "kind": "DWord",
-        "value": "0",
-        "original": "1"
-      },
       {
         "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FlyoutMenuSettings",
         "name": "ShowHibernateOption",
@@ -67,13 +53,17 @@
   {
     "id": "widget",
     "name": "Remove Widgets",
-    "description": "Stops Widget processes, uninstalls the Widgets runtime and Windows Web Experience packages, and restarts File Explorer.",
+    "description": "Stops Widgets and WidgetService, removes the Widgets runtime and Windows Web Experience Pack, then restarts File Explorer.",
     "group": "essential",
     "kind": "check",
     "apply": [
       {
         "op": "kill_processes",
-        "pattern": "*Widget*"
+        "pattern": "Widgets"
+      },
+      {
+        "op": "kill_processes",
+        "pattern": "WidgetService"
       },
       {
         "op": "remove_appx",
@@ -92,7 +82,8 @@
         "op": "winget_install",
         "id": "9MSSGKG348SP"
       }
-    ]
+    ],
+    "notice": "Local widget data may be lost. Reinstallation uses Microsoft Store."
   },
   {
     "id": "disable-store-search",
@@ -119,8 +110,8 @@
   },
   {
     "id": "location",
-    "name": "Turn off location tracking",
-    "description": "Denies location access, turns off sensor permissions and automatic map updates, and disables the Geolocation service.",
+    "name": "Turn off location access",
+    "description": "Denies location access and disables the Geolocation Service. Windows may stop setting the time zone automatically.",
     "group": "essential",
     "kind": "check",
     "registry": [
@@ -134,13 +125,6 @@
       {
         "path": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Sensor\\Overrides\\{BFA794E4-F964-4FDB-90F6-51056BFE4B44}",
         "name": "SensorPermissionState",
-        "kind": "DWord",
-        "value": "0",
-        "original": "1"
-      },
-      {
-        "path": "HKLM\\SYSTEM\\Maps",
-        "name": "AutoUpdateEnabled",
         "kind": "DWord",
         "value": "0",
         "original": "1"
@@ -158,7 +142,7 @@
   {
     "id": "services",
     "name": "Set background services to manual or disabled",
-    "description": "Sets MapsBroker to manual start and disables the optional CscService, RemoteRegistry, and RetailDemo services without affecting Mobile Hotspot or Store storage.",
+    "description": "Sets MapsBroker to manual startup and disables CscService, RemoteRegistry and RetailDemo when present.",
     "group": "essential",
     "kind": "check",
     "services": [
@@ -172,7 +156,7 @@
         "name": "MapsBroker",
         "startup": "Manual",
         "original": "Automatic",
-        "optional": false
+        "optional": true
       },
       {
         "name": "RemoteRegistry",
@@ -186,12 +170,13 @@
         "original": "Manual",
         "optional": true
       }
-    ]
+    ],
+    "notice": "Disabling CscService stops Offline Files from syncing network folders."
   },
   {
     "id": "svc-host-splitting",
-    "name": "Turn off svchost.exe process splitting",
-    "description": "Sets the service host split threshold to total installed memory so Windows groups services into fewer svchost.exe processes after a restart.",
+    "name": "Group compatible Windows services",
+    "description": "Sets the svchost.exe grouping threshold to installed RAM. Some services still run separately.",
     "group": "advanced",
     "kind": "check",
     "registry": [
@@ -203,7 +188,7 @@
         "original": "3670016"
       }
     ],
-    "notice": "Restart Windows after changing this setting. On PCs with 16 GB RAM or more, memory savings are minimal and service isolation is reduced."
+    "notice": "Restart Windows to apply. Services in the same process have less isolation."
   },
   {
     "id": "brave-debloat",
@@ -284,13 +269,6 @@
       },
       {
         "path": "HKLM\\SOFTWARE\\Policies\\BraveSoftware\\Brave",
-        "name": "SafeBrowsingExtendedReportingEnabled",
-        "kind": "DWord",
-        "value": "0",
-        "original": "<RemoveEntry>"
-      },
-      {
-        "path": "HKLM\\SOFTWARE\\Policies\\BraveSoftware\\Brave",
         "name": "MetricsReportingEnabled",
         "kind": "DWord",
         "value": "0",
@@ -323,8 +301,8 @@
   },
   {
     "id": "edge-debloat",
-    "name": "Turn off Microsoft Edge promotions, AI sidebar, and background launch",
-    "description": "Applies group policies in Microsoft Edge to disable diagnostic data, rewards, shopping tools, collections, Copilot sidebar, Startup Boost, background mode, and first-run prompts.",
+    "name": "Limit Edge promotions and background activity",
+    "description": "Sets Edge policies for recommendations, shopping, diagnostics, the sidebar, Startup Boost and background mode. Some policies depend on the Edge version and device management.",
     "group": "advanced",
     "kind": "check",
     "registry": [
@@ -340,13 +318,6 @@
         "name": "PersonalizationReportingEnabled",
         "kind": "DWord",
         "value": "0",
-        "original": "<RemoveEntry>"
-      },
-      {
-        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\ExtensionInstallBlocklist",
-        "name": "1",
-        "kind": "String",
-        "value": "ofefcgjbeghpigppfmkologfjadafddi",
         "original": "<RemoveEntry>"
       },
       {
@@ -386,13 +357,6 @@
       },
       {
         "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
-        "name": "EdgeCollectionsEnabled",
-        "kind": "DWord",
-        "value": "0",
-        "original": "<RemoveEntry>"
-      },
-      {
-        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
         "name": "EdgeShoppingAssistantEnabled",
         "kind": "DWord",
         "value": "0",
@@ -414,13 +378,6 @@
       },
       {
         "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
-        "name": "WebWidgetAllowed",
-        "kind": "DWord",
-        "value": "0",
-        "original": "<RemoveEntry>"
-      },
-      {
-        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
         "name": "DiagnosticData",
         "kind": "DWord",
         "value": "0",
@@ -429,13 +386,6 @@
       {
         "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
         "name": "EdgeAssetDeliveryServiceEnabled",
-        "kind": "DWord",
-        "value": "0",
-        "original": "<RemoveEntry>"
-      },
-      {
-        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
-        "name": "WalletDonationEnabled",
         "kind": "DWord",
         "value": "0",
         "original": "<RemoveEntry>"
@@ -467,13 +417,6 @@
         "kind": "DWord",
         "value": "0",
         "original": "<RemoveEntry>"
-      },
-      {
-        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
-        "name": "CopilotCDPPageContext",
-        "kind": "DWord",
-        "value": "0",
-        "original": "<RemoveEntry>"
       }
     ]
   },
@@ -495,8 +438,8 @@
   },
   {
     "id": "telemetry",
-    "name": "Turn off Windows telemetry",
-    "description": "Disables diagnostic data collection, advertising ID, input personalization, feedback prompts, PowerShell telemetry, and the DiagTrack and WerSvc services.",
+    "name": "Limit Windows telemetry",
+    "description": "Reduces data collection. Windows Pro and Home still send required diagnostics. Defender sample submission and error reporting stay unchanged.",
     "group": "essential",
     "kind": "check",
     "registry": [
@@ -571,13 +514,6 @@
         "original": "<RemoveEntry>"
       },
       {
-        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\System",
-        "name": "PublishUserActivities",
-        "kind": "DWord",
-        "value": "0",
-        "original": "<RemoveEntry>"
-      },
-      {
         "path": "HKCU\\Software\\Microsoft\\Siuf\\Rules",
         "name": "NumberOfSIUFInPeriod",
         "kind": "DWord",
@@ -589,13 +525,6 @@
         "name": "PeriodInNanoSeconds",
         "kind": "DWord",
         "value": "<RemoveEntry>",
-        "original": "<RemoveEntry>"
-      },
-      {
-        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Spynet",
-        "name": "SubmitSamplesConsent",
-        "kind": "DWord",
-        "value": "2",
         "original": "<RemoveEntry>"
       },
       {
@@ -611,12 +540,6 @@
         "name": "diagtrack",
         "startup": "Disabled",
         "original": "Automatic",
-        "optional": false
-      },
-      {
-        "name": "WerSvc",
-        "startup": "Disabled",
-        "original": "Manual",
         "optional": false
       }
     ],
@@ -634,7 +557,7 @@
   {
     "id": "delivery-optimization",
     "name": "Turn off Delivery Optimization peer sharing",
-    "description": "Sets DODownloadMode to 0 so Windows downloads updates only from Microsoft servers without sharing pieces with other PCs.",
+    "description": "Sets Delivery Optimization to HTTP only. Downloads can still use a cache on your network.",
     "group": "essential",
     "kind": "check",
     "registry": [
@@ -650,7 +573,7 @@
   {
     "id": "remove-edge",
     "name": "Remove Microsoft Edge",
-    "description": "Creates a placeholder file in the old Edge directory and runs the Microsoft Edge installer to remove the browser system-wide.",
+    "description": "Runs Microsoft Edge setup if Windows allows removal and checks whether the browser is gone.",
     "group": "advanced",
     "kind": "check",
     "irreversible": true,
@@ -665,7 +588,7 @@
         "id": "Microsoft.Edge"
       }
     ],
-    "notice": "Microsoft patched --force-uninstall on recent Windows 11 builds outside the EEA. If Edge stays installed, use the Edge policy tweak to disable its background launch instead."
+    "notice": "Removal affects all users. If Windows blocks it, you can still turn off Edge background startup."
   },
   {
     "id": "disable-bit-locker",
@@ -684,7 +607,7 @@
   {
     "id": "utc",
     "name": "Use UTC for the hardware clock",
-    "description": "Sets RealTimeIsUniversal to 1 so Windows treats the motherboard clock as Coordinated Universal Time when dual-booting.",
+    "description": "Tells Windows to read the hardware clock as UTC. Use this only when all installed systems expect UTC.",
     "group": "advanced",
     "kind": "check",
     "registry": [
@@ -695,22 +618,15 @@
         "value": "1",
         "original": "0"
       }
-    ]
+    ],
+    "notice": "If the clock contains local time, Windows can show the wrong time after a restart. Check the clock and sync it after signing in."
   },
   {
     "id": "remove-one-drive",
     "name": "Remove OneDrive",
-    "description": "Disables OneSyncSvc, runs the OneDrive uninstaller while guarding user files with a temporary ACL rule, and restarts File Explorer.",
+    "description": "Runs the OneDrive uninstaller. Temporarily restricts deletion in the detected OneDrive folder.",
     "group": "advanced",
     "kind": "check",
-    "services": [
-      {
-        "name": "OneSyncSvc",
-        "startup": "Disabled",
-        "original": "Automatic",
-        "optional": true
-      }
-    ],
     "apply": [
       {
         "op": "remove_onedrive"
@@ -721,7 +637,8 @@
         "op": "winget_install",
         "id": "Microsoft.OneDrive"
       }
-    ]
+    ],
+    "notice": "Finish syncing first. Reinstalling OneDrive may require signing in again."
   },
   {
     "id": "remove-home-and-gallery",
@@ -756,7 +673,7 @@
   {
     "id": "display",
     "name": "Set visual effects for performance",
-    "description": "Turns off window animations, Aero Peek, taskbar animations, full-window dragging, and list-view shadows, and shortens menu and keyboard delays.",
+    "description": "Turns off window and taskbar animations, Aero Peek, window contents while dragging and icon shadows. Sets the menu delay to 200 ms.",
     "group": "advanced",
     "kind": "check",
     "registry": [
@@ -777,13 +694,6 @@
       {
         "path": "HKCU\\Control Panel\\Desktop\\WindowMetrics",
         "name": "MinAnimate",
-        "kind": "String",
-        "value": "0",
-        "original": "1"
-      },
-      {
-        "path": "HKCU\\Control Panel\\Keyboard",
-        "name": "KeyboardDelay",
         "kind": "String",
         "value": "0",
         "original": "1"
@@ -822,13 +732,6 @@
         "kind": "DWord",
         "value": "0",
         "original": "1"
-      },
-      {
-        "path": "HKCU\\Control Panel\\Desktop",
-        "name": "UserPreferencesMask",
-        "kind": "Binary",
-        "value": "9012038010000000",
-        "original": "<RemoveEntry>"
       }
     ]
   },
@@ -854,18 +757,9 @@
   {
     "id": "restore-point",
     "name": "Create a restore point",
-    "description": "Removes the waiting period between restore points, enables System Restore on the system drive, and records a new restore point.",
+    "description": "Creates a restore point on the system drive before any other change. Restores the previous creation interval even on failure.",
     "group": "essential",
     "kind": "check",
-    "registry": [
-      {
-        "path": "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore",
-        "name": "SystemRestorePointCreationFrequency",
-        "kind": "DWord",
-        "value": "0",
-        "original": "1440"
-      }
-    ],
     "apply": [
       {
         "op": "restore_point"
@@ -875,7 +769,7 @@
   {
     "id": "end-task-on-taskbar",
     "name": "Show End task in the taskbar menu",
-    "description": "Adds the End task command to the context menu when right-clicking an application on the taskbar.",
+    "description": "Adds End task to the taskbar menu of running apps. Ending an app this way can discard unsaved work.",
     "group": "essential",
     "kind": "check",
     "registry": [
@@ -906,18 +800,11 @@
   },
   {
     "id": "windows-ai",
-    "name": "Remove Windows AI components and policies",
-    "description": "Applies Windows AI policies to disable Recall snapshots, Click to Do, Paint AI, Copilot, and Notepad AI, stops WSAIFabricSvc, removes Copilot and CoreAI packages, and disables Recall.",
+    "name": "Limit AI tools in Windows apps",
+    "description": "Restricts supported tools in Paint and Notepad and turns off Click to Do. Use AppX packages to remove Copilot or Microsoft 365 Copilot separately.",
     "group": "advanced",
     "kind": "check",
     "registry": [
-      {
-        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
-        "name": "DisableAIDataAnalysis",
-        "kind": "DWord",
-        "value": "1",
-        "original": "<RemoveEntry>"
-      },
       {
         "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
         "name": "DisableClickToDo",
@@ -926,29 +813,22 @@
         "original": "<RemoveEntry>"
       },
       {
-        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+        "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint",
         "name": "DisableCocreator",
         "kind": "DWord",
         "value": "1",
         "original": "<RemoveEntry>"
       },
       {
-        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+        "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint",
         "name": "DisableGenerativeFill",
         "kind": "DWord",
         "value": "1",
         "original": "<RemoveEntry>"
       },
       {
-        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+        "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint",
         "name": "DisableImageCreator",
-        "kind": "DWord",
-        "value": "1",
-        "original": "<RemoveEntry>"
-      },
-      {
-        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsCopilot",
-        "name": "TurnOffWindowsCopilot",
         "kind": "DWord",
         "value": "1",
         "original": "<RemoveEntry>"
@@ -960,38 +840,23 @@
         "value": "1",
         "original": "<RemoveEntry>"
       }
-    ],
-    "services": [
+    ]
+  },
+  {
+    "id": "disable-recall",
+    "name": "Turn off Recall snapshots",
+    "description": "Prevents Recall from saving snapshots on supported computers.",
+    "group": "advanced",
+    "kind": "check",
+    "registry": [
       {
-        "name": "WSAIFabricSvc",
-        "startup": "Disabled",
-        "original": "Manual",
-        "optional": true
+        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+        "name": "DisableAIDataAnalysis",
+        "kind": "DWord",
+        "value": "1",
+        "original": "<RemoveEntry>"
       }
-    ],
-    "apply": [
-      {
-        "op": "mark_appx_end_of_life",
-        "pattern": "MicrosoftWindows.Client.CoreAI"
-      },
-      {
-        "op": "remove_appx",
-        "pattern": "*Copilot*"
-      },
-      {
-        "op": "remove_appx",
-        "pattern": "Microsoft.MicrosoftOfficeHub"
-      },
-      {
-        "op": "remove_appx",
-        "pattern": "MicrosoftWindows.Client.CoreAI"
-      },
-      {
-        "op": "disable_feature",
-        "name": "Recall"
-      }
-    ],
-    "irreversible": true
+    ]
   },
   {
     "id": "wpbt",
@@ -1011,8 +876,8 @@
   },
   {
     "id": "prevent-device-metadata-from-network",
-    "name": "Block device metadata downloads",
-    "description": "Sets PreventDeviceMetadataFromNetwork to 1 so Windows does not fetch metadata or companion software when hardware is connected.",
+    "name": "Limit device metadata downloads",
+    "description": "Blocks the older Windows device metadata service. Manufacturers can still deliver apps through other channels.",
     "group": "essential",
     "kind": "check",
     "registry": [
@@ -1027,26 +892,10 @@
   },
   {
     "id": "razer-block",
-    "name": "Block automatic Razer software installation",
-    "description": "Turns off automatic driver searching and device co-installers, empties the Windows Installer Razer folder, and denies write access to it.",
+    "name": "Restrict the Razer installer folder",
+    "description": "Blocks writes to Windows\\Installer\\Razer only when the folder is empty or missing. Keeps the driver settings for other devices.",
     "group": "advanced",
     "kind": "check",
-    "registry": [
-      {
-        "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DriverSearching",
-        "name": "SearchOrderConfig",
-        "kind": "DWord",
-        "value": "0",
-        "original": "1"
-      },
-      {
-        "path": "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Device Installer",
-        "name": "DisableCoInstallers",
-        "kind": "DWord",
-        "value": "1",
-        "original": "0"
-      }
-    ],
     "apply": [
       {
         "op": "block_directory",
@@ -1058,20 +907,15 @@
         "op": "unblock_directory",
         "path": "%SystemRoot%\\Installer\\Razer"
       }
-    ],
-    "notice": "Also disables automatic Windows driver searching and device co-installers for all newly connected hardware, not just Razer devices."
+    ]
   },
   {
     "id": "logi-block",
-    "name": "Block Logitech Download Assistant",
-    "description": "Stops the logi_download_assistant process, empties the Program Files LogiDownloadAssistant folder, and denies write permissions to it.",
+    "name": "Restrict the Logitech Download Assistant folder",
+    "description": "Blocks writes to Program Files\\LogiDownloadAssistant only if the folder is empty or missing. Keeps existing files and running processes.",
     "group": "advanced",
     "kind": "check",
     "apply": [
-      {
-        "op": "kill_processes",
-        "pattern": "logi_download_assistant"
-      },
       {
         "op": "block_directory",
         "path": "%ProgramW6432%\\LogiDownloadAssistant"
@@ -1087,7 +931,7 @@
   {
     "id": "disable-notifications",
     "name": "Turn off Notification Center and toast popups",
-    "description": "Disables the taskbar Notification Center, calendar flyout, and desktop toast notifications for the current user.",
+    "description": "Hides Notification Center and turns off notification banners for this account. Sign out and back in if banners still appear.",
     "group": "advanced",
     "kind": "check",
     "registry": [
@@ -1150,18 +994,14 @@
     ],
     "undo": [
       {
-        "op": "reg_delete_tree",
-        "path": "HKCU\\Software\\Classes\\CLSID\\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}"
-      },
-      {
         "op": "restart_explorer"
       }
     ]
   },
   {
     "id": "disk-cleanup",
-    "name": "Run Disk Cleanup and component store reset",
-    "description": "Runs cleanmgr on the system drive and uses DISM to remove superseded component versions from the WinSxS store.",
+    "name": "Run Disk Cleanup",
+    "description": "Deletes files selected by Windows Disk Cleanup on the system drive. Deleted files cannot be restored here.",
     "group": "essential",
     "kind": "check",
     "apply": [
@@ -1169,6 +1009,38 @@
         "op": "disk_cleanup"
       }
     ]
+  },
+  {
+    "id": "reset-component-base",
+    "name": "Reset the Windows component base",
+    "description": "DISM removes superseded component versions. You will no longer be able to uninstall updates already installed.",
+    "group": "advanced",
+    "kind": "check",
+    "apply": [
+      {
+        "op": "reset_component_base"
+      }
+    ],
+    "irreversible": true
+  },
+  {
+    "id": "reset-folder-views",
+    "name": "Reset saved folder views",
+    "description": "Deletes the folder layouts and sorting preferences saved by File Explorer. This cannot be undone.",
+    "group": "advanced",
+    "kind": "check",
+    "apply": [
+      {
+        "op": "reg_delete_tree",
+        "path": "HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\Bags"
+      },
+      {
+        "op": "reg_delete_tree",
+        "path": "HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU"
+      }
+    ],
+    "irreversible": true,
+    "exclusive": "explorer-folder-views"
   },
   {
     "id": "delete-temp-files",
@@ -1185,7 +1057,7 @@
   {
     "id": "ipv46",
     "name": "Prefer IPv4 over IPv6",
-    "description": "Sets DisabledComponents to 32 in Tcpip6 parameters so Windows chooses IPv4 connections before IPv6.",
+    "description": "Sets the IPv4 preference flag in DisabledComponents while keeping other IPv6 flags. Restart Windows to apply it.",
     "group": "advanced",
     "kind": "check",
     "registry": [
@@ -1202,18 +1074,9 @@
   {
     "id": "teredo",
     "name": "Turn off Teredo tunneling",
-    "description": "Sets DisabledComponents to 1 and disables the Teredo IPv6 transition interface through netsh.",
+    "description": "Turns off the Teredo interface. Undo restores the previous mode and keeps other IPv6 settings intact.",
     "group": "advanced",
     "kind": "check",
-    "registry": [
-      {
-        "path": "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters",
-        "name": "DisabledComponents",
-        "kind": "DWord",
-        "value": "1",
-        "original": "0"
-      }
-    ],
     "apply": [
       {
         "op": "teredo",
@@ -1225,8 +1088,7 @@
         "op": "teredo",
         "enabled": true
       }
-    ],
-    "exclusive": "ipv6"
+    ]
   },
   {
     "id": "disable-ipv6",
@@ -1260,8 +1122,8 @@
   },
   {
     "id": "disable-bgapps",
-    "name": "Stop packaged apps from running in the background",
-    "description": "Sets GlobalUserDisabled to 1 so Microsoft Store apps do not run background tasks for the current user.",
+    "name": "Limit background activity for packaged apps",
+    "description": "Changes this account's background app preference. Individual app permissions and desktop programs can still allow background work.",
     "group": "advanced",
     "kind": "check",
     "registry": [
@@ -1277,7 +1139,7 @@
   {
     "id": "disable-explorer-auto-discovery",
     "name": "Turn off folder type discovery in File Explorer",
-    "description": "Clears saved folder view caches and sets the default folder template to general items so File Explorer stops scanning contents.",
+    "description": "Sets the general items template for folders without a saved view. Keeps existing folder layouts.",
     "group": "essential",
     "kind": "check",
     "registry": [
@@ -1289,22 +1151,12 @@
         "original": "<RemoveEntry>"
       }
     ],
-    "prepare": [
-      {
-        "op": "reg_delete_tree",
-        "path": "HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\Bags"
-      },
-      {
-        "op": "reg_delete_tree",
-        "path": "HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\BagMRU"
-      }
-    ],
-    "notice": "Sign out or restart for the change to take effect. Saved folder views are deleted, and undo does not bring them back."
+    "exclusive": "explorer-folder-views"
   },
   {
     "id": "disable-windows-ads",
     "name": "Turn off Windows tips, ads, and suggestions",
-    "description": "Disables CloudContent welcome tips, Start menu recommendations, File Explorer OneDrive banners, Settings suggestions, and Microsoft Store prompts in Open with.",
+    "description": "Limits Windows suggestions in Start, Settings and File Explorer. Some policies require Enterprise or Education.",
     "group": "essential",
     "kind": "check",
     "registry": [
@@ -1413,17 +1265,10 @@
   {
     "id": "disable-game-dvr",
     "name": "Turn off Game DVR background recording",
-    "description": "Disables Windows Game DVR background clip capture through group policy and user settings to reduce gaming overhead.",
+    "description": "Turns off Game DVR and app capture for the current Windows user.",
     "group": "advanced",
     "kind": "check",
     "registry": [
-      {
-        "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\GameDVR",
-        "name": "AllowGameDVR",
-        "kind": "DWord",
-        "value": "0",
-        "original": "<RemoveEntry>"
-      },
       {
         "path": "HKCU\\System\\GameConfigStore",
         "name": "GameDVR_Enabled",
@@ -1459,7 +1304,7 @@
   {
     "id": "disable-vbs",
     "name": "Turn off Virtualization-Based Security (VBS) and Memory Integrity",
-    "description": "Disables VBS and Hypervisor-Protected Code Integrity (HVCI) through DeviceGuard registry settings.",
+    "description": "Requests that Windows turn off VBS and memory integrity. Firmware locks and managed policies can keep them on.",
     "group": "advanced",
     "kind": "check",
     "registry": [
@@ -1478,12 +1323,12 @@
         "original": "1"
       }
     ],
-    "notice": "Reduces kernel exploit protection in exchange for lower gaming overhead. Restart Windows after changing this setting."
+    "notice": "This reduces kernel protection. Restart Windows and check the result."
   },
   {
     "id": "detailed-bso-d",
     "name": "Detailed stop error screen",
-    "description": "Displays the four hexadecimal stop code parameters on the Windows crash screen.",
+    "description": "Requests four extra stop code parameters. Some versions of the Windows crash screen ignore this setting.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
@@ -1622,19 +1467,11 @@
   },
   {
     "id": "new-outlook",
-    "name": "New Outlook for Windows",
-    "description": "Selects the new Outlook app in Office 16 preferences and shows the switch toggle inside classic Outlook.",
+    "name": "Show the new Outlook switch",
+    "description": "Shows or hides the switch in classic Outlook. Your current mail app stays the same.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
-      {
-        "path": "HKCU\\SOFTWARE\\Microsoft\\Office\\16.0\\Outlook\\Preferences",
-        "name": "UseNewOutlook",
-        "kind": "DWord",
-        "value": "1",
-        "original": "0",
-        "default_on": true
-      },
       {
         "path": "HKCU\\Software\\Microsoft\\Office\\16.0\\Outlook\\Options\\General",
         "name": "HideNewOutlookToggle",
@@ -1642,29 +1479,13 @@
         "value": "0",
         "original": "1",
         "default_on": true
-      },
-      {
-        "path": "HKCU\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Options\\General",
-        "name": "DoNewOutlookAutoMigration",
-        "kind": "DWord",
-        "value": "<RemoveEntry>",
-        "original": "0",
-        "default_on": true
-      },
-      {
-        "path": "HKCU\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Preferences",
-        "name": "NewOutlookMigrationUserSetting",
-        "kind": "DWord",
-        "value": "0",
-        "original": "<RemoveEntry>",
-        "default_on": true
       }
     ]
   },
   {
     "id": "scrollbars",
     "name": "Always show scrollbars",
-    "description": "Keeps scrollbars at full width instead of shrinking them when the pointer moves away.",
+    "description": "Keeps scrollbars visible in apps that follow the Windows accessibility setting.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
@@ -1680,8 +1501,8 @@
   },
   {
     "id": "multiplane-overlay",
-    "name": "Multiplane overlay",
-    "description": "Controls Desktop Window Manager hardware overlay planes through OverlayTestMode and DisableOverlays.",
+    "name": "Multiplane overlay diagnostics",
+    "description": "Tests a workaround for display glitches. Results depend on the graphics driver. Undo restores both previous values.",
     "group": "preferences",
     "kind": "segmented",
     "registry": [
@@ -1713,18 +1534,18 @@
       },
       {
         "label": "Disabled (Compatibility)",
-        "description": "Disables MPO using OverlayTestMode=5, the less aggressive compatibility method."
+        "description": "Sets OverlayTestMode to 5."
       },
       {
         "label": "Fully Disabled",
-        "description": "Disables MPO using OverlayTestMode=5 and DisableOverlays=1, the more aggressive method."
+        "description": "Sets OverlayTestMode to 5 and DisableOverlays to 1."
       }
     ]
   },
   {
     "id": "mouse-acceleration",
     "name": "Mouse acceleration",
-    "description": "Scales pointer movement distance with physical mouse speed through the MouseSpeed, MouseThreshold1, and MouseThreshold2 registry values.",
+    "description": "Changes pointer acceleration and keeps both mouse speed thresholds.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
@@ -1733,22 +1554,6 @@
         "name": "MouseSpeed",
         "kind": "String",
         "value": "1",
-        "original": "0",
-        "default_on": true
-      },
-      {
-        "path": "HKCU\\Control Panel\\Mouse",
-        "name": "MouseThreshold1",
-        "kind": "String",
-        "value": "6",
-        "original": "0",
-        "default_on": true
-      },
-      {
-        "path": "HKCU\\Control Panel\\Mouse",
-        "name": "MouseThreshold2",
-        "kind": "String",
-        "value": "10",
         "original": "0",
         "default_on": true
       }
@@ -1782,7 +1587,7 @@
   {
     "id": "window-snapping",
     "name": "Window snapping",
-    "description": "Resizes and tiles windows automatically when dragged to the edges or corners of the screen.",
+    "description": "Controls whether Windows arranges a window when you drag it to the edge of the screen.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
@@ -1857,19 +1662,11 @@
   },
   {
     "id": "bing-search",
-    "name": "Bing web results in Start menu search",
-    "description": "Includes web results from Microsoft Bing when searching from the taskbar or Start menu.",
+    "name": "Bing results in Start on older Windows builds",
+    "description": "Changes the BingSearchEnabled preference. Newer versions of Windows may ignore it.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
-      {
-        "path": "HKCU\\Software\\Policies\\Microsoft\\Windows\\Explorer",
-        "name": "DisableSearchBoxSuggestions",
-        "kind": "DWord",
-        "value": "<RemoveEntry>",
-        "original": "1",
-        "default_on": true
-      },
       {
         "path": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Search",
         "name": "BingSearchEnabled",
@@ -1910,7 +1707,7 @@
   {
     "id": "disable-lockscreen",
     "name": "Skip the lock screen",
-    "description": "Sets NoLockScreen to 1, so Windows goes straight to the sign-in prompt at startup and on wake.",
+    "description": "Requests the sign-in prompt without the lock screen where Windows policy allows it. Sign-in requirements stay the same.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
@@ -1926,26 +1723,10 @@
   {
     "id": "start-menu-recommendations",
     "name": "Recommended section in the Start menu",
-    "description": "Shows or hides the Recommended section in the Start menu and restarts File Explorer. Turning it off also disables lock screen Windows Spotlight.",
+    "description": "Sets the policy for the Recommended section in Start and restarts File Explorer. Keeps the lock screen settings.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
-      {
-        "path": "HKLM\\SOFTWARE\\Microsoft\\PolicyManager\\current\\device\\Start",
-        "name": "HideRecommendedSection",
-        "kind": "DWord",
-        "value": "0",
-        "original": "1",
-        "default_on": true
-      },
-      {
-        "path": "HKLM\\SOFTWARE\\Microsoft\\PolicyManager\\current\\device\\Education",
-        "name": "IsEducationEnvironment",
-        "kind": "DWord",
-        "value": "0",
-        "original": "1",
-        "default_on": true
-      },
       {
         "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer",
         "name": "HideRecommendedSection",
@@ -1969,7 +1750,7 @@
   {
     "id": "sticky-keys",
     "name": "Sticky Keys shortcut",
-    "description": "Controls the Sticky Keys accessibility prompt triggered by pressing the Shift key five times.",
+    "description": "Controls the five-press Shift shortcut and keeps the other Sticky Keys settings.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
@@ -1977,8 +1758,8 @@
         "path": "HKCU\\Control Panel\\Accessibility\\StickyKeys",
         "name": "Flags",
         "kind": "String",
-        "value": "506",
-        "original": "58",
+        "value": "4",
+        "original": "0",
         "default_on": true
       }
     ]
@@ -2012,8 +1793,8 @@
   },
   {
     "id": "taskbar-search",
-    "name": "Search button on the taskbar",
-    "description": "Shows or hides the search icon on the taskbar.",
+    "name": "Search on the taskbar",
+    "description": "Shows or hides Search. A search box, icon or icon with a label all count as visible.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
@@ -2072,7 +1853,7 @@
   {
     "id": "long-paths",
     "name": "Win32 file paths over 260 characters",
-    "description": "Sets LongPathsEnabled to 1 in the file system configuration to remove the 260-character MAX_PATH limit.",
+    "description": "Allows paths longer than 260 characters in applications that support long Win32 paths. Restart open apps after changing this setting.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
@@ -2089,7 +1870,7 @@
   {
     "id": "taskbar-clock-seconds",
     "name": "Seconds in the taskbar clock",
-    "description": "Shows seconds next to hours and minutes in the system tray clock.",
+    "description": "Shows seconds in the taskbar clock. This can increase power use.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
@@ -2139,12 +1920,17 @@
         "label": "Never",
         "description": "Shows each open window as its own labeled button."
       }
+    ],
+    "undo": [
+      {
+        "op": "restart_explorer"
+      }
     ]
   },
   {
     "id": "aero-shake",
     "name": "Title bar window shake",
-    "description": "Minimizes all other open windows when you grab a title bar and shake it.",
+    "description": "Controls the Windows setting for minimizing other windows when you shake a window by its title bar.",
     "group": "preferences",
     "kind": "toggle",
     "registry": [
@@ -2199,7 +1985,7 @@
   {
     "id": "oosubutton",
     "name": "Run O&O ShutUp10++",
-    "description": "Downloads OOSU10.exe from oo-software.com into %LocalAppData%\\WindowCraft, checks its Authenticode signature, and starts it.",
+    "description": "Downloads OOSU10.exe from O&O and starts it only if Windows trusts the signature and the publisher is O&O Software GmbH.",
     "group": "advanced",
     "kind": "action",
     "apply": [
@@ -2213,7 +1999,7 @@
   {
     "id": "changedns",
     "name": "DNS server",
-    "description": "Configures IPv4, IPv6, and DNS-over-HTTPS resolvers on active network adapters or returns them to DHCP.",
+    "description": "Sets DNS for active adapters. Fastest compares Google and Cloudflare. Windows can fall back to unencrypted DNS if DNS over HTTPS fails. DHCP restores automatic DNS.",
     "group": "advanced",
     "kind": "dns",
     "options": [
@@ -2266,7 +2052,7 @@
   {
     "id": "add-ult-perf",
     "name": "Add the Ultimate Performance power plan",
-    "description": "Duplicates the Ultimate Performance power scheme template and sets it as the active power plan.",
+    "description": "Activates the WindowCraft copy of Ultimate Performance. Creates it if needed and remembers the previous plan.",
     "group": "performance",
     "kind": "action",
     "apply": [
@@ -2278,8 +2064,8 @@
   },
   {
     "id": "remove-ult-perf",
-    "name": "Remove the Ultimate Performance power plan",
-    "description": "Switches to the Balanced power scheme if needed and deletes every Ultimate Performance power plan copy.",
+    "name": "Remove the WindowCraft power plan",
+    "description": "Removes only the copy created by WindowCraft. If it is active, restores the previous plan first.",
     "group": "performance",
     "kind": "action",
     "apply": [

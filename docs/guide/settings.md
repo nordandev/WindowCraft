@@ -4,6 +4,8 @@
 
 Settings controls WindowCraft's language, theme, scheduled drift checks, first-start guidance, app updates, and support links. Your preferences are saved in `settings.json` inside `%LocalAppData%\WindowCraft`.
 
+If Windows denies read access, WindowCraft reports the error and keeps the file. If the contents are invalid, it saves the original bytes in `settings.json.bad` before writing new preferences. A failed save stops the scheduled task change. Check Settings after fixing file access.
+
 ## General
 
 ### Language

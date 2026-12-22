@@ -397,17 +397,7 @@ fn hint<'a>(p: Palette, rail: bool, label: &'a str, content: El<'a>) -> El<'a> {
     if !rail || label.is_empty() {
         return content;
     }
-    tooltip(
-        content,
-        container(text(label).size(13).font(SANS).color(p.ink)).padding([5.0, 10.0]).style(move |_| container::Style {
-            background: Some(p.elevated.into()),
-            border: Border { color: p.border, width: 1.0, radius: CONTROL_RADIUS.into() },
-            ..container::Style::default()
-        }),
-        tooltip::Position::Right,
-    )
-    .gap(6)
-    .into()
+    text_hint(p, content, label, tooltip::Position::Right)
 }
 
 #[cfg(test)]

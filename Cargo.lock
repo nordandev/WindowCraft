@@ -3632,7 +3632,7 @@ dependencies = [
 
 [[package]]
 name = "windowcraft-app"
-version = "2.2.2"
+version = "2.2.3"
 dependencies = [
  "clap",
  "iced",
@@ -3651,11 +3651,14 @@ dependencies = [
 
 [[package]]
 name = "windowcraft-cli"
-version = "2.2.2"
+version = "2.2.3"
+dependencies = [
+ "winresource",
+]
 
 [[package]]
 name = "windowcraft-config"
-version = "2.2.2"
+version = "2.2.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -3664,7 +3667,7 @@ dependencies = [
 
 [[package]]
 name = "windowcraft-engine"
-version = "2.2.2"
+version = "2.2.3"
 dependencies = [
  "rayon",
  "redb",
@@ -3684,7 +3687,7 @@ dependencies = [
 
 [[package]]
 name = "windowcraft-iso"
-version = "2.2.2"
+version = "2.2.3"
 dependencies = [
  "rayon",
  "reqwest",
@@ -3699,7 +3702,7 @@ dependencies = [
 
 [[package]]
 name = "windowcraft-physics"
-version = "2.2.2"
+version = "2.2.3"
 
 [[package]]
 name = "windows"

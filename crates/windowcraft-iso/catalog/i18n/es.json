@@ -12,10 +12,6 @@
    "name": "Microsoft Teams",
    "description": "Quita Teams, bloquea su instalación silenciosa y oculta el icono de Chat."
   },
-  "dev-home": {
-   "name": "Dev Home",
-   "description": "Quita Dev Home e impide que Windows Update lo vuelva a instalar."
-  },
   "cortana": {
    "name": "Cortana",
    "description": "Quita la aplicación Cortana."
@@ -162,7 +158,7 @@
   },
   "app-reinstall-block": {
    "name": "Bloquear reinstalaciones",
-   "description": "Windows Update no instala el nuevo Outlook ni Dev Home después de la instalación."
+   "description": "Bloquea la instalación programada del nuevo Outlook tras configurar Windows."
   },
   "bypass-requirements": {
    "name": "Omitir comprobaciones de hardware",

@@ -8,7 +8,7 @@ pub(super) fn system(app: &App, p: Palette) -> El<'_> {
     let features = |kind: FeatureKind| app.catalog.features.iter().filter(move |feature| feature.kind == kind);
 
     let feature_rows: Vec<El<'_>> = features(FeatureKind::Feature)
-        .filter(|feature| !feature.features.is_empty() || !feature.apply.is_empty() || !feature.registry.is_empty())
+        .filter(|feature| feature.has_work())
         .map(|feature| {
             let selected = app.selected_features.contains(&feature.id);
             let detail = if feature.features.is_empty() { feature.description.clone() } else { feature.features.join(", ") };
@@ -114,16 +114,7 @@ mod tests {
     use iced::advanced::layout;
     use iced::advanced::widget::Tree;
 
-    fn renderer() -> iced::Renderer {
-        use iced::advanced::renderer::Headless as _;
-        use std::task::{Context, Poll, Waker};
-        let future = iced::Renderer::new(iced::Font::DEFAULT, iced::Pixels(16.0), Some("tiny-skia"));
-        let mut future = std::pin::pin!(future);
-        match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
-            Poll::Ready(Some(renderer)) => renderer,
-            _ => panic!("tiny-skia must be available without waiting"),
-        }
-    }
+    use crate::test_renderer as renderer;
 
     fn control_size(mut element: El<'_>, renderer: &iced::Renderer) -> iced::Size {
         let mut tree = Tree::new(element.as_widget());

@@ -25,23 +25,37 @@ fn fail(operation: &'static str, target: &str, error: &windows::core::Error) -> 
     EngineError::windows(operation, target, error)
 }
 
-fn collect(iterable: impl IntoIterator<Item = windows::ApplicationModel::Package>) -> Vec<InstalledPackage> {
-    let mut packages = Vec::new();
-    for package in iterable {
-        let Ok(id) = package.Id() else { continue };
-        let (Ok(name), Ok(full_name), Ok(family_name), Ok(version)) =
-            (id.Name(), id.FullName(), id.FamilyName(), id.Version())
-        else {
-            continue;
-        };
-        packages.push(InstalledPackage {
-            name: name.to_string(),
-            full_name: full_name.to_string(),
-            family_name: family_name.to_string(),
+fn collect(iterable: impl IntoIterator<Item = windows::ApplicationModel::Package>) -> Result<Vec<InstalledPackage>> {
+    let identity = |e: windows::core::Error| fail("Package.Id", "AppX", &e);
+    iterable.into_iter().map(|package| {
+        let id = package.Id().map_err(identity)?;
+        let version = id.Version().map_err(identity)?;
+        Ok(InstalledPackage {
+            name: id.Name().map_err(identity)?.to_string(),
+            full_name: id.FullName().map_err(identity)?.to_string(),
+            family_name: id.FamilyName().map_err(identity)?.to_string(),
             version: format!("{}.{}.{}.{}", version.Major, version.Minor, version.Build, version.Revision),
-        });
+        })
+    }).collect()
+}
+
+fn registered(manager: &PackageManager, package: &InstalledPackage) -> Result<bool> {
+    let users = manager.FindUsers(&HSTRING::from(&package.full_name))
+        .map_err(|e| fail("FindUsers", &package.name, &e))?;
+    for user in users {
+        let state = user.InstallState().map_err(|e| fail("InstallState", &package.name, &e))?;
+        if state == windows::Management::Deployment::PackageInstallState::Installed {
+            return Ok(true);
+        }
     }
-    packages
+    Ok(false)
+}
+
+fn check_deployment(
+    operation: &'static str, target: &str,
+    result: windows::core::Result<windows::Management::Deployment::DeploymentResult>,
+) -> Result<()> {
+    result.and_then(|outcome| outcome.ExtendedErrorCode()?.ok()).map_err(|e| fail(operation, target, &e))
 }
 
 /// Packages for the current user. Works without elevation.
@@ -51,7 +65,7 @@ pub fn installed() -> Result<Vec<InstalledPackage>> {
     let packages = manager
         .FindPackagesByUserSecurityId(&HSTRING::new())
         .map_err(|e| fail("FindPackagesByUserSecurityId", "AppX", &e))?;
-    Ok(collect(packages))
+    collect(packages)
 }
 
 /// A successful removal request can leave a protected package registered.
@@ -64,52 +78,72 @@ pub(crate) fn still_installed(patterns: &[&str]) -> Result<Option<String>> {
     let _apartment = ComApartment::enter()?;
     let manager = PackageManager::new().map_err(|e| fail("PackageManager", "AppX", &e))?;
     let packages = manager.FindPackages().map_err(|e| fail("FindPackages", "AppX", &e))?;
-    for package in collect(packages).into_iter().filter(matches) {
-        let users = manager.FindUsers(&HSTRING::from(&package.full_name))
-            .map_err(|e| fail("FindUsers", &package.name, &e))?;
-        for user in users {
-            let state = user.InstallState().map_err(|e| fail("InstallState", &package.name, &e))?;
-            if state == windows::Management::Deployment::PackageInstallState::Installed {
-                return Ok(Some(package.name));
-            }
+    for package in collect(packages)?.into_iter().filter(matches) {
+        if registered(&manager, &package)? {
+            return Ok(Some(package.name));
         }
     }
     Ok(None)
 }
 
-/// Removes every matching package for all users and deprovisions it so new
-/// accounts do not receive it. Returns the number of packages removed.
-pub fn remove(pattern: &str, cancel: &CancelToken) -> Result<usize> {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RemovalReport {
+    pub removed: usize,
+    pub deprovisioned: usize,
+}
+
+fn provisioned(manager: &PackageManager, pattern: &str) -> Result<std::collections::BTreeSet<String>> {
+    let packages = manager.FindProvisionedPackages().map_err(|e| fail("FindProvisionedPackages", pattern, &e))?;
+    Ok(collect(packages)?.into_iter()
+        .filter(|p| wildcard_match(pattern, &p.name))
+        .map(|p| p.family_name)
+        .collect())
+}
+
+/// Counts registered packages separately from the families provisioned for new accounts.
+pub fn remove_checked(pattern: &str, cancel: &CancelToken) -> Result<RemovalReport> {
+    cancel.check()?;
+    if wildcard_match(pattern, "Microsoft.Windows.DevHome") {
+        return Err(EngineError::Unsupported("Windows Advanced Settings is protected".into()));
+    }
     let _apartment = ComApartment::enter()?;
     let manager = PackageManager::new().map_err(|e| fail("PackageManager", "AppX", &e))?;
+    let families = provisioned(&manager, pattern)?;
     let packages = manager.FindPackages().map_err(|e| fail("FindPackages", pattern, &e))?;
-    let matching: Vec<InstalledPackage> =
-        collect(packages).into_iter().filter(|package| wildcard_match(pattern, &package.name)).collect();
-
-    let mut removed = 0;
-    let mut families: Vec<String> = Vec::new();
-    for package in &matching {
+    let mut matching = Vec::new();
+    for package in collect(packages)?.into_iter().filter(|p| wildcard_match(pattern, &p.name)) {
         cancel.check()?;
-        let full_name = HSTRING::from(&package.full_name);
-        let operation = manager
-            .RemovePackageWithOptionsAsync(&full_name, RemovalOptions::RemoveForAllUsers)
-            .map_err(|e| fail("RemovePackageAsync", &package.name, &e))?;
-        operation.join().map_err(|e| fail("RemovePackageAsync", &package.name, &e))?;
-        removed += 1;
-        if !families.contains(&package.family_name) {
-            families.push(package.family_name.clone());
+        if registered(&manager, &package)? {
+            matching.push(package);
         }
     }
-    for family in families {
+
+    for package in &matching {
         cancel.check()?;
-        let operation = manager
-            .DeprovisionPackageForAllUsersAsync(&HSTRING::from(&family))
-            .map_err(|e| fail("DeprovisionPackageForAllUsersAsync", &family, &e))?;
-        // Packages that were never provisioned report an error here, which
-        // does not affect the removal that already succeeded.
-        let _ = operation.join();
+        let removal = manager.RemovePackageWithOptionsAsync(
+            &HSTRING::from(&package.full_name), RemovalOptions::RemoveForAllUsers,
+        ).and_then(|op| op.join());
+        check_deployment("RemovePackageAsync", &package.name, removal)?;
     }
-    Ok(removed)
+    if !families.is_empty() {
+        let remaining = provisioned(&manager, pattern)?;
+        for family in families.intersection(&remaining) {
+            cancel.check()?;
+            let result = manager.DeprovisionPackageForAllUsersAsync(&HSTRING::from(family)).and_then(|op| op.join());
+            check_deployment("DeprovisionPackageForAllUsersAsync", family, result)?;
+        }
+        if let Some(family) = provisioned(&manager, pattern)?.first() {
+            return Err(EngineError::Invalid(format!("{family} remains provisioned for new accounts")));
+        }
+    }
+    if let Some(name) = still_installed(&[pattern])? {
+        return Err(EngineError::Invalid(format!("{name} is still registered for an existing account")));
+    }
+    Ok(RemovalReport { removed: matching.len(), deprovisioned: families.len() })
+}
+
+pub fn remove(pattern: &str, cancel: &CancelToken) -> Result<usize> {
+    remove_checked(pattern, cancel).map(|report| report.removed)
 }
 
 /// Re-registers an installed package by family name.
@@ -125,8 +159,7 @@ pub fn register_family(family: &str) -> Result<()> {
             None::<&IIterable<HSTRING>>,
         )
         .map_err(|e| fail("RegisterPackageByFamilyNameAsync", family, &e))?;
-    operation.join().map_err(|e| fail("RegisterPackageByFamilyNameAsync", family, &e))?;
-    Ok(())
+    check_deployment("RegisterPackageByFamilyNameAsync", family, operation.join())
 }
 
 /// Text SID of the current user.
@@ -194,7 +227,7 @@ mod tests {
 
     #[test]
     fn collect_returns_empty_list_when_given_no_packages() {
-        assert!(collect(std::iter::empty()).is_empty());
+        assert!(collect(std::iter::empty()).unwrap().is_empty());
     }
 
     #[test]

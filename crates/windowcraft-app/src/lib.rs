@@ -29,6 +29,18 @@ use std::sync::Arc;
 use windowcraft_config::Catalog;
 use windowcraft_engine::{Engine, sysinfo};
 
+#[cfg(test)]
+pub(crate) fn test_renderer() -> iced::Renderer {
+    use iced::advanced::renderer::Headless as _;
+    use std::task::{Context, Poll, Waker};
+    let future = iced::Renderer::new(iced::Font::DEFAULT, iced::Pixels(16.0), Some("tiny-skia"));
+    let mut future = std::pin::pin!(future);
+    match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(Some(renderer)) => renderer,
+        _ => panic!("tiny-skia must be available without waiting"),
+    }
+}
+
 const ICON_RGBA: &[u8] = include_bytes!("../assets/icon-64.rgba");
 const ICON_SIZE: u32 = 64;
 

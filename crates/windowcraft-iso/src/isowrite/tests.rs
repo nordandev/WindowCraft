@@ -614,7 +614,7 @@ fn full_dual_boot_iso_round_trip_with_and_without_dedupe() {
     write_iso(
         media.path(),
         &iso_plain,
-        &IsoOptions { volume_label: "WIN11".to_owned(), boot: boot.clone(), dedupe: false },
+        &IsoOptions { volume_label: "WIN11".to_owned(), boot, dedupe: false },
         &mut |_, _| {},
         &cancel,
     )

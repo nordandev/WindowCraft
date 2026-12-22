@@ -40,10 +40,14 @@ fn rename_aside(path: &std::path::Path) -> Result<()> {
         return Ok(());
     }
     let backup = path.with_extension("wcbak");
+    if !cleaner::plain_root(path) {
+        return Err(EngineError::Invalid(format!("Unsafe update folder: {}", path.display())));
+    }
     if backup.exists() {
-        cleaner::clean_dir(&backup);
-        // A busy leftover only stops the rename below, which then reports it.
-        let _ = std::fs::remove_dir(&backup);
+        if cleaner::clean_dir(&backup).skipped > 0 {
+            return Err(EngineError::Invalid(format!("Could not clear previous backup: {}", backup.display())));
+        }
+        std::fs::remove_dir(&backup).map_err(|e| EngineError::io(backup.display().to_string(), e))?;
     }
     std::fs::rename(path, &backup).map_err(|error| EngineError::io(path.display().to_string(), error))
 }
@@ -193,15 +197,16 @@ pub fn system_scan(cancel: &CancelToken, mut progress: impl FnMut(f32, &str)) ->
     let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
     let stages: [(&str, PathBuf, Vec<&str>); 3] = [
         ("chkdsk /scan /perf", system32("chkdsk.exe"), vec![&drive, "/scan", "/perf"]),
-        ("sfc /scannow", system32("sfc.exe"), vec!["/scannow"]),
         (
             "dism /online /cleanup-image /restorehealth",
             system32("Dism.exe"),
             vec!["/online", "/cleanup-image", "/restorehealth"],
         ),
+        ("sfc /scannow", system32("sfc.exe"), vec!["/scannow"]),
     ];
     let mut results = Vec::with_capacity(stages.len());
     for (index, (label, program, arguments)) in stages.iter().enumerate() {
+        cancel.check()?;
         let base = index as f32 / stages.len() as f32;
         progress(base, label);
         let output = run(program, arguments, cancel, LONG, |line| {

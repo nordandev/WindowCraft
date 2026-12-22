@@ -87,47 +87,33 @@ fn write_dacl(path: &Path, dacl: *const ACL, information: OBJECT_SECURITY_INFORM
 
 /// Text form of a path's DACL.
 pub fn dacl_sddl(path: &Path) -> Result<String> {
-    let descriptor = read_dacl(path)?;
-    let mut text = PWSTR::null();
-    // SAFETY: The descriptor is live. The output string is LocalAlloc'd and
-    // moved into a guard immediately after the call.
-    unsafe {
-        ConvertSecurityDescriptorToStringSecurityDescriptorW(
-            PSECURITY_DESCRIPTOR(descriptor.guard.0),
-            SDDL_REVISION_1,
-            DACL_SECURITY_INFORMATION,
-            &mut text,
-            None,
-        )
-    }
-    .map_err(|error| EngineError::windows("ConvertSecurityDescriptorToStringSecurityDescriptorW", path.display().to_string(), &error))?;
-    let _guard = LocalGuard::pwstr(text);
-    // SAFETY: On success `text` is a valid null-terminated string.
-    Ok(unsafe { from_pcwstr(PCWSTR(text.0)) })
+    security_text(path, DACL_SECURITY_INFORMATION)
 }
 
-/// Applies a DACL given as SDDL text, for example a lockdown of
-/// `administrators_authorized_keys`.
-pub fn apply_sddl(path: &Path, sddl: &str) -> Result<()> {
-    let wide_sddl = wide(sddl);
+fn parse_descriptor(sddl: &str) -> Result<Descriptor> {
+    let source = wide(sddl);
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
-    // SAFETY: The input is null-terminated. The output descriptor is
-    // LocalAlloc'd and moved into a guard immediately after the call.
-    unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(pcwstr(&wide_sddl), SDDL_REVISION_1, &mut descriptor, None)
-    }
-    .map_err(|error| EngineError::windows("ConvertStringSecurityDescriptorToSecurityDescriptorW", sddl, &error))?;
-    let _guard = LocalGuard(descriptor.0);
-
+    // SAFETY: The input is null-terminated. The guard owns the returned descriptor.
+    unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(pcwstr(&source), SDDL_REVISION_1, &mut descriptor, None) }
+        .map_err(|error| EngineError::windows("ConvertStringSecurityDescriptorToSecurityDescriptorW", sddl, &error))?;
+    let guard = LocalGuard(descriptor.0);
     let (mut present, mut defaulted) = (BOOL::default(), BOOL::default());
     let mut dacl = core::ptr::null_mut();
-    // SAFETY: The descriptor is live and all out pointers are valid.
+    // SAFETY: The DACL belongs to the descriptor kept alive by the guard.
     unsafe { GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted) }
         .map_err(|error| EngineError::windows("GetSecurityDescriptorDacl", sddl, &error))?;
+    if !present.as_bool() || dacl.is_null() {
+        return Err(EngineError::Invalid("Missing access control list".into()));
+    }
+    Ok(Descriptor { guard, dacl })
+}
 
-    let protected = sddl.split('(').next().is_some_and(|flags| flags.contains('P'));
+/// Restores a saved DACL and its inheritance setting.
+pub fn apply_sddl(path: &Path, sddl: &str) -> Result<()> {
+    let descriptor = parse_descriptor(sddl)?;
+    let protected = sddl.split_once("D:").and_then(|(_, acl)| acl.split('(').next()).is_some_and(|flags| flags.contains('P'));
     let flag = if protected { PROTECTED_DACL_SECURITY_INFORMATION } else { UNPROTECTED_DACL_SECURITY_INFORMATION };
-    write_dacl(path, dacl, DACL_SECURITY_INFORMATION | flag)
+    write_dacl(path, descriptor.dacl, DACL_SECURITY_INFORMATION | flag)
 }
 
 /// Owner and DACL for a folder that only administrators may change. SYSTEM
@@ -138,8 +124,11 @@ pub const ADMIN_ONLY_SDDL: &str =
 
 /// Owner and DACL of a path in SDDL form.
 pub fn owner_and_dacl_sddl(path: &Path) -> Result<String> {
+    security_text(path, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION)
+}
+
+fn security_text(path: &Path, information: OBJECT_SECURITY_INFORMATION) -> Result<String> {
     let name = name_of(path);
-    let information = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
     // SAFETY: `name` is null-terminated and the descriptor out pointer is
     // valid. The descriptor is LocalAlloc'd and owned by the guard below.
@@ -168,32 +157,21 @@ pub fn owner_and_dacl_sddl(path: &Path) -> Result<String> {
 /// passes the inheritable entries down to everything inside. Setting the
 /// owner to Administrators needs an elevated token.
 pub fn apply_owner_and_dacl(path: &Path, sddl: &str) -> Result<()> {
-    let wide_sddl = wide(sddl);
-    let mut descriptor = PSECURITY_DESCRIPTOR::default();
-    // SAFETY: The input is null-terminated. The output descriptor is
-    // LocalAlloc'd and moved into a guard immediately after the call.
-    unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(pcwstr(&wide_sddl), SDDL_REVISION_1, &mut descriptor, None)
-    }
-    .map_err(|error| EngineError::windows("ConvertStringSecurityDescriptorToSecurityDescriptorW", sddl, &error))?;
-    let _guard = LocalGuard(descriptor.0);
-
-    let (mut present, mut defaulted) = (BOOL::default(), BOOL::default());
-    let mut dacl = core::ptr::null_mut();
+    let descriptor = parse_descriptor(sddl)?;
     let mut owner = PSID::default();
-    // SAFETY: The descriptor is live and all out pointers are valid.
-    unsafe {
-        GetSecurityDescriptorDacl(descriptor, &mut present, &mut dacl, &mut defaulted)
-            .and_then(|()| GetSecurityDescriptorOwner(descriptor, &mut owner, &mut defaulted))
+    let mut defaulted = BOOL::default();
+    // SAFETY: The returned SID points into the live descriptor.
+    unsafe { GetSecurityDescriptorOwner(PSECURITY_DESCRIPTOR(descriptor.guard.0), &mut owner, &mut defaulted) }
+        .map_err(|error| EngineError::windows("GetSecurityDescriptorOwner", sddl, &error))?;
+    if owner.0.is_null() {
+        return Err(EngineError::Invalid("Missing security descriptor owner".into()));
     }
-    .map_err(|error| EngineError::windows("GetSecurityDescriptor", sddl, &error))?;
-
     let name = name_of(path);
     let information = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
     // SAFETY: `name` is null-terminated; owner and DACL point into the live
     // descriptor.
     let status = unsafe {
-        SetNamedSecurityInfoW(pcwstr(&name), SE_FILE_OBJECT, information, Some(owner), None, Some(dacl), None)
+        SetNamedSecurityInfoW(pcwstr(&name), SE_FILE_OBJECT, information, Some(owner), None, Some(descriptor.dacl), None)
     };
     if status.is_err() {
         return Err(EngineError::win32("SetNamedSecurityInfoW", path.display().to_string(), status.0));
@@ -294,8 +272,8 @@ pub fn clear_deny(path: &Path, sid: &str) -> Result<usize> {
         let ace = ace.cast::<ACCESS_DENIED_ACE>();
         // SAFETY: GetAce returned a pointer to a complete ACE. The header is
         // common to all ACE types and read before the type is trusted.
-        let kind = unsafe { (*ace).Header.AceType };
-        if kind != ACCESS_DENIED_TYPE {
+        let header = unsafe { (*ace).Header };
+        if header.AceType != ACCESS_DENIED_TYPE || u32::from(header.AceFlags) & INHERITED_ACE.0 != 0 {
             continue;
         }
         // SAFETY: For an access-denied ACE, the SID starts at `SidStart`.
@@ -328,7 +306,7 @@ pub fn delete_mask() -> u32 {
     DELETE.0 | FILE_DELETE_CHILD.0
 }
 
-/// Applies a DENY and guarantees the original DACL comes back.
+/// Saves the current DACL before applying a temporary DENY.
 ///
 /// The restore lives in `Drop`, so it runs on early returns, on timeouts and
 /// while a panic unwinds. The release profile keeps unwinding on for this.

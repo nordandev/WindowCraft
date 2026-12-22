@@ -29,7 +29,7 @@ pub fn build(engine: &Engine) -> Result<EnvironmentReport> {
     let mut tweaks = BTreeMap::new();
     for tweak in &engine.catalog.tweaks {
         if let Ok(detection) = engine.detect(tweak)
-            && detection != Detection::Unknown
+            && !matches!(detection, Detection::Unknown | Detection::Unavailable)
         {
             tweaks.insert(tweak.id.clone(), detection == Detection::Applied);
         }
@@ -87,6 +87,7 @@ mod tests {
         let built = build(&engine).unwrap();
         assert_eq!(built.tweaks.get("activity"), Some(&true));
         assert_eq!(built.tweaks.get("wpbt"), Some(&false));
+        assert!(!built.tweaks.contains_key("disable-ipv6"));
         assert!(
             !built.tweaks.contains_key("disk-cleanup"),
             "undetectable action-only tweaks must be omitted from the report"

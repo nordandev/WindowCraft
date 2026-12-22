@@ -5,10 +5,12 @@
 
 use crate::error::{IsoError, Result};
 use crate::mount::MountedIso;
-use crate::usb::{DiskIdentity, SWM_PART_BYTES, prepare_disk};
+use crate::usb::{DiskIdentity, SWM_PART_BYTES, prepare_disk_cancellable};
 use crate::wim::{ImageInfo, WimFile};
 use rayon::prelude::*;
 use std::fs;
+use std::os::windows::fs::MetadataExt;
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 use std::path::{Path, PathBuf};
 use windowcraft_config::Profile;
 use windowcraft_engine::download::{block_on, download};
@@ -113,15 +115,26 @@ pub fn default_edition(images: &[ImageInfo]) -> Option<&ImageInfo> {
 /// Copies a directory tree in parallel, reporting bytes as they land.
 pub fn copy_tree(source: &Path, destination: &Path, context: Option<&JobContext>) -> Result<()> {
     fs::create_dir_all(destination).map_err(|e| IsoError::io(destination.display().to_string(), e))?;
-    let entries: Vec<_> =
-        fs::read_dir(source).map_err(|e| IsoError::io(source.display().to_string(), e))?.flatten().collect();
+    for path in [source, destination] {
+        let metadata = fs::symlink_metadata(path).map_err(|e| IsoError::io(path.display().to_string(), e))?;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+            return Err(IsoError::Invalid(format!("Refusing to follow {}", path.display())));
+        }
+    }
+    let entries: Vec<_> = fs::read_dir(source).and_then(Iterator::collect)
+        .map_err(|e| IsoError::io(source.display().to_string(), e))?;
     entries.par_iter().try_for_each(|entry| {
         if let Some(context) = context {
             context.cancel.check().map_err(IsoError::Engine)?;
         }
         let target = destination.join(entry.file_name());
-        let kind = entry.file_type().map_err(|e| IsoError::io(entry.path().display().to_string(), e))?;
-        if kind.is_dir() {
+        let metadata = entry.metadata().map_err(|e| IsoError::io(entry.path().display().to_string(), e))?;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+            || fs::symlink_metadata(&target).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0)
+        {
+            return Err(IsoError::Invalid(format!("Cannot copy a link at {}", entry.path().display())));
+        }
+        if metadata.is_dir() {
             copy_tree(&entry.path(), &target, context)
         } else {
             fs::copy(entry.path(), &target).map(drop).map_err(|e| IsoError::io(target.display().to_string(), e))?;
@@ -158,8 +171,12 @@ pub fn copy_tree_with_threads(
 pub(crate) fn remove_media(media: &Path) -> Result<()> {
     fn clear(path: &Path) -> Result<()> {
         let metadata = fs::symlink_metadata(path).map_err(|e| IsoError::io(path.display().to_string(), e))?;
-        if metadata.is_dir() && !metadata.file_type().is_symlink() {
-            for entry in fs::read_dir(path).map_err(|e| IsoError::io(path.display().to_string(), e))?.flatten() {
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+            return Err(IsoError::Invalid(format!("Refusing to follow {}", path.display())));
+        }
+        if metadata.is_dir() {
+            for entry in fs::read_dir(path).map_err(|e| IsoError::io(path.display().to_string(), e))? {
+                let entry = entry.map_err(|e| IsoError::io(path.display().to_string(), e))?;
                 clear(&entry.path())?;
             }
         } else if metadata.permissions().readonly() {
@@ -196,6 +213,15 @@ pub(crate) fn stage_bundle(scripts: &Path, profile: &Profile) -> Result<()> {
 /// Copies the media tree to a prepared stick, splitting a large install image
 /// so the FAT32 file size limit never applies.
 pub fn copy_to_usb(media: &Path, root: &Path, context: &JobContext) -> Result<()> {
+    copy_to_prepared_usb(media, || Ok(root.to_owned()), context)
+}
+
+fn copy_to_prepared_usb(
+    media: &Path,
+    prepare: impl FnOnce() -> Result<PathBuf>,
+    context: &JobContext,
+) -> Result<()> {
+    context.cancel.check().map_err(IsoError::Engine)?;
     let image = media.join(r"sources\install.wim");
     let oversized = fs::metadata(&image).is_ok_and(|metadata| metadata.len() > SWM_PART_BYTES);
     // Parked beside the media tree, because a file above 4 GB cannot be
@@ -203,7 +229,7 @@ pub fn copy_to_usb(media: &Path, root: &Path, context: &JobContext) -> Result<()
     let parked = media.with_file_name("install.wim.parked");
 
     if oversized {
-        step(context, 0.75, IsoStep::SplittingWim);
+        step(context, 0.73, IsoStep::SplittingWim);
         let sources = media.join("sources");
         remove_split_parts(&sources)?;
         let split_target = sources.join("install.swm");
@@ -211,8 +237,12 @@ pub fn copy_to_usb(media: &Path, root: &Path, context: &JobContext) -> Result<()
         fs::rename(&image, &parked).map_err(|e| IsoError::io(image.display().to_string(), e))?;
     }
 
-    step(context, 0.8, IsoStep::CopyingToUsb);
-    let copied = copy_tree(media, root, Some(context));
+    let copied = context.cancel.check().map_err(IsoError::Engine).and_then(|()| {
+        let root = prepare()?;
+        context.cancel.check().map_err(IsoError::Engine)?;
+        step(context, 0.8, IsoStep::CopyingToUsb);
+        copy_tree(media, &root, Some(context))
+    });
 
     if oversized {
         // The work tree must stay usable whatever the copy did. Parts left in
@@ -247,7 +277,9 @@ pub fn read_editions(iso: &Path) -> Result<Vec<ImageInfo>> {
 /// the tree. An ESD cannot be split, so an install.esd above the FAT32 file
 /// size limit becomes install.wim first.
 pub fn write_built_media_to_usb(work: &Path, disk: u32, identity: &DiskIdentity, context: &JobContext) -> Result<()> {
+    context.cancel.check().map_err(IsoError::Engine)?;
     let media = work.join("media");
+    validate_media(&media)?;
     let esd = media.join(r"sources\install.esd");
     if fs::metadata(&esd).is_ok_and(|metadata| metadata.len() > SWM_PART_BYTES) {
         step(context, 0.72, IsoStep::ConvertingEsd);
@@ -255,16 +287,17 @@ pub fn write_built_media_to_usb(work: &Path, disk: u32, identity: &DiskIdentity,
         WimFile::open(&esd)?.export_image(1, &WimFile::create(&wim)?)?;
         fs::remove_file(&esd).map_err(|e| IsoError::io(esd.display().to_string(), e))?;
     }
-    step(context, 0.74, IsoStep::Partitioning);
-    let root = prepare_disk(disk, identity, "WIN11")?;
-    copy_to_usb(&media, &root, context)?;
+    copy_to_prepared_usb(&media, || {
+        step(context, 0.74, IsoStep::Partitioning);
+        prepare_disk_cancellable(disk, identity, "WIN11", &context.cancel)
+    }, context)?;
     remove_media(&media)
 }
 
-/// Downloads an ISO from a direct URL and checks it against a known hash.
+/// Downloads an ISO and verifies it when an expected hash is available.
 pub fn download_iso(url: &str, destination: &Path, sha256: Option<&str>, context: &JobContext) -> Result<()> {
     block_on(download(url, destination, sha256, &context.cancel, |received, total| {
-        if let Some(total) = total {
+        if let Some(total) = total.filter(|&total| total > 0) {
             context.progress(received as f32 / total as f32, format!("{} / {} MB", received >> 20, total >> 20));
         }
     }))

@@ -174,7 +174,7 @@ mod trace {
     static FILE: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
     static EPOCH: OnceLock<Instant> = OnceLock::new();
 
-    pub fn frame(now: Instant, dt: f32, step: f32, remaining: f32, velocity: f32) {
+    pub(super) fn frame(now: Instant, dt: f32, step: f32, remaining: f32, velocity: f32) {
         let file = FILE.get_or_init(|| {
             let path = std::env::var_os("WINDOWCRAFT_SCROLL_TRACE")?;
             std::fs::File::create(path).ok().map(Mutex::new)
@@ -366,18 +366,7 @@ mod tests {
         assert!(step < 600.0 * 0.6, "stalled step {step}");
     }
 
-    /// tiny-skia behind iced's fallback renderer. Its `Headless::new` never
-    /// waits, so one poll with a no-op waker finishes it.
-    fn software_renderer() -> Renderer {
-        use iced::advanced::renderer::Headless as _;
-        use std::task::{Context, Poll, Waker};
-        let future = Renderer::new(iced::Font::DEFAULT, iced::Pixels(16.0), Some("tiny-skia"));
-        let mut future = std::pin::pin!(future);
-        match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
-            Poll::Ready(Some(renderer)) => renderer,
-            _ => panic!("tiny-skia must be available without waiting"),
-        }
-    }
+    use crate::test_renderer as software_renderer;
 
     /// A 400x300 list of 200 rows behind the wrapper, driven through the
     /// same diff, layout, update calls the runtime makes.

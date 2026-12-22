@@ -2,7 +2,7 @@
 //! Offline Windows 11 ISO builder: 13-stage pipeline, checkpoints, resume, recovery and planning.
 
 use crate::answer::{self, AnswerOptions};
-use crate::drivers::{self, DriverPackage};
+use crate::drivers;
 use crate::error::{IsoError, Result};
 use crate::groups::{self, Mode};
 use crate::isowrite::{IsoOptions, windows_boot_images, write_iso};
@@ -63,6 +63,8 @@ pub struct ResumeInfo {
     pub edition: String,
     pub output: PathBuf,
     pub compression: Compression,
+    pub keep_working_files: bool,
+    pub review_groups: Vec<String>,
     pub has_mounted_image: bool,
     pub oversized_bytes: Option<u64>,
     pub size_limit_bytes: Option<u64>,
@@ -381,6 +383,8 @@ pub fn resumable(work: &Path) -> Option<ResumeInfo> {
         edition: state.edition.edition,
         output: state.output,
         compression: state.recipe.compression,
+        keep_working_files: state.keep_working_files,
+        review_groups: recipe::review_groups(&state.recipe),
         has_mounted_image: has_mounted,
         oversized_bytes: state.oversized_bytes,
         size_limit_bytes: state.recipe.iso_size_limit_bytes,
@@ -491,48 +495,84 @@ fn remove_media_install_images(media: &Path) -> Result<()> {
 }
 
 /// Moves `src` to `dst`, falling back to copy + remove across volumes.
-fn move_file_across_volumes(src: &Path, dst: &Path) -> Result<()> {
+fn move_file_across_volumes(src: &Path, dst: &Path, cancel: &CancelToken) -> Result<()> {
+    cancel.check().map_err(IsoError::Engine)?;
     if let Some(parent) = dst.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent).map_err(|e| IsoError::io(parent.display().to_string(), e))?;
     }
-    if dst.exists() {
-        fs::remove_file(dst).map_err(|e| IsoError::io(dst.display().to_string(), e))?;
-    }
     match fs::rename(src, dst) {
         Ok(()) => Ok(()),
-        Err(_) => {
-            fs::copy(src, dst).map_err(|e| IsoError::io(dst.display().to_string(), e))?;
-            fs::remove_file(src).map_err(|e| IsoError::io(src.display().to_string(), e))?;
-            Ok(())
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            copy_then_publish(src, dst, cancel)?;
+            fs::remove_file(src).map_err(|e| IsoError::io(src.display().to_string(), e))
+        }
+        Err(error) => Err(IsoError::io(dst.display().to_string(), error)),
+    }
+}
+
+fn copy_then_publish(src: &Path, dst: &Path, cancel: &CancelToken) -> Result<()> {
+    use std::io::{Read, Write};
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+    let source_error = |e| IsoError::io(src.display().to_string(), e);
+    let mut source = fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ.0).open(src).map_err(source_error)?;
+    let expected = source.metadata().map_err(source_error)?.len();
+    crate::isowrite::publish_file(dst, cancel, |output, partial| {
+        let mut copied = 0;
+        let mut buffer = vec![0; 4 * 1024 * 1024];
+        loop {
+            cancel.check().map_err(IsoError::Engine)?;
+            let n = source.read(&mut buffer).map_err(source_error)?;
+            if n == 0 {
+                break;
+            }
+            output.write_all(&buffer[..n]).map_err(|e| IsoError::io(partial.display().to_string(), e))?;
+            copied += n as u64;
+        }
+        if copied != expected {
+            return Err(IsoError::Invalid(format!("Copied {copied} of {expected} bytes from {}", src.display())));
+        }
+        Ok(())
+    })
+}
+
+fn check_update_sources(paths: &[String], expected: &[UpdateDigest]) -> Result<()> {
+    if expected.len() != paths.len() {
+        return Err(IsoError::Invalid("Select the update files again to verify their contents".into()));
+    }
+    for (path, entry) in paths.iter().zip(expected) {
+        if entry.source != Path::new(path) {
+            return Err(IsoError::Invalid(format!("Update selection changed at {path}")));
+        }
+        let hash = sha256_file(&entry.source)?;
+        if !hash.eq_ignore_ascii_case(&entry.sha256) {
+            return Err(IsoError::Engine(EngineError::Checksum {
+                file: path.clone(),
+                expected: entry.sha256.clone(),
+                actual: hash,
+            }));
         }
     }
+    Ok(())
 }
 
 /// Stages update files into `work/updates` and verifies SHA-256 against selection-time digests.
 fn stage_updates(state: &mut BuildState, work: &Path) -> Result<()> {
+    check_update_sources(&state.recipe.updates, &state.update_digests)?;
     let updates_dir = work.join("updates");
     if updates_dir.exists() {
-        let _ = fs::remove_dir_all(&updates_dir);
+        fs::remove_dir_all(&updates_dir).map_err(|e| IsoError::io(updates_dir.display().to_string(), e))?;
     }
     fs::create_dir_all(&updates_dir).map_err(|e| IsoError::io(updates_dir.display().to_string(), e))?;
 
-    let prior = state.update_digests.clone();
     let mut staged = Vec::with_capacity(state.recipe.updates.len());
 
     for (index, raw_path) in state.recipe.updates.iter().enumerate() {
         let source = PathBuf::from(raw_path);
-        let source_hash = sha256_file(&source)?;
-        if let Some(prev) = prior.iter().find(|entry| entry.source == source)
-            && !prev.sha256.eq_ignore_ascii_case(&source_hash)
-        {
-            return Err(IsoError::Engine(EngineError::Checksum {
-                file: source.display().to_string(),
-                expected: prev.sha256.clone(),
-                actual: source_hash,
-            }));
-        }
+        let source_hash = state.update_digests[index].sha256.clone();
         let file_name = source
             .file_name()
             .ok_or_else(|| IsoError::Invalid(format!("invalid update path: {}", source.display())))?
@@ -556,12 +596,10 @@ fn stage_updates(state: &mut BuildState, work: &Path) -> Result<()> {
 }
 
 /// Applies staged `.cab`/`.msu` updates to a mounted image in SSU-first order, up to 3 passes.
-fn apply_updates(state: &mut BuildState, mount: &Path, scratch: &Path, work: &Path, context: &JobContext) -> Result<()> {
+fn apply_updates(state: &mut BuildState, mount: &Path, scratch: &Path, context: &JobContext) -> Result<()> {
     if state.recipe.updates.is_empty() {
         return Ok(());
     }
-    stage_updates(state, work)?;
-
     let mut remaining = order_updates(state.update_digests.clone(), |entry| {
         entry.staged.file_name().and_then(|n| n.to_str()).unwrap_or_default()
     });
@@ -650,8 +688,7 @@ fn cleanup_work_files(work: &Path, source_iso: &Path, output: &Path) {
     let report_next_to_iso = report_path_for_iso(output);
     let protected = [source_iso, output, report_next_to_iso.as_path()];
 
-    let dirs = ["media", "stage", "mount", "boot_mount", "scratch", "updates", "drivers", "inventory"];
-    for name in dirs {
+    for name in preflight::paths::WORK_DIRS {
         let path = work.join(name);
         if protected.iter().any(|p| p.starts_with(&path)) {
             continue;
@@ -659,8 +696,7 @@ fn cleanup_work_files(work: &Path, source_iso: &Path, output: &Path) {
         let _ = pipeline::remove_media(&path);
     }
 
-    let files = ["oversized.iso", "build.json", "build.json.bak", "report.json", "report.json.bak"];
-    for name in files {
+    for name in preflight::paths::WORK_FILES {
         let path = work.join(name);
         if protected.iter().any(|p| *p == path) {
             continue;
@@ -674,7 +710,6 @@ fn run_from(
     state: &mut BuildState,
     start_stage: BuildStage,
     work: &Path,
-    _catalog: &Catalog,
     context: &JobContext,
 ) -> Result<BuildReport> {
     let media = work.join("media");
@@ -684,8 +719,6 @@ fn run_from(
     let boot_mount_dir = work.join("boot_mount");
     let scratch_dir = work.join("scratch");
     fs::create_dir_all(&scratch_dir).map_err(|e| IsoError::io(scratch_dir.display().to_string(), e))?;
-
-    let mut exported_drivers: Option<(Vec<DriverPackage>, Vec<DriverPackage>)> = None;
 
     // Stage 2: Extract ISO into work/media.
     if start_stage <= BuildStage::Extract {
@@ -701,8 +734,10 @@ fn run_from(
         drop(mounted_iso);
 
         let images = pipeline::validate_media(&media)?;
-        if let Some(chosen) = images.iter().find(|img| img.index == state.edition_index) {
-            state.edition = EditionSummary::from(chosen);
+        let chosen = images.iter().find(|img| img.index == state.edition_index)
+            .ok_or_else(|| IsoError::Invalid("The selected edition is missing from the ISO".into()))?;
+        if state.edition != EditionSummary::from(chosen) {
+            return Err(IsoError::Invalid("The ISO changed during extraction. Open it again.".into()));
         }
         state.record_timing(BuildStage::Extract, started.elapsed().as_secs_f64());
         state.stage_reached = BuildStage::Extract;
@@ -731,13 +766,17 @@ fn run_from(
     // Stages 4..=8: Mount -> Updates -> Language -> Apply -> Cleanup -> Commit.
     if start_stage <= BuildStage::Commit {
         // Export drivers before mounting the image so DismSession::online never competes with offline sessions.
-        if state.recipe.options.inject_drivers && exported_drivers.is_none() {
+        let install_drivers = if state.recipe.options.inject_drivers {
             context.cancel.check().map_err(IsoError::Engine)?;
             pipeline::report_step(context, 0.24, IsoStep::ExportingDrivers);
-            let packages = drivers::export_system_drivers(&work.join("drivers"))?;
-            exported_drivers = Some(drivers::partition_by_target(packages));
-        }
+            drivers::stage(state, &work.join("drivers"))?
+        } else {
+            Vec::new()
+        };
 
+        if !state.recipe.updates.is_empty() {
+            stage_updates(state, work)?;
+        }
         // Stage 4: Mount work/stage/install.wim read-write (never cancel inside mount).
         context.cancel.check().map_err(IsoError::Engine)?;
         let mount_started = Instant::now();
@@ -760,7 +799,7 @@ fn run_from(
         let updates_started = Instant::now();
         if !state.recipe.updates.is_empty() {
             pipeline::report_step(context, 0.34, IsoStep::ApplyingUpdates);
-            apply_updates(state, &mount_dir, &scratch_dir, work, context)?;
+            apply_updates(state, &mount_dir, &scratch_dir, context)?;
         }
         state.record_timing(BuildStage::Updates, updates_started.elapsed().as_secs_f64());
         state.stage_reached = BuildStage::Updates;
@@ -779,14 +818,13 @@ fn run_from(
         context.cancel.check().map_err(IsoError::Engine)?;
         let apply_started = Instant::now();
         pipeline::report_step(context, 0.45, IsoStep::ApplyingGroups);
-        let install_drivers = exported_drivers.as_ref().map_or(&[][..], |(_, install)| install.as_slice());
         let apply_out = offline::apply_groups(
             &mount_dir,
             &media,
             &scratch_dir,
             &state.recipe,
             &state.language,
-            install_drivers,
+            &install_drivers,
             &state.deferred_items,
             context,
         )?;
@@ -841,11 +879,11 @@ fn run_from(
 
         let boot_ops = offline::boot_system_ops(&state.recipe);
         let needs_legacy = offline::recipe_needs_legacy_setup(&state.recipe);
-        if state.recipe.options.inject_drivers && exported_drivers.is_none() {
-            let packages = drivers::export_system_drivers(&work.join("drivers"))?;
-            exported_drivers = Some(drivers::partition_by_target(packages));
-        }
-        let boot_drivers = exported_drivers.as_ref().map_or(&[][..], |(boot, _)| boot.as_slice());
+        let boot_drivers = if state.recipe.options.inject_drivers {
+            drivers::boot_packages(&state.drivers, &work.join("drivers"))?
+        } else {
+            Vec::new()
+        };
 
         if !boot_ops.is_empty() || !boot_drivers.is_empty() || needs_legacy {
             fs::create_dir_all(&boot_mount_dir).map_err(|e| IsoError::io(boot_mount_dir.display().to_string(), e))?;
@@ -862,7 +900,7 @@ fn run_from(
             }
 
             if !boot_drivers.is_empty() {
-                drivers::inject(&boot_mount_dir, boot_drivers)?;
+                drivers::inject(&boot_mount_dir, &boot_drivers)?;
             }
 
             if needs_legacy {
@@ -892,7 +930,7 @@ fn run_from(
                 &scratch_dir,
                 &context.cancel,
             )?;
-            move_file_across_volumes(&boot_new, &boot_wim)?;
+            move_file_across_volumes(&boot_new, &boot_wim, &context.cancel)?;
         }
 
         let after_bytes = fs::metadata(&boot_wim).map(|m| m.len()).unwrap_or(0);
@@ -983,7 +1021,7 @@ fn run_from(
         });
 
         if let Some(oversized) = publishable {
-            move_file_across_volumes(&oversized, &state.output)?;
+            move_file_across_volumes(&oversized, &state.output, &context.cancel)?;
             state.oversized_bytes = None;
             state.status = BuildStatus::InProgress;
         } else {
@@ -1012,7 +1050,7 @@ fn run_from(
                         return Err(IsoError::SizeLimit { actual, limit, oversized_path: staged_iso });
                     }
                     SizeLimitDecision::Publish => {
-                        move_file_across_volumes(&staged_iso, &state.output)?;
+                        move_file_across_volumes(&staged_iso, &state.output, &context.cancel)?;
                     }
                 }
             } else {
@@ -1067,11 +1105,31 @@ fn run_from(
 
 /// Runs a full 13-stage offline Windows 11 ISO build.
 pub fn build(request: &BuildRequest, work: &Path, catalog: &Catalog, context: &JobContext) -> Result<BuildReport> {
+    let updates = request.recipe.updates.iter().map(|path| {
+        let source = PathBuf::from(path);
+        let sha256 = sha256_file(&source)?;
+        Ok(UpdateDigest { source, staged: PathBuf::new(), sha256 })
+    }).collect::<Result<Vec<_>>>()?;
+    build_checked(request, work, catalog, context, None, updates)
+}
+
+/// Compares the selected edition and update files with the current source before touching the work tree.
+pub fn build_checked(
+    request: &BuildRequest,
+    work: &Path,
+    _catalog: &Catalog,
+    context: &JobContext,
+    selected: Option<&ImageInfo>,
+    updates: Vec<UpdateDigest>,
+) -> Result<BuildReport> {
     let preflight_started = Instant::now();
     pipeline::report_step(context, 0.01, IsoStep::Preflight);
 
     let chosen = preflight::run_stage_preflight(request, work).map_err(IsoError::Preflight)?;
-    let edition = chosen.as_ref().map(EditionSummary::from).unwrap_or_default();
+    let chosen = chosen.ok_or_else(|| IsoError::Invalid("Could not read the selected edition".into()))?;
+    preflight::check_edition(selected, &chosen)?;
+    check_update_sources(&request.recipe.updates, &updates)?;
+    let edition = EditionSummary::from(&chosen);
 
     let mut state = BuildState {
         format: BUILD_STATE_FORMAT,
@@ -1085,7 +1143,8 @@ pub fn build(request: &BuildRequest, work: &Path, catalog: &Catalog, context: &J
         language: String::new(),
         stage_reached: BuildStage::Preflight,
         mounted_image: None,
-        update_digests: Vec::new(),
+        update_digests: updates,
+        drivers: Vec::new(),
         deferred_items: Vec::new(),
         warnings: Vec::new(),
         stages: Vec::new(),
@@ -1102,22 +1161,84 @@ pub fn build(request: &BuildRequest, work: &Path, catalog: &Catalog, context: &J
     state.record_timing(BuildStage::Preflight, preflight_started.elapsed().as_secs_f64());
     state.save(work)?;
 
-    run_from(&mut state, BuildStage::Extract, work, catalog, context)
+    run_from(&mut state, BuildStage::Extract, work, context)
 }
 
 /// Resumes a previously interrupted or size-limited build from its last checkpoint.
-pub fn resume(work: &Path, changes: ResumeChanges, catalog: &Catalog, context: &JobContext) -> Result<BuildReport> {
+pub fn resume(work: &Path, changes: ResumeChanges, _catalog: &Catalog, context: &JobContext) -> Result<BuildReport> {
     let mut state = BuildState::load(work)
         .ok_or_else(|| IsoError::Invalid(format!("no valid build.json found in {}", work.display())))?;
     let next_stage = apply_resume_changes(&mut state, &changes)?;
+    if let Some(path) = &state.oversized_iso
+        && path != &work.join("oversized.iso")
+    {
+        return Err(IsoError::Invalid("Unexpected staged ISO path in build.json".into()));
+    }
+    if next_stage <= BuildStage::Commit {
+        check_update_sources(&state.recipe.updates, &state.update_digests)?;
+    }
+    let bytes = state.oversized_bytes.unwrap_or_else(|| {
+        fs::metadata(&state.source_iso).map_or(0, |info| info.len())
+    });
+    preflight::paths::check(work, &state.source_iso, &state.recipe.updates, &state.output, bytes)
+        .map_err(|issue| IsoError::Preflight(vec![issue]))?;
     state.save(work)?;
-    run_from(&mut state, next_stage, work, catalog, context)
+    run_from(&mut state, next_stage, work, context)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::recipe::BuildOptions;
+
+    #[test]
+    fn publishing_a_copy_preserves_an_existing_image_and_foreign_partial() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("new.iso");
+        let target = temp.path().join("final.iso");
+        let partial = temp.path().join("final.iso.partial");
+        let cancel = CancelToken::new();
+        fs::write(&source, b"new").unwrap();
+        fs::write(&target, b"old").unwrap();
+        fs::write(&partial, b"other").unwrap();
+        assert!(copy_then_publish(&source, &target, &cancel).is_err());
+        assert_eq!(fs::read(&partial).unwrap(), b"other");
+        fs::remove_file(&partial).unwrap();
+        let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&target).unwrap();
+        assert!(move_file_across_volumes(&source, &target, &cancel).is_err());
+        assert!(copy_then_publish(&source, &target, &cancel).is_err());
+        drop(lock);
+        assert!(!partial.exists());
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        assert_eq!(fs::read(&source).unwrap(), b"new");
+        copy_then_publish(&source, &target, &cancel).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert_eq!(fs::read(&source).unwrap(), b"new");
+    }
+
+    #[test]
+    fn cancelling_or_failing_a_copy_never_publishes_partial_data() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("boot.wim");
+        fs::write(&output, b"previous").unwrap();
+        for stop in [false, true] {
+            let cancel = CancelToken::new();
+            let result = crate::isowrite::publish_file(&output, &cancel, |file, _| {
+                file.write_all(b"first block").unwrap();
+                if stop {
+                    cancel.cancel();
+                    Ok(())
+                } else {
+                    Err(IsoError::Invalid("simulated full drive".into()))
+                }
+            });
+            assert!(result.is_err());
+            assert_eq!(fs::read(&output).unwrap(), b"previous");
+            assert!(!dir.path().join("boot.wim.partial").exists());
+        }
+    }
 
     fn sample_image() -> ImageInfo {
         ImageInfo {
@@ -1147,6 +1268,7 @@ mod tests {
             stage_reached: stage,
             mounted_image: None,
             update_digests: Vec::new(),
+            drivers: Vec::new(),
             deferred_items: Vec::new(),
             warnings: Vec::new(),
             stages: Vec::new(),
@@ -1326,6 +1448,24 @@ mod tests {
     }
 
     #[test]
+    fn update_selection_cannot_change_before_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("update.msu");
+        fs::write(&file, b"first").unwrap();
+        let paths = vec![file.display().to_string()];
+        let expected = vec![UpdateDigest { source: file.clone(), staged: PathBuf::new(), sha256: sha256_file(&file).unwrap() }];
+        assert!(check_update_sources(&paths, &[]).is_err());
+        assert!(check_update_sources(&["another.msu".to_owned()], &expected).is_err());
+        fs::write(&file, b"other").unwrap();
+        let mut state = sample_state(BuildStage::Mount, BuildStatus::InProgress);
+        state.recipe.updates = paths;
+        state.update_digests = expected;
+        let work = dir.path().join("work");
+        assert!(matches!(stage_updates(&mut state, &work), Err(IsoError::Engine(EngineError::Checksum { .. }))));
+        assert!(!work.exists());
+    }
+
+    #[test]
     fn stage_updates_records_sha256_and_refuses_tampered_file() {
         let dir = tempfile::tempdir().unwrap();
         let work = dir.path().join("work");
@@ -1334,6 +1474,7 @@ mod tests {
 
         let mut state = sample_state(BuildStage::Mount, BuildStatus::InProgress);
         state.recipe.updates = vec![update.display().to_string()];
+        state.update_digests.push(UpdateDigest { source: update.clone(), staged: PathBuf::new(), sha256: sha256_file(&update).unwrap() });
         stage_updates(&mut state, &work).unwrap();
         assert_eq!(state.update_digests.len(), 1);
         assert!(state.update_digests[0].staged.is_file());

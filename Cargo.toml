@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.2.2"
+version = "2.2.3"
 edition = "2024"
 license = "MIT"
 authors = ["Nordan"]
@@ -49,6 +49,7 @@ windows = { version = "0.62", features = [
     "ApplicationModel",
     "UI_ViewManagement",
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Dwm",

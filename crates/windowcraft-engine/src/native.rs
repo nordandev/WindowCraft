@@ -2,7 +2,6 @@
 //! Maps catalog operations onto the native adapters.
 
 use crate::atomicfs::{atomic_write, hosts_with, hosts_without, sanitize_blocklist};
-use crate::cleaner::clean_dir;
 use crate::dism::{DismSession, enable_online_feature};
 use crate::download::{block_on, download, fetch_text_pinned};
 use crate::error::{EngineError, Result};
@@ -10,12 +9,14 @@ use crate::executor::NativeRunner;
 use crate::jobs::CancelToken;
 use crate::process::{run, run_ok};
 use crate::registry::{RegPath, RegistryScope};
-use crate::security::{AclGuard, SID_ADMINISTRATORS, SID_EVERYONE, add_deny, clear_deny, delete_mask, rights_mask};
+use crate::security::{AclGuard, SID_ADMINISTRATORS, SID_EVERYONE, add_deny, delete_mask, rights_mask};
 use crate::win::{expand_env, system32};
 use crate::{appx, dns, fixes, packages, power, shell, sysinfo, tasks, wmi};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windowcraft_config::{AclRights, App, NativeOp};
+
+pub(crate) mod state;
 
 const SHORT: Duration = Duration::from_secs(120);
 const LONG: Duration = Duration::from_secs(60 * 60);
@@ -32,10 +33,18 @@ fn hosts_path() -> PathBuf {
     system32(r"drivers\etc\hosts")
 }
 
+pub(crate) fn validate_folder(path: &Path) -> Result<()> {
+    let io = |error| EngineError::io(path.display().to_string(), error);
+    if !crate::cleaner::plain_root(path) || std::fs::read_dir(path).map_err(io)?.next().is_some() {
+        return Err(EngineError::Invalid(format!("Refusing to change a non-empty or redirected folder: {}", path.display())));
+    }
+    Ok(())
+}
+
 fn block_directory(path: &Path) -> Result<()> {
     let existed = path.try_exists().map_err(|e| EngineError::io(path.display().to_string(), e))?;
     if existed {
-        clean_dir(path);
+        validate_folder(path)?;
     } else {
         std::fs::create_dir_all(path).map_err(|e| EngineError::io(path.display().to_string(), e))?;
     }
@@ -69,32 +78,25 @@ fn find_edge_setup(application: &Path) -> Option<PathBuf> {
     candidates.pop()
 }
 
-fn with_edge_marker(marker: &Path, uninstall: impl FnOnce() -> Result<()>) -> Result<()> {
-    let parent = marker.parent().expect("Edge marker has a parent");
-    let created = match std::fs::create_dir(parent) {
-        Ok(()) => true,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
-        Err(e) => return Err(EngineError::io(parent.display().to_string(), e)),
-    };
-    let result = match std::fs::File::create_new(marker) {
-        Ok(file) => {
-            drop(file);
-            let result = uninstall();
-            match std::fs::remove_file(marker) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(EngineError::io(marker.display().to_string(), e)),
-                _ => result,
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => uninstall(),
-        Err(e) => Err(EngineError::io(marker.display().to_string(), e)),
-    };
-    if created {
-        remove_empty_directory(parent)?;
+pub(crate) fn edge_uninstaller_available() -> Result<bool> {
+    let path = PathBuf::from(expand_env(r"%ProgramFiles(x86)%\Microsoft\Edge\Application"));
+    if !path.join("msedge.exe").is_file() || find_edge_setup(&path).is_none() {
+        return Ok(false);
     }
-    result
+    for branch in [r"SOFTWARE\WOW6432Node", "SOFTWARE"] {
+        let key = RegPath::parse(&format!(r"HKLM\{branch}\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge"))?;
+        if RegistryScope::System.open(&key)?.is_some() {
+            return Ok(!matches!(RegistryScope::System.read(&key, "NoRemove")?, Some(crate::RegValue::DWord(1)))
+                && RegistryScope::System.read(&key, "UninstallString")?.is_some());
+        }
+    }
+    Ok(false)
 }
 
 fn remove_edge(cancel: &CancelToken) -> Result<()> {
+    if !edge_uninstaller_available()? {
+        return Err(EngineError::Unsupported("Windows does not offer Edge removal on this device".into()));
+    }
     let root = std::env::var_os("ProgramFiles(x86)").ok_or_else(|| EngineError::NotFound("ProgramFiles(x86)".into()))?;
     let application = PathBuf::from(root).join(r"Microsoft\Edge\Application");
     let browser = application.join("msedge.exe");
@@ -103,23 +105,22 @@ fn remove_edge(cancel: &CancelToken) -> Result<()> {
         return Ok(());
     }
     let setup = find_edge_setup(&application).ok_or_else(|| EngineError::NotFound("Microsoft Edge uninstaller".into()))?;
-    // A file at the legacy Edge path unlocks the official uninstaller.
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
-    let marker = PathBuf::from(root).join(r"SystemApps\Microsoft.MicrosoftEdge_8wekyb3d8bbwe\MicrosoftEdge.exe");
-    let arguments = ["--uninstall", "--system-level", "--force-uninstall", "--delete-profile"];
-    with_edge_marker(&marker, || {
-        let output = run(&setup, &arguments, cancel, LONG, |_| {})?;
-        if installed()? {
-            return Err(EngineError::Message(format!(
-                "Microsoft Edge is still installed. Setup returned code {}. Windows may block removal on this device.",
-                output.code
-            )));
-        }
-        Ok(())
-    })
+    let runtime = PathBuf::from(expand_env(r"%ProgramFiles(x86)%\Microsoft\EdgeWebView\Application"));
+    let had_runtime = runtime.is_dir();
+    let output = run(&setup, &["--uninstall", "--system-level"], cancel, LONG, |_| {})?;
+    if had_runtime && !runtime.is_dir() {
+        return Err(EngineError::Message("WebView2 is no longer present after Edge setup".into()));
+    }
+    if installed()? || output.code != 0 {
+        return Err(EngineError::Message(format!(
+            "Edge removal was not confirmed. Setup returned code {}. Check Installed apps in Windows Settings.",
+            output.code
+        )));
+    }
+    Ok(())
 }
 
-fn onedrive_setup() -> Option<PathBuf> {
+pub(crate) fn onedrive_setup() -> Option<PathBuf> {
     let root = PathBuf::from(std::env::var_os("SystemRoot")?);
     [root.join(r"System32\OneDriveSetup.exe"), root.join(r"SysWOW64\OneDriveSetup.exe")]
         .into_iter()
@@ -129,40 +130,14 @@ fn onedrive_setup() -> Option<PathBuf> {
 /// Uninstalls OneDrive with the user's files shielded by a temporary DENY.
 /// The guard restores the original ACL on success, failure, timeout or panic.
 fn remove_onedrive(cancel: &CancelToken) -> Result<()> {
+    let setup = onedrive_setup().ok_or_else(|| EngineError::NotFound("OneDrive uninstaller".into()))?;
     let folder = std::env::var_os("OneDrive").map(PathBuf::from).filter(|path| path.is_dir());
     let guard = folder.as_deref().map(|path| AclGuard::deny(path, SID_ADMINISTRATORS, delete_mask())).transpose()?;
-
-    if let Some(setup) = onedrive_setup() {
-        run_ok(&setup, &["/uninstall"], cancel, Duration::from_secs(15 * 60))?;
-    }
-    shell::kill_matching("FileCoAuth")?;
-    shell::kill_matching("explorer")?;
-
-    let mut leftovers = Vec::new();
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        leftovers.push(PathBuf::from(local).join(r"Microsoft\OneDrive"));
-    }
-    if let Some(data) = std::env::var_os("ProgramData") {
-        leftovers.push(PathBuf::from(data).join("Microsoft OneDrive"));
-    }
-    for path in leftovers {
-        clean_dir(&path);
-        // Anything still open stays behind and is harmless.
-        let _ = std::fs::remove_dir(&path);
-    }
-
+    run_ok(&setup, &["/uninstall"], cancel, Duration::from_secs(15 * 60))?;
     if let Some(guard) = guard {
         guard.restore()?;
     }
-
-    // Only an empty folder is removed, never one that holds user files.
-    if let Some(path) = &folder
-        && std::fs::remove_dir(path).is_ok()
-    {
-        let environment = RegPath::parse(r"HKCU\Environment")?;
-        RegistryScope::System.write_opt(&environment, "OneDrive", None)?;
-    }
-    shell::restart_explorer()
+    Ok(())
 }
 
 fn profile_backup(target: &Path) -> PathBuf {
@@ -172,26 +147,32 @@ fn profile_backup(target: &Path) -> PathBuf {
     ))
 }
 
-/// Writes the WindowCraft profile to `target`. The user's own profile goes to
-/// `.bak` first. Installing over an earlier WindowCraft profile keeps that
-/// backup, so removing it later still restores the user's file.
+fn read_profile(target: &Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(target) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(EngineError::io(target.display().to_string(), error)),
+    }
+}
+
 fn install_profile_at(target: &Path) -> Result<()> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(|e| EngineError::io(parent.display().to_string(), e))?;
     }
-    let ours = std::fs::read_to_string(target).is_ok_and(|text| text.starts_with(PROFILE_MARKER));
-    let backup = profile_backup(target);
-    let kept = if ours { std::fs::read(&backup).ok() } else { None };
-    atomic_write(target, PROFILE.as_bytes())?;
-    match kept {
-        Some(content) => std::fs::write(&backup, content).map_err(|e| EngineError::io(backup.display().to_string(), e)),
-        // Nothing of the user's existed, so the copy atomic_write made is ours.
-        None if ours => {
-            let _ = std::fs::remove_file(&backup);
-            Ok(())
-        }
-        None => Ok(()),
+    let previous = read_profile(target)?;
+    if previous.as_deref() == Some(PROFILE.as_bytes()) {
+        return Ok(());
     }
+    let backup = profile_backup(target);
+    if previous.as_ref().is_some_and(|bytes| bytes.starts_with(PROFILE_MARKER.as_bytes()))
+        || backup.try_exists().map_err(|e| EngineError::io(backup.display().to_string(), e))?
+    {
+        return Err(EngineError::Invalid("Keep the edited profile and its backup before installing again".into()));
+    }
+    if let Some(previous) = &previous {
+        crate::atomicfs::write_new(&backup, previous)?;
+    }
+    crate::atomicfs::replace(target, PROFILE.as_bytes())
 }
 
 fn install_profile() -> Result<()> {
@@ -203,20 +184,16 @@ fn uninstall_profile() -> Result<()> {
 }
 
 fn uninstall_profile_at(target: &Path) -> Result<()> {
-    let target = target.to_path_buf();
-    // A profile the user wrote after installing ours is theirs to keep.
-    if std::fs::read_to_string(&target).is_ok_and(|text| !text.starts_with(PROFILE_MARKER)) {
-        return Ok(());
+    let Some(current) = read_profile(target)? else { return Ok(()) };
+    if current != PROFILE.as_bytes() {
+        return Err(EngineError::Invalid("The PowerShell profile changed. Its contents and backup were kept.".into()));
     }
-    let backup = profile_backup(&target);
-    if backup.exists() {
-        std::fs::rename(&backup, &target).map_err(|e| EngineError::io(target.display().to_string(), e))
+    let backup = profile_backup(target);
+    if let Some(original) = read_profile(&backup)? {
+        crate::atomicfs::replace(target, &original)?;
+        std::fs::remove_file(&backup).map_err(|e| EngineError::io(backup.display().to_string(), e))
     } else {
-        match std::fs::remove_file(&target) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(EngineError::io(target.display().to_string(), error)),
-        }
+        std::fs::remove_file(target).map_err(|e| EngineError::io(target.display().to_string(), e))
     }
 }
 
@@ -236,6 +213,11 @@ fn powershell_profile_path() -> Result<PathBuf> {
     Ok(PathBuf::from(text).join(r"PowerShell\Microsoft.PowerShell_profile.ps1"))
 }
 
+fn expected_publisher(file: &str, publisher: Option<&str>) -> bool {
+    matches!((file, publisher),
+        ("OOSU10.exe", Some("O&O Software GmbH")) | ("Autologon.exe", Some("Microsoft Corporation")))
+}
+
 fn winget_install(id: &str, cancel: &CancelToken) -> Result<()> {
     let app = App {
         id: id.to_owned(),
@@ -251,6 +233,15 @@ fn winget_install(id: &str, cancel: &CancelToken) -> Result<()> {
 }
 
 impl NativeRunner for SystemRunner {
+    fn clean_temp(&self, cancel: &CancelToken) -> Result<crate::cleaner::CleanResult> {
+        cancel.check()?;
+        Ok(crate::cleaner::clean_temporary_files())
+    }
+
+    fn remove_appx(&self, pattern: &str, cancel: &CancelToken) -> Result<appx::RemovalReport> {
+        appx::remove_checked(pattern, cancel)
+    }
+
     fn remaining_appx(&self, patterns: &[&str]) -> Result<Option<String>> {
         appx::still_installed(patterns)
     }
@@ -270,15 +261,7 @@ impl NativeRunner for SystemRunner {
             NativeOp::KillProcesses { pattern } => shell::kill_matching(pattern).map(drop),
             NativeOp::RemoveAppx { pattern } => appx::remove(pattern, cancel).map(drop),
             NativeOp::MarkAppxEndOfLife { pattern } => appx::mark_end_of_life(pattern),
-            NativeOp::Hibernate { enabled } => {
-                // Firmware without S4 has nothing to turn back on, and powercfg
-                // fails there, which used to fail the rollback of this tweak.
-                if *enabled && !power::firmware_supports_hibernation() {
-                    return Ok(());
-                }
-                let state = if *enabled { "on" } else { "off" };
-                run_ok(&system32("powercfg.exe"), &["/hibernate", state], cancel, SHORT).map(drop)
-            }
+            NativeOp::Hibernate { enabled } => state::set_hibernation(*enabled, cancel),
             // A target that does not exist has nothing to protect.
             NativeOp::AclDeny { path, sid, rights } => {
                 match add_deny(Path::new(&expand_env(path)), sid, rights_mask(*rights)) {
@@ -286,24 +269,16 @@ impl NativeRunner for SystemRunner {
                     other => other,
                 }
             }
-            NativeOp::AclClearDeny { path, sid } => match clear_deny(Path::new(&expand_env(path)), sid) {
-                Err(error) if error.is_not_found() => Ok(()),
-                other => other.map(drop),
-            },
+            NativeOp::AclClearDeny { .. } | NativeOp::UnblockDirectory { .. } => {
+                Err(EngineError::Unsupported("Changing permissions requires a saved ACL".into()))
+            }
             NativeOp::BlockDirectory { path } => block_directory(Path::new(&expand_env(path))),
-            NativeOp::UnblockDirectory { path } => {
-                match clear_deny(Path::new(&expand_env(path)), SID_EVERYONE) {
-                    Err(error) if error.is_not_found() => Ok(()),
-                    other => other.map(drop),
-                }
-            }
-            NativeOp::TempCleanup => {
-                crate::cleaner::clean_temporary_files();
-                Ok(())
-            }
+            NativeOp::TempCleanup => self.clean_temp(cancel).map(drop),
             NativeOp::DiskCleanup => {
                 let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
-                crate::process::disk_cleanup(&drive, cancel, LONG)?;
+                crate::process::disk_cleanup(&drive, cancel, LONG).map(drop)
+            }
+            NativeOp::ResetComponentBase => {
                 let arguments = ["/online", "/Cleanup-Image", "/StartComponentCleanup", "/ResetBase"];
                 run_ok(&system32("Dism.exe"), &arguments, cancel, LONG).map(drop)
             }
@@ -312,7 +287,7 @@ impl NativeRunner for SystemRunner {
             NativeOp::RemoveEdge => remove_edge(cancel),
             NativeOp::RemoveOnedrive => remove_onedrive(cancel),
             NativeOp::WingetInstall { id } => winget_install(id, cancel),
-            NativeOp::ReservedStorage { enabled } => DismSession::online()?.set_reserved_storage(*enabled),
+            NativeOp::ReservedStorage { enabled } => state::set_reserved_storage(*enabled),
             NativeOp::HostsBlock { section, url, sha256 } => {
                 let list = sanitize_blocklist(&block_on(fetch_text_pinned(url, sha256))??);
                 if list.is_empty() {
@@ -332,17 +307,17 @@ impl NativeRunner for SystemRunner {
                 Ok(())
             }
             NativeOp::RegDeleteTree { path } => RegistryScope::System.delete_tree(&RegPath::parse(path)?),
-            NativeOp::Teredo { enabled } => {
-                let state = if *enabled { "default" } else { "disabled" };
-                let arguments = ["interface", "teredo", "set", "state", state];
-                run_ok(&system32("netsh.exe"), &arguments, cancel, SHORT).map(drop)
-            }
+            NativeOp::Teredo { enabled } => state::set_teredo(if *enabled { 0 } else { 4 }, cancel),
             NativeOp::Ipv6Binding { enabled } => wmi::set_ipv6_binding(*enabled),
             NativeOp::DownloadAndRun { url, file, args } => {
                 let destination = crate::win::local_app_dir().join(file);
                 block_on(download(url, &destination, None, cancel, |_, _| {}))??;
-                if !crate::authenticode::verify_file(&destination).trusted {
-                    return Err(EngineError::Invalid(format!("{file} failed signature verification")));
+                use std::os::windows::fs::OpenOptionsExt;
+                let _lock = std::fs::OpenOptions::new().read(true).share_mode(1).open(&destination)
+                    .map_err(|e| EngineError::io(destination.display().to_string(), e))?;
+                let trust = crate::authenticode::verify_file(&destination);
+                if !trust.trusted || !expected_publisher(file, trust.publisher.as_deref()) {
+                    return Err(EngineError::Invalid(format!("{file} failed publisher verification")));
                 }
                 shell::launch(&destination.display().to_string(), args.as_deref())
             }
@@ -421,21 +396,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn edge_marker_is_temporary_even_when_uninstall_fails() {
-        let root = tempfile::tempdir().unwrap();
-        let directory = root.path().join("Edge");
-        let marker = directory.join("MicrosoftEdge.exe");
-        let result = with_edge_marker(&marker, || {
-            assert!(marker.is_file());
-            Err(EngineError::Cancelled)
-        });
-        assert!(matches!(result, Err(EngineError::Cancelled)));
-        assert!(!directory.exists());
+    fn downloads_require_their_own_publisher() {
+        assert!(expected_publisher("OOSU10.exe", Some("O&O Software GmbH")));
+        assert!(!expected_publisher("OOSU10.exe", Some("Microsoft Corporation")));
+        assert!(!expected_publisher("Autologon.exe", None));
+    }
 
-        std::fs::create_dir(&directory).unwrap();
-        std::fs::write(&marker, b"existing").unwrap();
-        with_edge_marker(&marker, || Ok(())).unwrap();
-        assert_eq!(std::fs::read(&marker).unwrap(), b"existing");
+    #[test]
+    fn a_nonempty_folder_is_never_cleared_to_block_an_installer() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("keep.txt");
+        std::fs::write(&data, b"saved").unwrap();
+        assert!(block_directory(root.path()).is_err());
+        assert_eq!(std::fs::read(data).unwrap(), b"saved");
     }
 
     #[test]
@@ -476,6 +449,21 @@ mod tests {
         uninstall_profile_at(&target).unwrap();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "# mine\n");
         assert!(!profile_backup(&target).exists());
+    }
+
+    #[test]
+    fn removing_an_edited_or_non_utf8_profile_keeps_both_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.ps1");
+        let backup = profile_backup(&path);
+        std::fs::write(&backup, b"prior backup").unwrap();
+        for bytes in [vec![0xff, 0xfe, 0x41, 0], format!("{PROFILE}\n# user content").into_bytes()] {
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(uninstall_profile_at(&path).is_err());
+            assert!(install_profile_at(&path).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert_eq!(std::fs::read(&backup).unwrap(), b"prior backup");
+        }
     }
 
     #[test]

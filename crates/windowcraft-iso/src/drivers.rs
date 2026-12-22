@@ -1,9 +1,9 @@
 // Made by Nordan
 //! Driver export, deduplication and injection.
 
-use crate::error::Result;
-use rayon::prelude::*;
-use std::collections::HashMap;
+use crate::error::{IsoError, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use windowcraft_engine::dism::{DismSession, DriverInfo};
 
@@ -36,9 +36,12 @@ pub fn parse_inf(text: &str) -> Option<InfFacts> {
 
     let driver_ver = driver_ver?;
     let (date, version) = driver_ver.split_once(',')?;
-    let mut parts = date.trim().split(['/', '-']).filter_map(|part| part.trim().parse::<u32>().ok());
-    let (month, day, year) = (parts.next()?, parts.next()?, parts.next()?);
-    let version = version.trim().split('.').filter_map(|part| part.trim().parse().ok()).collect();
+    let mut parts = date.trim().split(['/', '-']).map(|p| p.trim().parse::<u32>().ok());
+    let (month, day, year) = (parts.next()??, parts.next()??, parts.next()??);
+    if parts.next().is_some() || class.is_empty() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let version = version.trim().split('.').map(|part| part.trim().parse().ok()).collect::<Option<Vec<_>>>()?;
     Some(InfFacts { class, date: (year, month, day), version })
 }
 
@@ -56,12 +59,11 @@ impl DriverPackage {
     }
 
     fn key(&self) -> String {
-        self.inf.file_name().map_or_else(String::new, |name| name.to_string_lossy().to_lowercase())
+        self.inf.to_string_lossy().to_lowercase()
     }
 }
 
-/// Keeps the newest package per INF name, comparing `DriverVer` date, then
-/// version.
+/// Driver Store folders distinguish packages that share an INF name but support different hardware.
 pub fn deduplicate(packages: Vec<DriverPackage>) -> Vec<DriverPackage> {
     let mut newest: HashMap<String, DriverPackage> = HashMap::new();
     for package in packages {
@@ -79,30 +81,115 @@ pub fn deduplicate(packages: Vec<DriverPackage>) -> Vec<DriverPackage> {
     unique
 }
 
-/// Splits packages into boot-image and install-image sets.
+/// Setup and the installed system both need the storage controller.
 pub fn partition_by_target(packages: Vec<DriverPackage>) -> (Vec<DriverPackage>, Vec<DriverPackage>) {
-    packages.into_iter().partition(DriverPackage::is_boot_critical)
+    let boot = packages.iter().filter(|package| package.is_boot_critical()).cloned().collect();
+    (boot, packages)
 }
 
-fn package_from(info: &DriverInfo, export_root: &Path) -> Option<DriverPackage> {
-    let directory = info.inf_path.parent()?;
-    let bytes = std::fs::read(&info.inf_path).ok()?;
-    let facts = parse_inf(&windowcraft_engine::process::decode(&bytes))?;
-    let folder = directory.file_name()?;
-    let exported = export_root.join(folder);
-    crate::pipeline::copy_tree(directory, &exported, None).ok()?;
-    Some(DriverPackage { inf: exported.join(info.inf_path.file_name()?), directory: exported, facts })
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DriverTarget {
+    pub inf: PathBuf,
+    pub boot: bool,
+    pub install: bool,
+    pub sha256: String,
 }
 
-/// Copies third-party drivers from the driver store into `export_root`.
+fn read_inf(path: &Path) -> Result<InfFacts> {
+    let bytes = std::fs::read(path).map_err(|e| IsoError::io(path.display().to_string(), e))?;
+    parse_inf(&windowcraft_engine::process::decode(&bytes))
+        .ok_or_else(|| IsoError::Invalid(format!("Cannot read Class and DriverVer from {}", path.display())))
+}
+
+fn package_from(info: &DriverInfo, root: &Path, copied: &mut HashSet<PathBuf>) -> Result<DriverPackage> {
+    let path = &info.inf_path;
+    let invalid = || IsoError::Invalid(format!("Invalid Driver Store path {}", path.display()));
+    let directory = path.parent().ok_or_else(invalid)?;
+    let folder = directory.file_name().ok_or_else(invalid)?;
+    let filename = path.file_name().ok_or_else(invalid)?;
+    let facts = read_inf(path)?;
+    let exported = root.join(folder);
+    if !copied.contains(directory) {
+        if exported.exists() {
+            return Err(IsoError::Invalid(format!("Driver destination already exists: {}", exported.display())));
+        }
+        crate::pipeline::copy_tree(directory, &exported, None)?;
+        copied.insert(directory.to_owned());
+    }
+    let inf = exported.join(filename);
+    if !inf.is_file() {
+        return Err(invalid());
+    }
+    Ok(DriverPackage { inf, directory: exported, facts })
+}
+
+fn export_packages(drivers: &[DriverInfo], root: &Path) -> (Vec<DriverPackage>, Vec<String>) {
+    let mut packages = Vec::new();
+    let mut warnings = Vec::new();
+    let mut copied = HashSet::new();
+    for driver in drivers.iter().filter(|info| !info.in_box) {
+        match package_from(driver, root, &mut copied) {
+            Ok(package) => packages.push(package),
+            Err(error) => warnings.push(format!("Skipped driver {}. {error}", driver.inf_path.display())),
+        }
+    }
+    (deduplicate(packages), warnings)
+}
+
+/// Copies drivers from the Driver Store, failing if the caller would receive an incomplete set.
 pub fn export_system_drivers(export_root: &Path) -> Result<Vec<DriverPackage>> {
-    let drivers: Vec<DriverInfo> = DismSession::online()?.drivers()?;
-    let packages = drivers
-        .par_iter()
-        .filter(|info| !info.in_box)
-        .filter_map(|info| package_from(info, export_root))
-        .collect();
-    Ok(deduplicate(packages))
+    let drivers = DismSession::online()?.drivers()?;
+    let (packages, warnings) = export_packages(&drivers, export_root);
+    if warnings.is_empty() { Ok(packages) } else { Err(IsoError::Invalid(warnings.join("\n"))) }
+}
+
+pub(crate) fn stage(state: &mut crate::BuildState, root: &Path) -> Result<Vec<DriverPackage>> {
+    let architecture = windowcraft_engine::sysinfo::query()?.architecture;
+    if architecture == "unknown" || !state.edition.architecture.eq_ignore_ascii_case(architecture) {
+        return Err(IsoError::Invalid(format!(
+            "Cannot inject {architecture} drivers into a {} image", state.edition.architecture
+        )));
+    }
+    let drivers = DismSession::online()?.drivers()?;
+    crate::pipeline::remove_media(root)?;
+    let (packages, warnings) = export_packages(&drivers, root);
+    for warning in warnings {
+        state.push_warning(warning);
+    }
+    state.drivers.clear();
+    for package in &packages {
+        let inf = package.inf.strip_prefix(root).map_err(|e| IsoError::Invalid(e.to_string()))?;
+        state.drivers.push(DriverTarget {
+            inf: inf.to_owned(),
+            sha256: windowcraft_engine::download::sha256_file(&package.inf)?,
+            install: true,
+            boot: package.is_boot_critical(),
+        });
+    }
+    if !state.drivers.iter().any(|target| target.boot) {
+        state.push_warning("No third-party storage driver was exported. Check that the image supports the disk controller.");
+    }
+    Ok(packages)
+}
+
+pub(crate) fn boot_packages(targets: &[DriverTarget], root: &Path) -> Result<Vec<DriverPackage>> {
+    targets.iter().filter(|target| target.boot).map(|target| {
+        let mut parts = target.inf.components();
+        if !matches!((parts.next(), parts.next(), parts.next()),
+            (Some(std::path::Component::Normal(_)), Some(std::path::Component::Normal(_)), None)) {
+            return Err(IsoError::Invalid("Invalid staged driver path".into()));
+        }
+        let inf = root.join(&target.inf);
+        let facts = read_inf(&inf)?;
+        let directory = inf.parent().ok_or_else(|| IsoError::Invalid("Missing driver directory".into()))?.to_owned();
+        let package = DriverPackage { inf, directory, facts };
+        if !target.install || !package.is_boot_critical()
+            || windowcraft_engine::download::sha256_file(&package.inf)? != target.sha256
+        {
+            return Err(IsoError::Invalid(format!("Staged driver changed: {}", package.inf.display())));
+        }
+        Ok(package)
+    }).collect()
 }
 
 /// Injects packages into a mounted image.
@@ -175,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn storage_drivers_go_to_the_boot_image() {
+    fn storage_drivers_go_to_both_images() {
         let packages = vec![
             package("nvme.inf", "SCSIAdapter", (2024, 1, 1), &[1]),
             package("sata.inf", "hdc", (2024, 1, 1), &[1]),
@@ -183,7 +270,37 @@ mod tests {
         ];
         let (boot, install) = partition_by_target(packages);
         assert_eq!(boot.len(), 2);
-        assert_eq!(install.len(), 1);
+        assert_eq!(install.len(), 3);
+        assert!(boot.iter().all(|p| install.contains(p)));
+    }
+
+    #[test]
+    fn export_accounts_for_packages_with_shared_names_or_bad_sources() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let mut infos = Vec::new();
+        for folder in ["nvme.inf_amd64_a", "nvme.inf_amd64_b", "malformed", "blocked"] {
+            let directory = source.path().join(folder);
+            std::fs::create_dir(&directory).unwrap();
+            let inf_path = directory.join("nvme.inf");
+            let body = if folder == "malformed" {
+                "Class=HDC\nDriverVer=01/05/2024,1.x.2".into()
+            } else {
+                format!("Class=HDC\nDriverVer=01/05/2024,1.0\n[Models]\n%Disk%=Setup,PCI\\{folder}")
+            };
+            std::fs::write(&inf_path, body).unwrap();
+            infos.push(DriverInfo { inf_path, in_box: false });
+        }
+        std::fs::write(target.path().join("blocked"), b"keep").unwrap();
+        let (packages, warnings) = export_packages(&infos, target.path());
+        assert_eq!(packages.len(), 2);
+        assert_ne!(packages[0].inf, packages[1].inf);
+        assert_eq!(warnings.len(), 2);
+        assert!(warnings[0].contains("malformed"));
+        assert!(warnings[1].contains("blocked"));
+        assert_eq!(std::fs::read(target.path().join("blocked")).unwrap(), b"keep");
+        let (boot, install) = partition_by_target(packages);
+        assert_eq!(boot, install);
     }
 
     #[test]

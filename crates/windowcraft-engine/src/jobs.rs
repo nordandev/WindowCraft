@@ -47,6 +47,9 @@ impl LogRing {
     }
 
     pub fn push(&self, line: impl Into<String>) {
+        if self.capacity == 0 {
+            return;
+        }
         if let Ok(mut lines) = self.inner.lock() {
             if lines.len() == self.capacity {
                 lines.pop_front();
@@ -188,6 +191,17 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zero_capacity_never_buffers_lines() {
+        let ring = LogRing::new(0);
+        for _ in 0..100 {
+            ring.push("discard");
+        }
+        assert!(ring.is_empty());
+        assert_eq!(ring.len(), 0);
+        assert!(ring.snapshot().is_empty());
+    }
 
     #[test]
     fn log_ring_evicts_oldest() {

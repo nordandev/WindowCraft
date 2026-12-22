@@ -307,7 +307,7 @@ mod tests {
         assert_eq!(catalog.presets, localized.presets);
         let disable = localized.update_mode("disabled").unwrap();
         assert_ne!(disable.description, catalog.update_mode("disabled").unwrap().description);
-        assert!(localized.english_text("tweak", "telemetry").unwrap().contains("Turn off Windows telemetry"));
+        assert!(localized.english_text("tweak", "telemetry").unwrap().contains("Limit Windows telemetry"));
         assert!(catalog.english_text("tweak", "telemetry").is_none(), "English needs no second copy");
     }
 

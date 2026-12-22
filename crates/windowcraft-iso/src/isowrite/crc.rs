@@ -2,8 +2,8 @@
 //! CRC-ITU-T (CRC-16 CCITT) and ECMA-167 descriptor tag helpers.
 
 /// UDF 1.50 uses ECMA-167 descriptor version 2 (NSR02).
-pub const DESCRIPTOR_VERSION: u16 = 2;
-pub const TAG_SERIAL_NUMBER: u16 = 1;
+pub(super) const DESCRIPTOR_VERSION: u16 = 2;
+pub(super) const TAG_SERIAL_NUMBER: u16 = 1;
 
 const CRC_POLY: u16 = 0x1021;
 
@@ -30,7 +30,7 @@ const fn build_table() -> [u16; 256] {
 const CRC_TABLE: [u16; 256] = build_table();
 
 /// Computes CRC-ITU-T (polynomial 0x1021, initial value 0) per ECMA-167 1/7.2.
-pub fn crc_itu_t(data: &[u8]) -> u16 {
+pub(super) fn crc_itu_t(data: &[u8]) -> u16 {
     let mut crc: u16 = 0;
     for &byte in data {
         let index = ((crc >> 8) ^ u16::from(byte)) as usize;
@@ -40,7 +40,7 @@ pub fn crc_itu_t(data: &[u8]) -> u16 {
 }
 
 /// Computes the ECMA-167 3/7.2.4 tag checksum over bytes 0..4 and 5..16.
-pub fn tag_checksum(tag: &[u8; 16]) -> u8 {
+pub(super) fn tag_checksum(tag: &[u8; 16]) -> u8 {
     let mut sum: u8 = 0;
     for &byte in &tag[..4] {
         sum = sum.wrapping_add(byte);
@@ -54,7 +54,7 @@ pub fn tag_checksum(tag: &[u8; 16]) -> u8 {
 /// Writes the 16-byte ECMA-167 descriptor tag at `buf[0..16]`.
 ///
 /// The CRC covers `buf[16..16 + crc_len]`. The body must already be filled in.
-pub fn finalize_tag(buf: &mut [u8], tag_id: u16, location: u32, crc_len: u16) {
+pub(super) fn finalize_tag(buf: &mut [u8], tag_id: u16, location: u32, crc_len: u16) {
     let body_end = 16 + usize::from(crc_len);
     let crc = crc_itu_t(&buf[16..body_end]);
 

@@ -251,12 +251,18 @@ pub fn edit_file(edit: impl FnOnce(&mut Value)) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut value = match windowcraft_config::parse_json(&existing) {
-        Ok(value) if value.is_object() => value,
-        _ if existing.trim().is_empty() => json!({}),
+    let existing = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    let parsed = std::str::from_utf8(&existing).ok().and_then(|text| windowcraft_config::parse_json(text).ok());
+    let mut value = match parsed {
+        Some(value) if value.is_object() => value,
+        _ if existing.iter().all(u8::is_ascii_whitespace) => json!({}),
         _ => {
-            std::fs::copy(&path, path.with_extension("json.bad")).map_err(|e| e.to_string())?;
+            windowcraft_engine::atomicfs::replace(&path.with_extension("json.bad"), &existing)
+                .map_err(|e| e.to_string())?;
             json!({})
         }
     };
@@ -371,6 +377,18 @@ mod tests {
     fn a_file_with_a_bom_is_read() {
         let parsed = Settings::parse("\u{FEFF}{\"appearance\":\"dark\"}");
         assert_eq!(parsed.appearance, Appearance::Dark);
+    }
+
+    #[test]
+    fn invalid_utf8_is_preserved_before_settings_are_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        use_test_file(Some(file.clone()));
+        let bytes = [0xff, 0xfe, 0x7b, 0];
+        std::fs::write(&file, bytes).unwrap();
+        save(&Settings::default()).unwrap();
+        assert_eq!(std::fs::read(file.with_extension("json.bad")).unwrap(), bytes);
+        use_test_file(None);
     }
 
     #[test]

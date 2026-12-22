@@ -8,6 +8,7 @@ use crate::wim::{ImageInfo, WimFile};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use windowcraft_engine::atomicfs::atomic_write;
 use windowcraft_engine::dism::{
     CapabilityEntry, DismSession, FeatureEntry, MountedImage, PackageEntry, ProvisionedAppx, state as dism_state,
@@ -176,9 +177,27 @@ fn read_services_from_hive(mount: &Path) -> Result<Vec<(String, Option<u32>)>> {
 
 struct RemoveDirOnDrop(PathBuf);
 
+fn inventory_workspace(work: &Path) -> Result<RemoveDirOnDrop> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let parent = work.join("inventory");
+    fs::create_dir_all(&parent).map_err(|e| IsoError::io(parent.display().to_string(), e))?;
+    loop {
+        let next = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = parent.join(format!("export-{}-{next}", std::process::id()));
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok(RemoveDirOnDrop(dir)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(IsoError::io(dir.display().to_string(), error)),
+        }
+    }
+}
+
 impl Drop for RemoveDirOnDrop {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+        if let Some(parent) = self.0.parent() {
+            let _ = fs::remove_dir(parent);
+        }
     }
 }
 
@@ -190,15 +209,26 @@ pub fn export_inventory(
     output_txt: &Path,
     context: &JobContext,
 ) -> Result<()> {
+    export_inventory_checked(source_iso, edition_index, work, output_txt, context, None)
+}
+
+/// Check the edition shown in the picker before reading its components.
+pub fn export_inventory_checked(
+    source_iso: &Path,
+    edition_index: u32,
+    work: &Path,
+    output_txt: &Path,
+    context: &JobContext,
+    selected: Option<&ImageInfo>,
+) -> Result<()> {
     context.cancel.check().map_err(IsoError::Engine)?;
+    let check_output = || crate::preflight::check_export(work, [source_iso], output_txt, "txt")
+        .map_err(|issue| IsoError::Preflight(vec![issue]));
+    check_output()?;
     pipeline::report_step(context, 0.05, IsoStep::ExportingInventory);
 
-    let inv_dir = work.join("inventory");
-    if inv_dir.exists() {
-        let _ = fs::remove_dir_all(&inv_dir);
-    }
-    fs::create_dir_all(&inv_dir).map_err(|e| IsoError::io(inv_dir.display().to_string(), e))?;
-    let _cleanup = RemoveDirOnDrop(inv_dir.clone());
+    let workspace = inventory_workspace(work)?;
+    let inv_dir = &workspace.0;
 
     let mount_dir = inv_dir.join("mount");
     let scratch_dir = inv_dir.join("scratch");
@@ -213,7 +243,8 @@ pub fn export_inventory(
     let chosen: ImageInfo = images
         .into_iter()
         .find(|img| img.index == edition_index)
-        .ok_or_else(|| IsoError::Invalid(format!("edition index {edition_index} not found in install image")))?;
+        .ok_or_else(|| IsoError::Preflight(vec![crate::PreflightIssue::InvalidEdition { index: edition_index }]))?;
+    crate::preflight::check_edition(selected, &chosen)?;
 
     context.cancel.check().map_err(IsoError::Engine)?;
     let is_esd = install.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("esd"));
@@ -261,6 +292,8 @@ pub fn export_inventory(
         winsxs,
     };
     let text = format_inventory(&data);
+    context.cancel.check().map_err(IsoError::Engine)?;
+    check_output()?;
     if let Some(parent) = output_txt.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -274,6 +307,24 @@ pub fn export_inventory(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inventory_cleanup_keeps_other_exports_and_preexisting_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("inventory");
+        fs::create_dir(&parent).unwrap();
+        let existing = parent.join("previous.txt");
+        fs::write(&existing, b"saved").unwrap();
+        let first = inventory_workspace(dir.path()).unwrap();
+        let second = inventory_workspace(dir.path()).unwrap();
+        let path = first.0.join("scratch");
+        fs::create_dir(&path).unwrap();
+        drop(first);
+        assert!(!path.exists());
+        assert!(second.0.exists());
+        drop(second);
+        assert_eq!(fs::read(existing).unwrap(), b"saved");
+    }
 
     #[test]
     fn formatted_inventory_has_no_bom_and_contains_every_section() {

@@ -1,5 +1,4 @@
 // Made by Nordan
-//! Messages of the Settings page, the drift check schedule and the app's own updates.
 
 use super::*;
 
@@ -12,6 +11,7 @@ pub enum SettingsMessage {
     AfterUpdates(bool),
     /// The outcome and whether the task was made to exist.
     ScheduleApplied(Result<(), String>, bool),
+    ScheduleSynced(Result<(), String>, bool),
     CheckDriftNow,
     DriftChecked(Result<Vec<Drift>, String>, String),
     UpdateMode(UpdateMode),
@@ -38,11 +38,20 @@ impl App {
                 self.settings.after_updates = on;
                 return self.save_schedule();
             }
+            SettingsMessage::ScheduleSynced(result, wanted) => {
+                self.schedule_busy = false;
+                self.schedule_error = result.err().map(|error| format_1(t(self.language, Msg::NoticeScheduleFailed), &error));
+                if wanted != self.settings.wants_schedule() {
+                    return self.save_schedule();
+                }
+            }
             SettingsMessage::ScheduleApplied(result, wanted) => {
                 self.schedule_busy = false;
-                if let Err(error) = result {
-                    self.notice = Some(format_1(t(self.language, Msg::NoticeScheduleFailed), &error));
-                } else if wanted != self.settings.wants_schedule() {
+                self.schedule_error = result.err().map(|error| format_1(t(self.language, Msg::NoticeScheduleFailed), &error));
+                if let Some(error) = &self.schedule_error {
+                    self.show_warning(error.clone());
+                }
+                if wanted != self.settings.wants_schedule() {
                     // The choice changed while the task was being written.
                     return self.save_schedule();
                 }
@@ -61,13 +70,12 @@ impl App {
                 let drift = match drift {
                     Ok(drift) => drift,
                     Err(error) => {
-                        self.notice = Some(format_1(t(self.language, Msg::NoticeDriftCheckFailed), &error));
-                        self.notice_failed.clone_from(&self.notice);
+                        self.show_warning(format_1(t(self.language, Msg::NoticeDriftCheckFailed), &error));
                         return Task::none();
                     }
                 };
                 if drift.is_empty() {
-                    self.notice = Some(t(self.language, Msg::NoticeNoDrift).to_owned());
+                    self.show_notice(t(self.language, Msg::NoticeNoDrift).to_owned());
                 }
                 self.drift = drift;
                 self.settings.last_check = windowcraft_engine::snapshot::unix_now();
@@ -104,7 +112,7 @@ impl App {
                 // It tries each version once: when the setup fails or the user
                 // declines it, the next start only shows the banner.
                 if let AppUpdate::Available(release) = &self.app_update
-                    && self.job.is_none()
+                    && self.job.is_none() && self.confirm.is_none() && self.queues().next().is_none()
                     && self.settings.auto_install_due(&release.version, app_update::is_installed_copy())
                 {
                     self.settings.update_attempted = release.version.clone();
@@ -116,7 +124,7 @@ impl App {
             SettingsMessage::InstallAppUpdate => {
                 let AppUpdate::Available(release) = &self.app_update else { return Task::none() };
                 if self.job.is_some() {
-                    self.notice = Some(t(self.language, Msg::AppUpdateAfterJob).to_owned());
+                    self.show_notice(t(self.language, Msg::AppUpdateAfterJob).to_owned());
                     return Task::none();
                 }
                 let release = release.clone();
@@ -132,12 +140,15 @@ impl App {
                 );
             }
             SettingsMessage::AppUpdateDownloaded(result) => {
-                let started = result.and_then(|setup| {
-                    app_update::start_install(&setup).map_err(|error| i18n::error_text(self.language, &error))
-                });
-                match started {
-                    // The setup replaces windowcraft.exe, so this copy closes now.
-                    Ok(()) => return iced::exit(),
+                match result {
+                    Ok(setup) => {
+                        if let AppUpdate::Downloading(release) = &self.app_update {
+                            self.app_update = AppUpdate::Available(release.clone());
+                        }
+                        if self.confirm.is_none() {
+                            return self.request_exit(ExitAction::Update(setup));
+                        }
+                    }
                     Err(error) => self.app_update = AppUpdate::Failed(error),
                 }
             }
@@ -160,7 +171,7 @@ impl App {
                     self.settings.onboarding.skip(answers);
                 }
                 if self.save_settings() {
-                    self.notice = Some(t(self.language, Msg::NoticeTipsReset).to_owned());
+                    self.show_notice(t(self.language, Msg::NoticeTipsReset).to_owned());
                 }
             }
             SettingsMessage::Language(lang) => {
@@ -175,10 +186,10 @@ impl App {
                             self.hits = windowcraft_config::search(&self.catalog, &self.query, 60);
                         }
                     }
-                    Err(error) => self.notice = Some(error),
+                    Err(error) => self.show_warning(error),
                 }
                 if let Err(error) = i18n::save_settings_language(lang) {
-                    self.notice = Some(format_1(t(self.language, Msg::NoticeFailedToSaveSettings), &error));
+                    self.show_warning(format_1(t(self.language, Msg::NoticeFailedToSaveSettings), &error));
                 }
             }
         }

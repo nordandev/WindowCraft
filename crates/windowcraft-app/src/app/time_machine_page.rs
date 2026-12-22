@@ -1,5 +1,4 @@
 // Made by Nordan
-//! Messages of the Time Machine page.
 
 use super::*;
 

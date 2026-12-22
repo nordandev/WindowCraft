@@ -91,6 +91,38 @@ pub fn list_folder(path: &str) -> Result<Vec<TaskInfo>> {
     let Some(folder) = open_folder(&service, path)? else {
         return Ok(Vec::new());
     };
+    list_tasks(&folder, path)
+}
+
+pub(crate) fn startup_tasks() -> Result<Vec<TaskInfo>> {
+    let _apartment = ComApartment::enter()?;
+    let service = connect()?;
+    let Some(root) = open_folder(&service, "\\")? else { return Ok(Vec::new()) };
+    let mut pending = vec![root];
+    let mut tasks = Vec::new();
+    while let Some(folder) = pending.pop() {
+        // SAFETY: All COM references belong to this apartment. Collections are one-based.
+        unsafe {
+            let Ok(path) = folder.Path() else { continue };
+            let path = path.to_string();
+            if path.eq_ignore_ascii_case(r"\Microsoft\Windows") {
+                continue;
+            }
+            if let Ok(found) = list_tasks(&folder, &path) {
+                tasks.extend(found);
+            }
+            let Ok(children) = folder.GetFolders(0) else { continue };
+            for index in 1..=children.Count().unwrap_or(0) {
+                if let Ok(child) = children.get_Item(&VARIANT::from(index)) {
+                    pending.push(child);
+                }
+            }
+        }
+    }
+    Ok(tasks)
+}
+
+fn list_tasks(folder: &ITaskFolder, path: &str) -> Result<Vec<TaskInfo>> {
     let fail = |error: &windows::core::Error| EngineError::windows("ITaskFolder::GetTasks", path, error);
     // SAFETY: The folder is live.
     let tasks = unsafe { folder.GetTasks(TASK_ENUM_HIDDEN) }.map_err(|error| fail(&error))?;
@@ -154,6 +186,15 @@ pub fn delete(path: &str) -> Result<bool> {
     }
 }
 
+fn set_program(definition: &ITaskDefinition, program: &str, arguments: &str) -> windows::core::Result<()> {
+    // SAFETY: The caller holds the COM apartment and all arguments live through each call.
+    unsafe {
+        let action: IExecAction = definition.Actions()?.Create(TASK_ACTION_EXEC)?.cast()?;
+        action.SetPath(&BSTR::from(program))?;
+        action.SetArguments(&BSTR::from(arguments))
+    }
+}
+
 /// Registers a daily task running as SYSTEM.
 pub fn register_daily(name: &str, description: &str, program: &str, arguments: &str, start: &str) -> Result<()> {
     let _apartment = ComApartment::enter()?;
@@ -171,10 +212,7 @@ pub fn register_daily(name: &str, description: &str, program: &str, arguments: &
         trigger.SetStartBoundary(&BSTR::from(start)).map_err(fail)?;
         trigger.cast::<IDailyTrigger>().map_err(fail)?.SetDaysInterval(1).map_err(fail)?;
 
-        let action = definition.Actions().map_err(fail)?.Create(TASK_ACTION_EXEC).map_err(fail)?;
-        let action: IExecAction = action.cast().map_err(fail)?;
-        action.SetPath(&BSTR::from(program)).map_err(fail)?;
-        action.SetArguments(&BSTR::from(arguments)).map_err(fail)?;
+        set_program(&definition, program, arguments).map_err(fail)?;
 
         let empty = VARIANT::default();
         root.RegisterTaskDefinition(
@@ -229,10 +267,7 @@ pub fn register_user_check(name: &str, description: &str, program: &str, argumen
         principal.SetLogonType(TASK_LOGON_INTERACTIVE_TOKEN).map_err(fail)?;
         principal.SetRunLevel(TASK_RUNLEVEL_LUA).map_err(fail)?;
 
-        let action = definition.Actions().map_err(fail)?.Create(TASK_ACTION_EXEC).map_err(fail)?;
-        let action: IExecAction = action.cast().map_err(fail)?;
-        action.SetPath(&BSTR::from(program)).map_err(fail)?;
-        action.SetArguments(&BSTR::from(arguments)).map_err(fail)?;
+        set_program(&definition, program, arguments).map_err(fail)?;
 
         let empty = VARIANT::default();
         root.RegisterTaskDefinition(

@@ -12,7 +12,7 @@ const HEADER_FINAL_SECTION: u8 = 0x91;
 
 /// Resolved boot image placed in the ISO image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CatalogEntry {
+pub(super) struct CatalogEntry {
     pub platform: Platform,
     /// Absolute 2048-byte sector number (Load RBA).
     pub rba: u32,
@@ -34,7 +34,7 @@ impl Platform {
 /// Rounds up to 512-byte sectors and caps at `u16::MAX` (33,553,920 bytes).
 /// A 2048-byte `etfsboot.com` produces 4; a 4096-byte one produces 8; a
 /// 1.44 MB `efisys.bin` produces 2880.
-pub fn sector_count_512(size_bytes: u64) -> Result<u16> {
+pub(super) fn sector_count_512(size_bytes: u64) -> Result<u16> {
     if size_bytes == 0 {
         return Err(IsoError::Invalid("boot image file is empty".to_owned()));
     }
@@ -81,7 +81,7 @@ fn write_section_header(slot: &mut [u8], platform: Platform, is_final: bool) {
 /// The first entry becomes the Validation + Initial/Default entry (platform 0
 /// for dual BIOS/UEFI, or 0xEF for UEFI-only ARM64). Each additional entry
 /// gets its own Section Header and Section Entry.
-pub fn boot_catalog_sector(entries: &[CatalogEntry]) -> Result<[u8; SECTOR_SIZE]> {
+pub(super) fn boot_catalog_sector(entries: &[CatalogEntry]) -> Result<[u8; SECTOR_SIZE]> {
     let Some((&first, rest)) = entries.split_first() else {
         return Err(IsoError::Invalid("boot catalog requires at least one boot image".to_owned()));
     };

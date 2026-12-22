@@ -58,8 +58,7 @@ pub fn sha256_file(path: &Path) -> Result<String> {
 
 /// Downloads `url` to `destination`, reporting `(received, total)`.
 ///
-/// Data lands in a `.part` file that only replaces the destination after the
-/// checksum passes, so a failed or cancelled download leaves nothing usable.
+/// The destination changes only after the download and any checksum check finish.
 pub async fn download(
     url: &str,
     destination: &Path,
@@ -80,6 +79,7 @@ pub async fn download_accepting(
     cancel: &CancelToken,
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> Result<()> {
+    cancel.check()?;
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent).map_err(|e| EngineError::io(parent.display().to_string(), e))?;
     }
@@ -92,45 +92,50 @@ pub async fn download_accepting(
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(|e| EngineError::Network(e.to_string()))?;
+    // These are whole files. An error page or an unsolicited range must not replace a previous download.
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(EngineError::Network(format!("Expected a complete file, got HTTP {}", response.status())));
+    }
+    if expected_sha256.is_none() && response.headers().get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/html"))
+    {
+        return Err(EngineError::Network("The server returned a web page instead of a file.".into()));
+    }
     let total = response.content_length();
 
-    let partial = destination.with_extension("part");
-    let result = async {
-        let file =
-            std::fs::File::create(&partial).map_err(|e| EngineError::io(partial.display().to_string(), e))?;
-        let mut writer = BufWriter::with_capacity(1 << 20, file);
-        let mut hasher = Sha256::new();
-        let mut received = 0u64;
-        while let Some(chunk) = response.chunk().await.map_err(|e| EngineError::Network(e.to_string()))? {
-            cancel.check()?;
-            hasher.update(&chunk);
-            writer.write_all(&chunk).map_err(|e| EngineError::io(partial.display().to_string(), e))?;
-            received += chunk.len() as u64;
-            progress(received, total);
-        }
-        let file = writer.into_inner().map_err(|e| EngineError::io(partial.display().to_string(), e.into_error()))?;
-        file.sync_all().map_err(|e| EngineError::io(partial.display().to_string(), e))?;
-        drop(file);
-
-        if let Some(expected) = expected_sha256 {
-            let actual = hex(&hasher.finalize());
-            if !actual.eq_ignore_ascii_case(expected) {
-                return Err(EngineError::Checksum {
-                    file: destination.display().to_string(),
-                    expected: expected.to_owned(),
-                    actual,
-                });
-            }
-        }
-        std::fs::rename(&partial, destination).map_err(|e| EngineError::io(destination.display().to_string(), e))
+    let (partial, file) = crate::atomicfs::PendingFile::create(destination)?;
+    let mut writer = BufWriter::with_capacity(1 << 20, file);
+    let mut hasher = Sha256::new();
+    let mut received = 0u64;
+    while let Some(chunk) = response.chunk().await.map_err(|e| EngineError::Network(e.to_string()))? {
+        cancel.check()?;
+        hasher.update(&chunk);
+        writer.write_all(&chunk).map_err(|e| EngineError::io(destination.display().to_string(), e))?;
+        received += chunk.len() as u64;
+        progress(received, total);
     }
-    .await;
-
-    if result.is_err() {
-        // The partial file is worthless; a leftover would only waste space.
-        let _ = std::fs::remove_file(&partial);
+    cancel.check()?;
+    if received == 0 {
+        return Err(EngineError::Network("The downloaded file was empty.".into()));
     }
-    result
+    let file = writer.into_inner().map_err(|e| EngineError::io(destination.display().to_string(), e.into_error()))?;
+    file.sync_all().map_err(|e| EngineError::io(destination.display().to_string(), e))?;
+    drop(file);
+
+    if let Some(expected) = expected_sha256 {
+        let actual = hex(&hasher.finalize());
+        if !actual.eq_ignore_ascii_case(expected) {
+            return Err(EngineError::Checksum {
+                file: destination.display().to_string(),
+                expected: expected.to_owned(),
+                actual,
+            });
+        }
+    }
+    cancel.check()?;
+    partial.publish(destination)
 }
 
 pub async fn fetch_text(url: &str) -> Result<String> {
@@ -259,7 +264,7 @@ mod tests {
             .unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"hello");
         assert_eq!(seen, 5);
-        assert!(!path.with_extension("part").exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[tokio::test]
@@ -280,7 +285,7 @@ mod tests {
         let err = download(&not_found_url, &path, None, &CancelToken::new(), |_, _| {}).await.unwrap_err();
         assert!(matches!(err, EngineError::Network(_)));
         assert!(!path.exists());
-        assert!(!path.with_extension("part").exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 
         let fetch_err = fetch_text(&not_found_url).await.unwrap_err();
         assert!(matches!(fetch_err, EngineError::Network(_)));
@@ -297,7 +302,7 @@ mod tests {
         let error = download(&url, &path, Some(SHA_OF_HELLO), &CancelToken::new(), |_, _| {}).await.unwrap_err();
         assert!(matches!(error, EngineError::Checksum { .. }));
         assert!(!path.exists());
-        assert!(!path.with_extension("part").exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[tokio::test]
@@ -310,6 +315,50 @@ mod tests {
         let error = download(&url, &path, None, &cancel, |_, _| {}).await.unwrap_err();
         assert!(matches!(error, EngineError::Cancelled));
         assert!(!path.exists());
-        assert!(!path.with_extension("part").exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn empty_partial_and_html_responses_keep_the_previous_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Win11.iso");
+        std::fs::write(&path, "original").unwrap();
+        for (status, body) in [
+            ("200 OK", b"".as_slice()),
+            ("204 No Content", b""),
+            ("206 Partial Content", b"incomplete"),
+            ("200 OK\r\nContent-Type: Text/HTML; charset=utf-8", b"<html>blocked</html>"),
+        ] {
+            let url = serve_response(status, body).await;
+            let result = download(&url, &path, None, &CancelToken::new(), |_, _| {}).await;
+            assert!(matches!(result, Err(EngineError::Network(_))), "{status}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"original");
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_on_the_last_chunk_preserves_both_existing_files() {
+        let url = serve(b"hello").await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Win11.iso");
+        let other = dir.path().join("Win11.part");
+        std::fs::write(&path, "original").unwrap();
+        std::fs::write(&other, "other download").unwrap();
+        let cancel = CancelToken::new();
+        let result = download(&url, &path, Some(SHA_OF_HELLO), &cancel, |read, total| {
+            if Some(read) == total {
+                cancel.cancel();
+            }
+        }).await;
+        assert!(matches!(result, Err(EngineError::Cancelled)));
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert_eq!(std::fs::read(&other).unwrap(), b"other download");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+
+        download(&url, &path, Some(SHA_OF_HELLO), &CancelToken::new(), |_, _| {}).await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"hello");
+        assert_eq!(std::fs::read(&other).unwrap(), b"other download");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }

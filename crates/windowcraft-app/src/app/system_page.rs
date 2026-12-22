@@ -1,5 +1,4 @@
 // Made by Nordan
-//! Messages of the System Config & Fixes and Windows Updates pages.
 
 use super::*;
 
@@ -27,8 +26,10 @@ impl App {
                 return self.feature_job(t(self.language, Msg::JobEnablingFeatures), Some(Queue::Features), features);
             }
             SystemMessage::RunFix(id) => {
-                if let Some(feature) = self.catalog.feature(&id).cloned() {
-                    return self.feature_job(&feature.name.clone(), None, vec![feature]);
+                if self.catalog.feature(&id).is_some_and(|feature| feature.irreversible) {
+                    self.confirm = Some(Confirm::RunFeature(id));
+                } else {
+                    return self.run_feature(&id);
                 }
             }
             SystemMessage::FixMode(mode) => {
@@ -44,5 +45,10 @@ impl App {
             SystemMessage::UpdateModeLoaded(mode) => self.update_mode = mode,
         }
         Task::none()
+    }
+
+    pub(super) fn run_feature(&mut self, id: &str) -> Task<Message> {
+        let Some(feature) = self.catalog.feature(id).cloned() else { return Task::none() };
+        self.feature_job(&feature.name.clone(), None, vec![feature])
     }
 }

@@ -10,7 +10,8 @@ use std::io::{BufRead, BufReader, Read};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+use std::collections::VecDeque;
+use std::sync::mpsc::{SyncSender, sync_channel};
 use std::time::{Duration, Instant};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -46,7 +47,19 @@ pub fn decode(bytes: &[u8]) -> String {
         let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
         String::from_utf16_lossy(&units)
     } else {
-        String::from_utf8_lossy(bytes).into_owned()
+        let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            return text.to_owned();
+        }
+        use windows::Win32::Globalization::{CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
+        let mut wide = vec![0; bytes.len()];
+        // SAFETY: Both slices are valid for their full length throughout conversion.
+        let count = unsafe { MultiByteToWideChar(CP_OEMCP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0), bytes, Some(&mut wide)) };
+        if count > 0 {
+            String::from_utf16_lossy(&wide[..count as usize])
+        } else {
+            String::from_utf8_lossy(bytes).into_owned()
+        }
     }
 }
 
@@ -54,20 +67,39 @@ fn pump(stream: impl Read + Send + 'static, lines: SyncSender<String>) {
     std::thread::spawn(move || {
         let mut reader = BufReader::new(stream);
         let mut buffer = Vec::new();
+        let mut wide = None;
         loop {
             buffer.clear();
-            match reader.read_until(b'\n', &mut buffer) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    let line = decode(&buffer).trim().to_owned();
-                    if line.is_empty() {
-                        continue;
+            let Ok(size) = reader.read_until(b'\n', &mut buffer) else { break };
+            if size == 0 {
+                break;
+            }
+            let utf16 = *wide.get_or_insert_with(|| buffer.starts_with(&[0xff, 0xfe])
+                || buffer.get(1) == Some(&0) || buffer.windows(2).any(|pair| pair == b"\r\0"));
+            if utf16 {
+                // read_until stops halfway through U+000A. A low byte of
+                // another code unit must not split that unit or the next line.
+                loop {
+                    if !buffer.len().is_multiple_of(2) {
+                        let mut high = [0];
+                        if reader.read_exact(&mut high).is_err() { break; }
+                        buffer.push(high[0]);
                     }
-                    match lines.try_send(line) {
-                        Ok(()) | Err(TrySendError::Full(_)) => {}
-                        Err(TrySendError::Disconnected(_)) => break,
+                    if buffer.ends_with(b"\n\0") || !matches!(reader.read_until(b'\n', &mut buffer), Ok(1..)) {
+                        break;
                     }
                 }
+            }
+            let text = if utf16 {
+                let body = buffer.strip_prefix(&[0xff, 0xfe]).unwrap_or(&buffer);
+                let units: Vec<_> = body.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
+                String::from_utf16_lossy(&units)
+            } else {
+                decode(&buffer)
+            };
+            let line = text.trim();
+            if !line.is_empty() && lines.send(line.to_owned()).is_err() {
+                break;
             }
         }
     });
@@ -126,22 +158,28 @@ fn run_child(
     }
 
     let started = Instant::now();
-    let mut tail = Vec::new();
+    let mut tail = VecDeque::with_capacity(OUTPUT_LINES);
+    let mut record = |line: String| {
+        on_line(&line);
+        if tail.len() == OUTPUT_LINES {
+            tail.pop_front();
+        }
+        tail.push_back(line);
+    };
     loop {
-        while let Ok(line) = receiver.try_recv() {
-            on_line(&line);
-            tail.push(line);
-            if tail.len() > OUTPUT_LINES {
-                tail.remove(0);
-            }
+        for line in receiver.try_iter().take(OUTPUT_LINES) {
+            record(line);
         }
         if let Some(status) = child.0.try_wait().map_err(|error| EngineError::io(name.clone(), error))? {
-            // Pipes drain briefly after exit.
-            while let Ok(line) = receiver.recv_timeout(Duration::from_millis(40)) {
-                on_line(&line);
-                tail.push(line);
+            // Some installers leave a descendant holding an inherited pipe.
+            while let Ok(line) = receiver.recv_timeout(Duration::from_millis(250)) {
+                record(line);
+                cancel.check()?;
+                if started.elapsed() > timeout {
+                    return Err(EngineError::Process { program: name, code: -1, detail: "output timed out".into() });
+                }
             }
-            return Ok(Output { code: status.code().unwrap_or(-1), text: tail.join("\n") });
+            return Ok(Output { code: status.code().unwrap_or(-1), text: tail.make_contiguous().join("\n") });
         }
         if cancel.is_cancelled() {
             return Err(EngineError::Cancelled);
@@ -338,6 +376,15 @@ mod tests {
     fn missing_program_is_reported() {
         let result = run(Path::new(r"C:\no\such.exe"), &[], &CancelToken::new(), Duration::from_secs(1), |_| {});
         assert!(result.unwrap_err().is_not_found());
+    }
+
+    #[test]
+    fn utf16_lines_stay_aligned_and_no_lines_are_dropped() {
+        let text = "Łódź\r\nĄĆĘ 2\nA\n".repeat(200);
+        let bytes: Vec<_> = std::iter::once(0xfeff).chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect();
+        let (sender, receiver) = sync_channel(2);
+        pump(std::io::Cursor::new(bytes), sender);
+        assert_eq!(receiver.into_iter().collect::<Vec<_>>(), text.lines().collect::<Vec<_>>());
     }
 
     #[test]

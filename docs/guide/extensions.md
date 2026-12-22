@@ -24,11 +24,11 @@ Note: When WindowCraft runs elevated, an extension only runs if `extensions`, it
 
 ### Update
 
-Replaces an installed extension with a newer version from the fetched list. This button appears when the list has a newer version that matches your WindowCraft version and processor architecture. WindowCraft downloads the new executable into a `.download` staging folder and verifies its SHA-256 hash. It replaces the previous folder only after the download finishes. The extension's `data` subfolder, where YouTube downloader keeps its tools, moves into the updated folder.
+WindowCraft checks that the newer version matches your app version and processor architecture. It downloads the executable to `<id>.download` and verifies its SHA-256 hash before moving the installed version to `<id>.previous`. The extension's `data` folder moves to the new version.
 
-Changes: Replaces `extensions\<id>` in the data folder while keeping its `data` subfolder.
+WindowCraft checks for an interrupted update when it reads the list of installed extensions. If the replacement failed, it can restore the previous folder. If both versions have data, it keeps both and reports the conflict. Keep both folders until you have checked their contents.
 
-Undo: Click Uninstall.
+Uninstall removes the extension and its data. It does not roll back an update.
 
 ### Uninstall
 

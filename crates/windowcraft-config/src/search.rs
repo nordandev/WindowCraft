@@ -64,7 +64,7 @@ pub fn search(catalog: &Catalog, query: &str, limit: usize) -> Vec<SearchHit> {
         let text = format!("{} {} {} {english}", app.name, app.description, source);
         push(SearchKind::App, &app.id, &app.name, source, 10, &text);
     }
-    for tweak in &catalog.tweaks {
+    for tweak in catalog.tweaks.iter().filter(|tweak| !tweak.is_retired()) {
         let english = catalog.english_text("tweak", &tweak.id).unwrap_or_default();
         let text = format!("{} {} {english}", tweak.name, tweak.description);
         push(SearchKind::Tweak, &tweak.id, &tweak.name, tweak.group.label(), 20, &text);
@@ -77,13 +77,16 @@ pub fn search(catalog: &Catalog, query: &str, limit: usize) -> Vec<SearchHit> {
         }
     }
     for feature in &catalog.features {
+        if !feature.has_work() {
+            continue;
+        }
         if feature.kind != FeatureKind::Panel {
             let english = catalog.english_text("feature", &feature.id).unwrap_or_default();
             let text = format!("{} {} {english}", feature.name, feature.description);
             push(SearchKind::Fix, &feature.id, &feature.name, "System Config", 15, &text);
         }
     }
-    for package in &catalog.appx {
+    for package in catalog.appx.iter().filter(|package| !package.is_protected()) {
         let english = catalog.english_text("appx", &package.id).unwrap_or_default();
         let text = format!("{} {} {english}", package.name, package.package_id);
         push(SearchKind::Appx, &package.id, &package.name, &package.package_id, 6, &text);
@@ -103,7 +106,7 @@ mod tests {
         let catalog = Catalog::load_in("pl").unwrap();
         let by_english = search(&catalog, "telemetry", 10);
         let hit = by_english.iter().find(|hit| hit.id == "telemetry" && hit.kind == SearchKind::Tweak).unwrap();
-        assert_eq!(hit.title, "Wyłącz telemetrię Windows", "the hit shows the translated name");
+        assert_eq!(hit.title, "Ogranicz telemetrię Windows", "the hit shows the translated name");
         assert!(search(&catalog, "telemetrię", 10).iter().any(|hit| hit.id == "telemetry"));
         assert!(search(&catalog, "przeglądarka", 60).iter().any(|hit| hit.id == "firefox"));
         assert!(search(&catalog, "browser mozilla", 10).iter().any(|hit| hit.id == "firefox"));

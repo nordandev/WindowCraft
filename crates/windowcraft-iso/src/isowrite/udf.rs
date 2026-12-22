@@ -4,35 +4,35 @@
 use crate::isowrite::crc::finalize_tag;
 use crate::isowrite::iso9660::{BuildTime, SECTOR_SIZE, SECTOR_SIZE_U32, SECTOR_SIZE_U64};
 
-pub const UDF_REVISION: u16 = 0x0150;
+pub(super) const UDF_REVISION: u16 = 0x0150;
 
 /// Maximum bytes in one UDF short allocation descriptor (top 2 bits hold extent type).
 /// Lowered under `cfg(test)` to exercise multi-extent files without writing gigabytes.
 #[cfg(not(test))]
-pub const MAX_EXTENT_BYTES: u32 = (1 << 30) - SECTOR_SIZE_U32;
+pub(super) const MAX_EXTENT_BYTES: u32 = (1 << 30) - SECTOR_SIZE_U32;
 #[cfg(test)]
-pub const MAX_EXTENT_BYTES: u32 = 64 * 1024;
+pub(super) const MAX_EXTENT_BYTES: u32 = 64 * 1024;
 
 /// Maximum `short_ad` entries that fit directly inside a 2048-byte File Entry.
-pub const MAX_FE_SHORT_ADS: usize = (SECTOR_SIZE - 176) / 8; // 234
+pub(super) const MAX_FE_SHORT_ADS: usize = (SECTOR_SIZE - 176) / 8; // 234
 /// Maximum `short_ad` entries that fit inside a 2048-byte Allocation Extent Descriptor.
-pub const MAX_AED_SHORT_ADS: usize = (SECTOR_SIZE - 24) / 8; // 253
+pub(super) const MAX_AED_SHORT_ADS: usize = (SECTOR_SIZE - 24) / 8; // 253
 
-pub const TAG_PRIMARY_VD: u16 = 1;
-pub const TAG_ANCHOR_VDP: u16 = 2;
-pub const TAG_IMPL_USE_VD: u16 = 4;
-pub const TAG_PARTITION_D: u16 = 5;
-pub const TAG_LOGICAL_VD: u16 = 6;
-pub const TAG_UNALLOC_SPACE_D: u16 = 7;
-pub const TAG_TERMINATING_D: u16 = 8;
-pub const TAG_LVID: u16 = 9;
-pub const TAG_FILE_SET_D: u16 = 256;
-pub const TAG_FILE_ID_D: u16 = 257;
-pub const TAG_ALLOC_EXTENT_D: u16 = 258;
-pub const TAG_FILE_ENTRY: u16 = 261;
+pub(super) const TAG_PRIMARY_VD: u16 = 1;
+pub(super) const TAG_ANCHOR_VDP: u16 = 2;
+pub(super) const TAG_IMPL_USE_VD: u16 = 4;
+pub(super) const TAG_PARTITION_D: u16 = 5;
+pub(super) const TAG_LOGICAL_VD: u16 = 6;
+pub(super) const TAG_UNALLOC_SPACE_D: u16 = 7;
+pub(super) const TAG_TERMINATING_D: u16 = 8;
+pub(super) const TAG_LVID: u16 = 9;
+pub(super) const TAG_FILE_SET_D: u16 = 256;
+pub(super) const TAG_FILE_ID_D: u16 = 257;
+pub(super) const TAG_ALLOC_EXTENT_D: u16 = 258;
+pub(super) const TAG_FILE_ENTRY: u16 = 261;
 
-pub const FILE_TYPE_DIR: u8 = 4;
-pub const FILE_TYPE_REGULAR: u8 = 5;
+pub(super) const FILE_TYPE_DIR: u8 = 4;
+pub(super) const FILE_TYPE_REGULAR: u8 = 5;
 
 const EXTENT_TYPE_NEXT_AD: u32 = 3 << 30;
 const OS_CLASS_WIN_NT: u8 = 6;
@@ -42,7 +42,7 @@ const OS_ID_WIN_NT: u8 = 0;
 ///
 /// Uses compression ID 8 when every scalar fits in Latin-1 (<= 0xFF) and
 /// compression ID 16 (UTF-16BE) otherwise.
-pub fn encode_dchars(text: &str) -> Vec<u8> {
+pub(super) fn encode_dchars(text: &str) -> Vec<u8> {
     if text.is_empty() {
         return Vec::new();
     }
@@ -65,7 +65,7 @@ pub fn encode_dchars(text: &str) -> Vec<u8> {
 }
 
 /// Writes an OSTA CS0 `dstring` into a fixed-size field (last byte is total length).
-pub fn write_dstring(dest: &mut [u8], text: &str) {
+pub(super) fn write_dstring(dest: &mut [u8], text: &str) {
     dest.fill(0);
     if text.is_empty() || dest.len() < 2 {
         return;
@@ -151,7 +151,7 @@ fn write_short_ad(dest: &mut [u8], length_and_type: u32, lbn: u32) {
 }
 
 /// Builds a UDF Volume Recognition Sequence sector (`BEA01`, `NSR02`, or `TEA01`).
-pub fn vrs_sector(id: &[u8; 5]) -> [u8; SECTOR_SIZE] {
+pub(super) fn vrs_sector(id: &[u8; 5]) -> [u8; SECTOR_SIZE] {
     let mut sec = [0u8; SECTOR_SIZE];
     sec[0] = 0x00;
     sec[1..6].copy_from_slice(id);
@@ -160,7 +160,7 @@ pub fn vrs_sector(id: &[u8; 5]) -> [u8; SECTOR_SIZE] {
 }
 
 /// Builds an Anchor Volume Descriptor Pointer (Tag ID 2).
-pub fn anchor_vdp(tag_location: u32, mvds_location: u32, rvds_location: u32, vds_bytes: u32) -> [u8; SECTOR_SIZE] {
+pub(super) fn anchor_vdp(tag_location: u32, mvds_location: u32, rvds_location: u32, vds_bytes: u32) -> [u8; SECTOR_SIZE] {
     let mut sec = [0u8; SECTOR_SIZE];
     write_extent_ad(&mut sec[16..24], vds_bytes, mvds_location);
     write_extent_ad(&mut sec[24..32], vds_bytes, rvds_location);
@@ -169,7 +169,7 @@ pub fn anchor_vdp(tag_location: u32, mvds_location: u32, rvds_location: u32, vds
 }
 
 /// Builds a UDF Primary Volume Descriptor (Tag ID 1).
-pub fn primary_vd(tag_location: u32, volume_label: &str, time: BuildTime) -> [u8; SECTOR_SIZE] {
+pub(super) fn primary_vd(tag_location: u32, volume_label: &str, time: BuildTime) -> [u8; SECTOR_SIZE] {
     let mut sec = [0u8; SECTOR_SIZE];
     sec[16..20].copy_from_slice(&0u32.to_le_bytes()); // VDS number
     sec[20..24].copy_from_slice(&0u32.to_le_bytes()); // PVD number
@@ -195,7 +195,7 @@ pub fn primary_vd(tag_location: u32, volume_label: &str, time: BuildTime) -> [u8
 }
 
 /// Builds an Implementation Use Volume Descriptor (Tag ID 4) with `*UDF LV Info`.
-pub fn impl_use_vd(tag_location: u32, volume_label: &str) -> [u8; SECTOR_SIZE] {
+pub(super) fn impl_use_vd(tag_location: u32, volume_label: &str) -> [u8; SECTOR_SIZE] {
     let mut sec = [0u8; SECTOR_SIZE];
     sec[16..20].copy_from_slice(&1u32.to_le_bytes()); // VDS number
     write_udf_id(&mut sec[20..52], b"*UDF LV Info");
@@ -208,7 +208,7 @@ pub fn impl_use_vd(tag_location: u32, volume_label: &str) -> [u8; SECTOR_SIZE] {
 }
 
 /// Builds a Partition Descriptor (Tag ID 5) for read-only partition 0 (`+NSR02`).
-pub fn partition_d(tag_location: u32, partition_start: u32, partition_length: u32) -> [u8; SECTOR_SIZE] {
+pub(super) fn partition_d(tag_location: u32, partition_start: u32, partition_length: u32) -> [u8; SECTOR_SIZE] {
     let mut sec = [0u8; SECTOR_SIZE];
     sec[16..20].copy_from_slice(&2u32.to_le_bytes()); // VDS number
     sec[20..22].copy_from_slice(&1u16.to_le_bytes()); // PartitionFlags: allocated
@@ -224,7 +224,7 @@ pub fn partition_d(tag_location: u32, partition_start: u32, partition_length: u3
 }
 
 /// Builds a Logical Volume Descriptor (Tag ID 6) with Type 1 partition map.
-pub fn logical_vd(
+pub(super) fn logical_vd(
     tag_location: u32,
     volume_label: &str,
     lvis_location: u32,
@@ -254,7 +254,7 @@ pub fn logical_vd(
 }
 
 /// Builds an Unallocated Space Descriptor (Tag ID 7) with zero extents.
-pub fn unallocated_space_d(tag_location: u32) -> [u8; SECTOR_SIZE] {
+pub(super) fn unallocated_space_d(tag_location: u32) -> [u8; SECTOR_SIZE] {
     let mut sec = [0u8; SECTOR_SIZE];
     sec[16..20].copy_from_slice(&4u32.to_le_bytes()); // VDS number
     sec[20..24].copy_from_slice(&0u32.to_le_bytes()); // NumberOfAllocationDescriptors
@@ -263,14 +263,14 @@ pub fn unallocated_space_d(tag_location: u32) -> [u8; SECTOR_SIZE] {
 }
 
 /// Builds a Terminating Descriptor (Tag ID 8).
-pub fn terminating_d(tag_location: u32) -> [u8; SECTOR_SIZE] {
+pub(super) fn terminating_d(tag_location: u32) -> [u8; SECTOR_SIZE] {
     let mut sec = [0u8; SECTOR_SIZE];
     finalize_tag(&mut sec, TAG_TERMINATING_D, tag_location, 512 - 16);
     sec
 }
 
 /// Builds a closed Logical Volume Integrity Descriptor (Tag ID 9).
-pub fn logical_volume_integrity_d(
+pub(super) fn logical_volume_integrity_d(
     tag_location: u32,
     partition_sectors: u32,
     num_files: u32,
@@ -301,7 +301,7 @@ pub fn logical_volume_integrity_d(
 }
 
 /// Builds a File Set Descriptor (Tag ID 256) at partition LBN 0.
-pub fn file_set_d(volume_label: &str, root_fe_lbn: u32, time: BuildTime) -> [u8; SECTOR_SIZE] {
+pub(super) fn file_set_d(volume_label: &str, root_fe_lbn: u32, time: BuildTime) -> [u8; SECTOR_SIZE] {
     let mut sec = [0u8; SECTOR_SIZE];
     write_timestamp(&mut sec[16..28], time);
     sec[28..30].copy_from_slice(&3u16.to_le_bytes()); // InterchangeLevel
@@ -322,12 +322,12 @@ pub fn file_set_d(volume_label: &str, root_fe_lbn: u32, time: BuildTime) -> [u8;
 }
 
 /// Byte length of one 4-byte-padded File Identifier Descriptor.
-pub const fn fid_padded_len(encoded_name_len: usize) -> usize {
+pub(super) const fn fid_padded_len(encoded_name_len: usize) -> usize {
     (38 + encoded_name_len + 3) & !3
 }
 
 /// Appends one File Identifier Descriptor (Tag ID 257) to `stream`.
-pub fn push_fid(
+pub(super) fn push_fid(
     stream: &mut Vec<u8>,
     dir_start_lbn: u32,
     characteristics: u8,
@@ -352,7 +352,7 @@ pub fn push_fid(
 }
 
 /// Computes the number of data extents needed for a stream of `size` bytes.
-pub fn data_extent_count(size: u64, max_extent_bytes: u32) -> usize {
+pub(super) fn data_extent_count(size: u64, max_extent_bytes: u32) -> usize {
     if size == 0 {
         return 0;
     }
@@ -361,7 +361,7 @@ pub fn data_extent_count(size: u64, max_extent_bytes: u32) -> usize {
 }
 
 /// Computes how many Allocation Extent Descriptors (Tag ID 258) a File Entry needs.
-pub fn aed_count_for_size(size: u64, max_extent_bytes: u32) -> u32 {
+pub(super) fn aed_count_for_size(size: u64, max_extent_bytes: u32) -> u32 {
     let n = data_extent_count(size, max_extent_bytes);
     if n <= MAX_FE_SHORT_ADS {
         return 0;
@@ -397,7 +397,7 @@ fn split_data_extents(size: u64, start_lbn: u32, max_extent_bytes: u32) -> Vec<(
 }
 
 /// Parameters for building a File Entry (Tag ID 261) and any trailing AED blocks.
-pub struct FileEntrySpec {
+pub(super) struct FileEntrySpec {
     pub fe_lbn: u32,
     pub file_type: u8,
     pub link_count: u16,
@@ -410,7 +410,7 @@ pub struct FileEntrySpec {
 
 /// Builds the File Entry sector plus any immediately following Allocation Extent
 /// Descriptor sectors (`fe_lbn + 1`, `fe_lbn + 2`, ...).
-pub fn build_file_entry_blocks(spec: &FileEntrySpec) -> Vec<[u8; SECTOR_SIZE]> {
+pub(super) fn build_file_entry_blocks(spec: &FileEntrySpec) -> Vec<[u8; SECTOR_SIZE]> {
     let data_extents = split_data_extents(spec.size, spec.data_start_lbn, spec.max_extent_bytes);
     let expected_aeds = aed_count_for_size(spec.size, spec.max_extent_bytes) as usize;
     let mut blocks = Vec::with_capacity(1 + expected_aeds);

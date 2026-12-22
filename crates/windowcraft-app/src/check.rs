@@ -303,19 +303,7 @@ impl<'a, Message: Clone + 'a> From<Check<'a, Message>> for Element<'a, Message> 
 mod tests {
     use super::*;
 
-    fn renderer() -> Renderer {
-        use iced::advanced::renderer::Headless as _;
-        use std::task::{Context, Poll, Waker};
-        let future = Renderer::new(iced::Font::DEFAULT, iced::Pixels(16.0), Some("tiny-skia"));
-        let mut future = std::pin::pin!(future);
-        match future
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-        {
-            Poll::Ready(Some(renderer)) => renderer,
-            _ => panic!("tiny-skia must be available without waiting"),
-        }
-    }
+    use crate::test_renderer as renderer;
 
     #[test]
     fn easing_starts_at_zero_and_ends_at_one() {

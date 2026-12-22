@@ -55,13 +55,13 @@ pub fn windows_boot_images(media: &Path, no_prompt: bool) -> Result<Vec<BootImag
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChildRef {
+pub(super) enum ChildRef {
     Dir(usize),
     File(usize),
 }
 
 #[derive(Debug)]
-pub struct DirNode {
+pub(super) struct DirNode {
     pub parent: usize,
     pub encoded_name: Vec<u8>,
     pub unique_id: u64,
@@ -70,7 +70,7 @@ pub struct DirNode {
 }
 
 #[derive(Debug)]
-pub struct FileNode {
+pub(super) struct FileNode {
     pub encoded_name: Vec<u8>,
     pub rel_key: Vec<String>,
     pub size: u64,
@@ -79,13 +79,13 @@ pub struct FileNode {
 }
 
 #[derive(Debug)]
-pub struct ExtentSource {
+pub(super) struct ExtentSource {
     pub path: PathBuf,
     pub size: u64,
 }
 
 #[derive(Debug)]
-pub struct MediaTree {
+pub(super) struct MediaTree {
     pub dirs: Vec<DirNode>,
     pub files: Vec<FileNode>,
     pub extents: Vec<ExtentSource>,
@@ -93,7 +93,7 @@ pub struct MediaTree {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct ResolvedBoot {
+pub(super) struct ResolvedBoot {
     pub platform: Platform,
     pub extent_id: usize,
     pub size_bytes: u64,
@@ -118,7 +118,7 @@ fn validate_encoded_name(path: &Path, name: &str) -> Result<Vec<u8>> {
 
 /// Walks `media`, sorts every directory case-insensitively and optionally
 /// deduplicates identical file payloads into shared extents.
-pub fn walk_media(media: &Path, dedupe: bool, cancel: &CancelToken) -> Result<MediaTree> {
+pub(super) fn walk_media(media: &Path, dedupe: bool, cancel: &CancelToken) -> Result<MediaTree> {
     cancel.check().map_err(IsoError::Engine)?;
     let meta = fs::metadata(media).map_err(|e| IsoError::io(media.display().to_string(), e))?;
     if !meta.is_dir() {
@@ -398,7 +398,7 @@ fn relative_key(media: &Path, file: &Path) -> Result<Vec<String>> {
 }
 
 /// Resolves each requested boot image to its file and shared extent in `tree`.
-pub fn resolve_boot_images(media: &Path, tree: &MediaTree, boot: &[BootImage]) -> Result<Vec<ResolvedBoot>> {
+pub(super) fn resolve_boot_images(media: &Path, tree: &MediaTree, boot: &[BootImage]) -> Result<Vec<ResolvedBoot>> {
     if boot.is_empty() {
         return Ok(Vec::new());
     }

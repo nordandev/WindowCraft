@@ -83,6 +83,26 @@ fn partial_path(output: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
+/// Only a partial file created by this call may be cleaned up on failure.
+pub(crate) fn publish_file(
+    output: &Path,
+    cancel: &CancelToken,
+    write: impl FnOnce(&mut File, &Path) -> Result<()>,
+) -> Result<()> {
+    cancel.check().map_err(IsoError::Engine)?;
+    let partial = partial_path(output);
+    let handle = File::create_new(&partial).map_err(|e| IsoError::io(partial.display().to_string(), e))?;
+    let mut guard = PartialFileGuard::new(partial.clone());
+    let mut file = handle;
+    write(&mut file, &partial)?;
+    file.sync_all().map_err(|e| IsoError::io(partial.display().to_string(), e))?;
+    drop(file);
+    cancel.check().map_err(IsoError::Engine)?;
+    fs::rename(&partial, output).map_err(|e| IsoError::io(output.display().to_string(), e))?;
+    guard.disarm();
+    Ok(())
+}
+
 struct DirLayout {
     fe_lbn: u32,
     data_lbn: u32,
@@ -286,22 +306,15 @@ pub(crate) fn write_iso_with_extent_limit(
     let plan = IsoPlan::build(media, options, max_extent_bytes, cancel)?;
     let time = BuildTime::now_utc();
     let total_bytes = plan.total_bytes();
-    let partial = partial_path(output);
-    let mut guard = PartialFileGuard::new(partial.clone());
-
-    let file = File::create(&partial).map_err(|e| IsoError::io(partial.display().to_string(), e))?;
-    let buffered = BufWriter::with_capacity(IO_BUFFER_BYTES, file);
-    let mut writer = SectorWriter::new(buffered, partial.display().to_string());
-
-    write_image_sectors(&mut writer, &plan, options, time, progress, cancel)?;
-    writer.flush()?;
-    debug_assert_eq!(writer.sectors_written, plan.total_sectors);
-    debug_assert_eq!(writer.bytes_written, total_bytes);
-    drop(writer);
-
-    cancel.check().map_err(IsoError::Engine)?;
-    fs::rename(&partial, output).map_err(|e| IsoError::io(output.display().to_string(), e))?;
-    guard.disarm();
+    publish_file(output, cancel, |file, partial| {
+        let buffered = BufWriter::with_capacity(IO_BUFFER_BYTES, file);
+        let mut writer = SectorWriter::new(buffered, partial.display().to_string());
+        write_image_sectors(&mut writer, &plan, options, time, progress, cancel)?;
+        writer.flush()?;
+        debug_assert_eq!(writer.sectors_written, plan.total_sectors);
+        debug_assert_eq!(writer.bytes_written, total_bytes);
+        Ok(())
+    })?;
     progress(total_bytes, total_bytes);
     Ok(())
 }

@@ -1,31 +1,33 @@
 <!-- Made by Nordan -->
 # WindowCraft VM Test Plan
 
-Checklist for the first live run of system-changing features inside a disposable Windows 11 virtual machine. The project tests in a Hyper-V generation 2 VM with Secure Boot and a virtual TPM (Windows 11 Pro or Enterprise host). Hyper-V cannot give a guest a USB disk, so the USB write section needs VirtualBox, VMware or a physical test PC.
+Use a disposable Windows 11 Pro VM with a standard checkpoint. The Windows test guest is WCTest on Hyper-V, generation 2, with Secure Boot and a virtual TPM. Use a second empty VM to boot the ISO. Sections 11 and 12 run on disposable GitHub-hosted Windows runners.
 
 > [!WARNING]
-> Run every step below inside the guest VM only. Several actions (AppX package removal, application uninstallation, BitLocker decryption, DISM feature enabling, and USB disk erasure) cannot be rolled back by Time Machine. Always take a clean hypervisor snapshot before starting.
+> Run system changes inside the test guest. Restore the checkpoint between destructive cases. A Hyper-V virtual disk uses SCSI, so skip the actual USB write here. Never use a host disk as a substitute.
 
 ---
 
 ## Preparation
 
 ### 1. Build and copy the binaries
-- [ ] On the host, build the release binaries:
+- [ ] Compile the test executables first. After building the tests, build the release executables again.
   ```powershell
-  cargo build --release -p windowcraft-app -p windowcraft-cli
+  cargo test --release --locked --workspace --no-run
+  cargo build --release --locked
   ```
 - [ ] Copy `target\release\windowcraft.exe` and `target\release\windowcraft-cli.exe` into the VM (for example to `C:\Test\windowcraft.exe` and `C:\Test\windowcraft-cli.exe`). The binaries are self-contained and embed the JSON catalog at compile time.
-- [ ] Copy a stock Windows 11 `.iso` file into the VM (for example `C:\Test\Win11.iso`) so the ISO Studio and USB write sections have a source image.
+- [ ] Compare the SHA-256 hashes of both executables and the source ISO on both sides. Check the product versions of both executables.
+- [ ] In the guest, run the ordinary test executables first. Run each ignored `live_vm` case by name with `--ignored --exact <test-name> --nocapture --test-threads=1`. Set `WINDOWCRAFT_LIVE_VM=1` in the elevated guest process only. Record `WC_SKIP` and missing prerequisites separately from passes.
 
 ### 2. Take a baseline VM snapshot
 - [ ] Boot the Windows 11 VM to the desktop, let initial background tasks settle, and take a hypervisor snapshot named **`Pre-WindowCraft-Clean`**. In Hyper-V use a standard checkpoint (`Checkpoint-VM -Name <vm> -SnapshotName Pre-WindowCraft-Clean`); production checkpoints do not keep the running desktop.
 
 ### 3. Verify elevation paths
 - [ ] Launch `C:\Test\windowcraft.exe` as a standard (non-elevated) user.
-- [ ] Verify the top-left sidebar displays an amber **`Standard user`** badge.
+- [ ] Verify the toolbar at the top right shows an amber `Standard user` badge.
 - [ ] Click the **`Standard user`** badge (or the **`Restart as Administrator`** button on the banner if shown) and accept the UAC prompt (`ShellExecuteW` with `"runas"`).
-- [ ] Confirm the new window displays a green **`Administrator`** badge in the sidebar and closes the unelevated instance.
+- [ ] Confirm the new window shows a green `Administrator` badge in the toolbar and the unelevated instance closes.
 - [ ] Open an unelevated PowerShell window and run:
   ```powershell
   C:\Test\windowcraft-cli.exe --preset minimal --run
@@ -33,6 +35,13 @@ Checklist for the first live run of system-changing features inside a disposable
   Confirm it exits with code `1` and prints:
   `error: this command changes system settings: run it from an elevated terminal`
 - [ ] Open an **elevated** PowerShell (`Run as Administrator`) and keep it open for all CLI runs and verification commands below.
+
+### Check the exit warning
+
+- [ ] Queue one tweak, switch pages and close with X. Press Escape and verify the same item stays selected. Repeat with a profile containing a switch and a segmented choice.
+- [ ] Select an uninstalled application, switch pages and press Alt+F4. Enter must keep the selection. Check the counts with a mix of tweaks, applications, AppX removals and features. Tab to the discard action and confirm.
+- [ ] Check that an empty queue closes immediately. Repeat after a successful operation, a failed download and a cancelled job. Retain the unprocessed entries.
+- [ ] Check Polish and English, light and dark themes, high contrast and 100%, 150% and 200% display scaling. Inspect keyboard focus and the tooltip on partial status counts.
 
 ### 4. Local storage and log paths
 WindowCraft resolves its data directory via `LOCALAPPDATA` (`%LOCALAPPDATA%\WindowCraft`, falling back to `%TEMP%\WindowCraft` if `LOCALAPPDATA` is unset):
@@ -53,16 +62,13 @@ WindowCraft resolves its data directory via `LOCALAPPDATA` (`%LOCALAPPDATA%\Wind
 
 ### Apply tweaks
 - [ ] In the elevated WindowCraft GUI, open **`Tweaks & Privacy`** (`Essential` tab).
-- [ ] Select **`Activity History - Disable`** (`id: "activity"`). Click the inspect icon next to the row to open the **X-Ray Inspector** drawer and verify it lists three `REG_DWORD` writes under `HKLM\SOFTWARE\Policies\Microsoft\Windows\System`:
-  - `EnableActivityFeed` = `1`
+- [ ] Record the original state of `EnableActivityFeed`. Select `Stop Windows from sharing activity history` (`activity`). Check the two DWORD values in the inspector under `HKLM\SOFTWARE\Policies\Microsoft\Windows\System`.
   - `PublishUserActivities` = `0`
   - `UploadUserActivities` = `0`
 - [ ] Switch to the **`Preferences`** tab:
-  - Toggle **`Dark Theme for Windows`** (`id: "dark-mode"`) **On** (`HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize`: `AppsUseLightTheme = 0`, `SystemUsesLightTheme = 0`).
-  - Toggle **`File Explorer File Extensions`** (`id: "show-ext"`) **On** (`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced`: `HideFileExt = 0`).
-  - On the segmented control **`Multiplane Overlay`** (`id: "multiplane-overlay"`), select **`Disabled (Compatibility)`** (`HKLM\SOFTWARE\Microsoft\Windows\Dwm`: `OverlayTestMode = 5`).
-- [ ] Click **`Run Tweaks`** in the bottom floating dock (or apply the `activity` tweak from the X-Ray Inspector with **`Apply This Tweak`**).
-  - *CLI alternative:* save `{"version":1,"tweaks":["activity"]}` to `C:\Test\tweak.json` and run `C:\Test\windowcraft-cli.exe --config C:\Test\tweak.json --run`.
+  - Enable `Dark theme` (`dark-mode`) and `File name extensions in File Explorer` (`show-ext`).
+  - Select `Disabled (Compatibility)` for `Multiplane overlay diagnostics` (`multiplane-overlay`) where available. Record an unavailable item as skipped.
+- [ ] Choose `Run Tweaks`. Test the inspector's single-item action separately.
 
 ### Verify with independent commands
 - [ ] Run in elevated PowerShell / Command Prompt:
@@ -71,10 +77,11 @@ WindowCraft resolves its data directory via `LOCALAPPDATA` (`%LOCALAPPDATA%\Wind
   reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v PublishUserActivities
   reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v UploadUserActivities
   reg query "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v AppsUseLightTheme
+  reg query "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v SystemUsesLightTheme
   reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v HideFileExt
   reg query "HKLM\SOFTWARE\Microsoft\Windows\Dwm" /v OverlayTestMode
   ```
-- [ ] **Expected result:** `EnableActivityFeed` is `0x1`, `PublishUserActivities` is `0x0`, `UploadUserActivities` is `0x0`, `AppsUseLightTheme` is `0x0`, `HideFileExt` is `0x0`, and `OverlayTestMode` is `0x5`.
+- [ ] `EnableActivityFeed` retains its initial state. `PublishUserActivities`, `UploadUserActivities`, `AppsUseLightTheme`, `SystemUsesLightTheme` and `HideFileExt` are zero. When selected, `OverlayTestMode` is 5.
 - [ ] Verify `%LOCALAPPDATA%\WindowCraft\timemachine.redb` and `%LOCALAPPDATA%\WindowCraft\windowcraft.log` exist and contain the completed session entry.
 
 ### Verify rollback
@@ -90,15 +97,15 @@ WindowCraft resolves its data directory via `LOCALAPPDATA` (`%LOCALAPPDATA%\Wind
 ## 2. Drift Detection
 
 ### Create a baseline and induce drift
-- [ ] Apply **`Activity History - Disable`** (`id: "activity"`) again from **`Tweaks & Privacy`** -> **`Essential`** -> **`Run Tweaks`**.
+- [ ] Apply `activity` again from Tweaks & Privacy.
 - [ ] Confirm no drift is reported initially:
   ```powershell
   C:\Test\windowcraft-cli.exe --check-drift
   ```
   **Expected result:** Prints `No drift detected.` and exits with code `0`.
-- [ ] Simulate an external change (such as a Windows Update resetting a policy value) by overwriting `EnableActivityFeed`:
+- [ ] Simulate a policy change outside WindowCraft.
   ```cmd
-  reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v EnableActivityFeed /t REG_DWORD /d 0 /f
+  reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v PublishUserActivities /t REG_DWORD /d 1 /f
   ```
 
 ### Verify drift detection (CLI and GUI)
@@ -106,7 +113,7 @@ WindowCraft resolves its data directory via `LOCALAPPDATA` (`%LOCALAPPDATA%\Wind
   ```powershell
   C:\Test\windowcraft-cli.exe --check-drift
   ```
-  **Expected result:** Prints a summary line saying one applied tweak was reset, then the tweak name, then a line for `EnableActivityFeed` showing the expected and found values. Exits with code `0`, because finding drift is a report and no error.
+  Check for a single drift entry with `PublishUserActivities`, expected 0 and found 1. The report exits with code 0.
 - [ ] In the GUI, navigate to **`Time Machine`** (or click **`Scan`**).
 - [ ] **Expected result:** An amber drift banner appears at the top (`1 applied tweak was reset by Windows Update or another tool`) with a **`Re-apply`** button, and the **`Configuration Drift`** section lists `Activity History - Disable`.
 
@@ -117,11 +124,11 @@ WindowCraft resolves its data directory via `LOCALAPPDATA` (`%LOCALAPPDATA%\Wind
   ```
 - [ ] Verify the repaired registry value:
   ```cmd
-  reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v EnableActivityFeed
+  reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v PublishUserActivities
   ```
-  **Expected result:** `EnableActivityFeed` is back to `0x1`, and `windowcraft-cli.exe --check-drift` reports `No drift detected.` and exits with code `0`.
+  Verify that `PublishUserActivities` is zero again and the next check reports no drift.
 - [ ] In **`Time Machine`**, roll back the **original** session that first applied `Activity History - Disable`.
-- [ ] Run `reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v EnableActivityFeed`.
+- [ ] Run `reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v PublishUserActivities`.
 - [ ] **Expected result:** Because `repair_drift` preserves the original `baseline_session`, rolling back the original session restores the true pre-tweak baseline.
 
 ---
@@ -129,29 +136,20 @@ WindowCraft resolves its data directory via `LOCALAPPDATA` (`%LOCALAPPDATA%\Wind
 ## 3. Services
 
 ### Apply service startup changes
-- [ ] Record the initial startup types of `DiagTrack` and `MapsBroker`:
-  ```cmd
-  sc qc DiagTrack
-  sc qc MapsBroker
-  ```
-- [ ] In **`Tweaks & Privacy`** -> **`Essential`**, select **`Services - Set to Manual`** (`id: "services"`, which sets `CscService` -> `Disabled`, `DiagTrack` -> `Disabled`, `MapsBroker` -> `Manual`, `StorSvc` -> `Manual`, `SharedAccess` -> `Disabled`) and click **`Run Tweaks`**.
-- [ ] Also open **`System & Gaming Inspector`** -> **`Autoruns`** -> **`Services`**, locate a non-protected service such as `Fax` or `MapsBroker`, and toggle its switch between `Automatic`/`Manual` and `Disabled`.
+- [ ] Record startup type, delayed start and running state before the test and after applying `Set background services to manual or disabled` (`services`).
 
-### Verify with independent commands
-- [ ] Run in elevated Command Prompt:
-  ```cmd
-  sc qc DiagTrack
-  sc qc MapsBroker
-  sc qc SharedAccess
+  ```powershell
+  $names = 'CscService','MapsBroker','RemoteRegistry','RetailDemo','DiagTrack','StorSvc','SharedAccess'
+  Get-CimInstance Win32_Service | Where-Object Name -in $names |
+      Select-Object Name, StartMode, DelayedAutoStart, Started
   ```
-- [ ] **Expected result:**
-  - `DiagTrack` shows `START_TYPE : 4  DISABLED`
-  - `MapsBroker` shows `START_TYPE : 3  DEMAND_START`
-  - `SharedAccess` shows `START_TYPE : 4  DISABLED`
+
+- [ ] For installed services, expect manual startup for `MapsBroker` and disabled startup for `CscService`, `RemoteRegistry` and `RetailDemo`. The other three services keep their original startup settings.
+- [ ] Separately toggle an unprotected third-party service in Inspector. Undo and compare its original startup type and delayed start flag. Check the publisher filter with an unsigned test service in a test folder.
 
 ### Verify protected-services guard
 WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`, `LSM`, `BFE`, `mpssvc`, `WinDefend`, `ProfSvc`):
-- [ ] In **`System & Gaming Inspector`** -> **`Autoruns`** -> **`Services`**, locate `WinDefend` or `BFE` (`Base Filtering Engine`). Confirm the row displays a **`Protected`** badge instead of a toggle switch.
+- [ ] With Microsoft services visible, check that protected rows have no disable action.
 - [ ] Create `C:\Test\protected-service.json`:
   ```json
   {
@@ -168,9 +166,7 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
 - [ ] **Expected result:** The command exits with code `1`, refuses the change with `service 'WinDefend' is protected and cannot be disabled`, and `sc qc WinDefend` confirms `WinDefend` was not modified.
 
 ### Verify rollback
-- [ ] Open **`Time Machine`**, find the **`Run Tweaks`** session that applied `Services - Set to Manual`, and click **`Roll Back`**.
-- [ ] Run `sc qc DiagTrack` and `sc qc MapsBroker`.
-- [ ] **Expected result:** Each service's `START_TYPE` matches the initial state recorded before the test.
+- [ ] Roll back the `services` session. Repeat the query and compare startup types and delayed start with the initial values.
 
 ---
 
@@ -185,9 +181,8 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
   Get-AppxPackage -AllUsers *WindowsFeedbackHub*
   Get-AppxProvisionedPackage -Online | Where-Object DisplayName -like "*WindowsFeedbackHub*"
   ```
-- [ ] In **`Tweaks & Privacy`** -> **`AppX Packages`**, select **`Feedback Hub`** (`Microsoft.WindowsFeedbackHub`, `id: "microsoft-windows-feedback-hub"`). (Alternatively, click **`Default Removals`** to select the 18 default consumer bloat packages.)
-- [ ] Click **`Remove`** in the bottom floating dock.
-  - *CLI alternative:* save `{"version":1,"appx_remove":["microsoft-windows-feedback-hub"]}` to `C:\Test\appx.json` and run `C:\Test\windowcraft-cli.exe --config C:\Test\appx.json --run`.
+- [ ] Select `Feedback Hub` (`microsoft-windows-feedback-hub`) under AppX Packages. Cancel the removal and verify the package remains installed. Repeat and confirm.
+- [ ] In a separate checkpoint save `{"version":1,"appx_remove":["microsoft-windows-feedback-hub"]}` to `C:\Test\appx.json`. Run `windowcraft-cli.exe --config C:\Test\appx.json --run`. Verify refusal before any write. Repeat with `--confirm-item microsoft-windows-feedback-hub`.
 
 ### Verify with independent commands
 - [ ] Run in elevated PowerShell:
@@ -199,7 +194,7 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
 
 ### Verify rollback limitation and manual reinstall path
 - [ ] Open **`Time Machine`** and inspect the session. Confirm AppX removal does not record a reversible registry/service snapshot.
-- [ ] (Optional, if the VM has network and `winget`) In **`Tweaks & Privacy`** -> **`AppX Packages`**, select **`Feedback Hub`** and click **`Install`** in the dock to verify it invokes `winget install --id 9NBLGGH4R32N`.
+- [ ] When online, try reinstalling Feedback Hub from the Store. Verify the resulting package family. A link or a successful process launch alone does not count as a reinstall.
 
 ---
 
@@ -209,22 +204,13 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
 > Rollback behaviour: Time Machine records each feature with its state before WindowCraft enabled it. A rollback disables the features that were off before and leaves those that were on, and it reverts registry entries attached to the feature (for example `EnablePeriodicBackup` on `reg-backup`, whose rollback also deletes the `AutoRegBackup` task). Parent features that DISM enabled along with a requested one stay on.
 
 ### Enable a Windows Optional Feature
-- [ ] Check the current state of `Microsoft-Windows-Subsystem-Linux` and `VirtualMachinePlatform` (or `TelnetClient` / `SimpleTCP` if testing a lightweight feature):
-  ```cmd
-  dism /online /get-features /format:table | findstr /i "Subsystem-Linux VirtualMachinePlatform"
-  ```
-- [ ] In **`System Config & Fixes`** -> **`Windows Optional Features`**, check **`Windows Subsystem for Linux (WSL) - Enable`** (`id: "wsl"`, which runs `dism.exe /Online /Enable-Feature /FeatureName:<name> /All /NoRestart` for `VirtualMachinePlatform` and `Microsoft-Windows-Subsystem-Linux`).
-- [ ] Also check **`Registry Backup Task (RegIdleBackup) - Enable`** (`id: "reg-backup"`, which writes `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Configuration Manager\EnablePeriodicBackup = 1`).
+- [ ] Record the current states of `VirtualMachinePlatform` and `Microsoft-Windows-Subsystem-Linux` with `Get-WindowsOptionalFeature -Online -FeatureName <name>`. Record the backup task and `EnablePeriodicBackup` before the test.
+- [ ] Select `Turn on Windows Subsystem for Linux (WSL)` (`wsl`) and `Schedule daily registry backups` (`reg-backup`) under Windows Optional Features.
 - [ ] Click **`Install Features`** in the bottom floating dock.
   - *CLI alternative:* save `{"version":1,"features":["wsl","reg-backup"]}` to `C:\Test\features.json` and run `C:\Test\windowcraft-cli.exe --config C:\Test\features.json --run`.
 
 ### Verify with independent commands
-- [ ] Run in elevated Command Prompt:
-  ```cmd
-  dism /online /get-features /format:table | findstr /i "Subsystem-Linux VirtualMachinePlatform"
-  reg query "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Configuration Manager" /v EnablePeriodicBackup
-  ```
-- [ ] **Expected result:** Both DISM features show state **`Enabled`** or **`Enable Pending`** (exit code `3010` / reboot required is treated as success by the engine), and `EnablePeriodicBackup` is `0x1`.
+- [ ] Repeat both feature queries. Verify that DISM reports enabled or enable pending. For a pending result, reboot and check again. Check `EnablePeriodicBackup = 1` and query the `AutoRegBackup` task.
 
 ### Verify rollback scope
 - [ ] Roll back the feature session in **`Time Machine`**.
@@ -233,7 +219,7 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
   ```cmd
   schtasks /query /tn "AutoRegBackup"
   ```
-  **Expected result:** `ERROR: The system cannot find the file specified.`
+  Check for an absent task by name or by exit code. Record any pre-existing task separately.
 - [ ] Verify `Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux` reports `Disabled` or `DisablePending`, and that a feature which was on before the session is still on.
 - [ ] Verify the session in Time Machine displays **`Rolled back`**.
 
@@ -249,7 +235,7 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
   ```cmd
   reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate"
   reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU"
-  reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching" /v DontSearchWindowsUpdate
+  reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows\DriverSearching" /v DontSearchWindowsUpdate
   ```
 - [ ] **Expected result:**
   - `DeferFeatureUpdates` = `0x1`, `DeferFeatureUpdatesPeriodInDays` = `0x16d` (`365`)
@@ -257,7 +243,7 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
   - `ExcludeWUDriversInQualityUpdate` = `0x1`
   - `AU\NoAutoRebootWithLoggedOnUsers` = `0x1`
   - `DontSearchWindowsUpdate` = `0x1`
-  - The **`Security / Recommended`** card displays the **`Active`** badge.
+  - Check that `PreventDeviceMetadataFromNetwork` kept its original value. Apply Stay on this Windows version and compare the target with the VM's `DisplayVersion`. Check the [mode table](guide/updates.md) before returning to Security.
 
 ### Mode B: `Disable ALL Updates` (`id: "disabled"`)
 - [ ] First verify the unattended CLI safety guard. Save `{"version":1,"update_mode":"disabled"}` to `C:\Test\wu-dis.json` and run:
@@ -278,8 +264,8 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
 - [ ] **Expected result:**
   - `NoAutoUpdate` is `0x1`.
   - `wuauserv`, `BITS`, and `UsoSvc` show `START_TYPE : 4  DISABLED` and are stopped.
-  - Scheduled tasks under `\Microsoft\Windows\WindowsUpdate\` (and `InstallService`, `UpdateOrchestrator`, `UpdateAssistant`, `WaaSMedic`, `\Microsoft\WindowsUpdate`) show status `Disabled`.
-  - `%SystemRoot%\SoftwareDistribution` contents were purged.
+  - Check available update tasks. Record each protected task Windows refused to change.
+  - Compare the SoftwareDistribution folder with the reported cache cleanup. Record skipped files. Undo cannot recover deleted files.
 
 ### Mode C: `Default` (`id: "default"`) and Time Machine Rollback
 - [ ] In **`Time Machine`**, roll back the **`Update Mode: Disable ALL Updates`** session (or click **`Apply`** on the **`Default`** card in **`Windows Updates`**).
@@ -300,9 +286,7 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
   ```cmd
   manage-bde -status C:
   ```
-- [ ] In **`Tweaks & Privacy`** -> **`Essential`**, select **`BitLocker - Disable`** (`id: "disable-bit-locker"`).
-- [ ] Click **`Run Tweaks`**.
-- [ ] Verify the confirmation modal **`This selection cannot be undone`** (`BitLocker - Disable has no automatic undo. Continue with the queued tweaks?`) appears, and click **`Continue`**.
+- [ ] Select `Turn off BitLocker` (`disable-bit-locker`). Check the warning before continuing. A fully decrypted volume cannot verify a transition. Use a fresh, encrypted guest for that test.
 
 ### Verify with independent commands
 - [ ] Run in elevated Command Prompt:
@@ -312,7 +296,7 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
 - [ ] **Expected result:**
   - If `C:` was encrypted, `Conversion Status` changes to **`Decryption in Progress`** or **`Fully Decrypted`**, and `Percentage Encrypted` decreases toward `0.0%`.
   - If `C:` was already unencrypted (common on default VM disks), `Conversion Status` stays **`Fully Decrypted`**.
-- [ ] Open the **X-Ray Inspector** on **`BitLocker - Disable`** and verify it displays the amber warning **`This change cannot be undone automatically`** with no **`Undo This Tweak`** button.
+- [ ] Open the inspector for `Turn off BitLocker`. Verify the warning and the absence of an undo action.
 
 ---
 
@@ -322,19 +306,21 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
 The live test `t08_iso_studio_build` in `crates/windowcraft-app/tests/live_vm.rs` exercises the 13-stage offline builder and keeps the work files (`%LOCALAPPDATA%\WindowCraft\iso\media`) for `t09_usb_guard_and_write`.
 
 Set the environment variables in an elevated PowerShell session before running `t08`:
-- `WINDOWCRAFT_LIVE=1`
+- `WINDOWCRAFT_LIVE_VM=1`
 - `WINDOWCRAFT_LIVE_ISO`: path to a stock Windows 11 ISO (for example `C:\Test\Win11.iso`)
 - `WINDOWCRAFT_LIVE_OUT`: output ISO path under `C:\WC\out` (for example `C:\WC\out\Win11-Custom.iso`)
 - `WINDOWCRAFT_LIVE_MODE`: `lite` (default), `core`, or a path to a recipe `.json` file
-- `WINDOWCRAFT_LIVE_COMPRESSION`: `fast` (default), `max`, or `recovery`
+- `WINDOWCRAFT_LIVE_COMPRESSION` set to `fast` (default), `max` or `recovery`
+- `WINDOWCRAFT_LIVE_BOOT=1` for a 700 MB limit, driver injection, a smaller boot image and a resume to a fresh destination. Put the final destination on a different volume to exercise the cross-volume copy. Check both hashes. Leave this flag unset to test a direct build.
+
+The live test builds without a first-logon app. To test the app bundle, use the actual release executable in the GUI.
 
 ### Manual GUI steps
 - [ ] Open `ISO Studio` in the sidebar.
-- [ ] Under `1. Source`, enter the path to the local Windows 11 ISO (for example `C:\Test\Win11.iso`) and click `Open`. Confirm `Open` reads the editions without copying the ISO.
-- [ ] Under `2. Edition`, verify the editions from `sources\install.wim` or `sources\install.esd` are listed and `Windows 11 Pro` (`Professional`) is selected by default when present.
-- [ ] Under `3. Build mode`, pick `Lite`, `Core` (confirm the warning banner appears and building prompts for confirmation), or `Custom` (verify ticking a group in `Lite` or `Core` switches to `Custom`).
-- [ ] Under `5. Options`, verify `Final compression`, `Compact installation`, `Local account setup`, `Dark mode by default`, `Pause updates during OOBE`, `Bundle selected applications`, and optional `Inject system drivers`.
-- [ ] Under `6. Export`, set the output path to `C:\WC\out\Win11-Custom.iso`, turn on `Keep work files` if running Section 9 next, and click `Build ISO`.
+- [ ] Open a local Windows 11 ISO. Confirm that Windows 11 Pro is selected where available. Edit the source and verify the edition list clears. Change the source behind the same path and verify a mismatched edition cannot start a build.
+- [ ] Compare Lite, Core and Custom. Inspect the confirmation for Core, hardware checks and automatic encryption. Check that the last two choices are independent and require Custom.
+- [ ] Select the compression and options. For a bundle, select applications first. Inspect the first-logon and driver options. Choose a new output file. Keep work files for Section 9.
+- [ ] Try an existing test output, an invalid destination and cancellation during export. Check the original file hash after each failure. Resume with a new destination. Check that the report describes the published image.
 
 ### Verify staged artifacts, report, and output ISO
 - [ ] Inspect the generated files in `%LOCALAPPDATA%\WindowCraft\iso\media\`:
@@ -343,7 +329,7 @@ Set the environment variables in an elevated PowerShell session before running `
   Get-Content "$env:LOCALAPPDATA\WindowCraft\iso\media\sources\ei.cfg"
   Test-Path "$env:LOCALAPPDATA\WindowCraft\iso\media\sources\PID.txt"
   Get-Item "$env:LOCALAPPDATA\WindowCraft\iso\media\sources\`$OEM`$\`$`$\Setup\Scripts\SetupComplete.cmd"
-  Get-ChildItem "$env:LOCALAPPDATA\WindowCraft\iso\media\sources\`$OEM`$\`$`$\Setup\Scripts\WindowCraft"
+  Test-Path "$env:LOCALAPPDATA\WindowCraft\iso\media\sources\`$OEM`$\`$`$\Setup\Scripts\WindowCraft"
   ```
 - [ ] Expected result:
   - `autounattend.xml` contains `<Key>/IMAGE/INDEX</Key>`, `<Value>1</Value>`, and `HideOnlineAccountScreens`, and does not contain `DiskConfiguration`, `WillWipeDisk`, `<ProductKey>`, `<Password>`, or `AutoLogon`.
@@ -380,12 +366,11 @@ Set the environment variables in an elevated PowerShell session before running `
 > Cannot be rolled back: writing to a USB drive wipes all partitions on the target disk, converts it to GPT, and formats a new FAT32 partition labeled `WIN11`. Attach only a throwaway virtual USB disk to the VM.
 
 ### Automated VM test (`t09`)
-`t09_usb_guard_and_write` runs after `t08_iso_studio_build` and writes the media tree `t08` kept in `%LOCALAPPDATA%\WindowCraft\iso\media` to the throwaway USB disk. Set `WINDOWCRAFT_LIVE_USB_MODEL` to the disk model string before running `t09`.
+The automated case requires Hyper-V and checks `WINDOWCRAFT_LIVE_USB_MODEL` before writing. A standard Hyper-V guest has no USB storage bus. Report a skip when the disk is unavailable. Leave the bus and identity checks in place.
 
-### Attach a throwaway virtual USB drive to the VM
-- [ ] Hyper-V has no USB controller for guests: a VHDX or a passed-through disk shows up on the `SCSI` bus, and WindowCraft writes only to `USB` disks. Run this section in VirtualBox, VMware or on a physical test PC.
-- [ ] Create a blank 16 GB virtual disk (`VDI` or `VMDK`) on the host and attach it to the VM's USB controller (in VirtualBox: attach via USB mass storage / `VBoxManage storageattach ... --type hdd` on a USB controller or pass through a throwaway 16 GB USB flash drive; in VMware: attach a virtual disk or loopback USB drive with bus type USB).
-- [ ] Inside the VM, verify Windows sees the disk on the `USB` bus:
+### Check a disposable USB target
+
+- [ ] For a separate, authorized manual hardware test, use only a blank test stick in an isolated test environment. Verify the USB bus and record the disk identity before starting.
   ```powershell
   Get-Disk | Select-Object Number, FriendlyName, BusType, IsSystem, Size, PartitionStyle
   ```
@@ -432,50 +417,24 @@ WindowCraft's `usb::assess` and `usb::prepare_disk` enforce four independent che
 - [ ] Boot a guest VM using the customized ISO created in Section 8 (`C:\Test\Win11-Custom.iso`).
 - [ ] Allow Windows Setup to finish installation and boot into OOBE.
 - [ ] Complete local account creation.
-- [ ] Upon initial desktop display, verify that `SetupComplete.cmd` ran before the user session:
-  ```cmd
-  reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" /v NoAutoUpdate
-  ```
-  **Expected result:** `NoAutoUpdate` is deleted at the conclusion of `SetupComplete.cmd`.
-- [ ] Verify that default user modifications were applied to `C:\Users\Default\NTUSER.DAT` during setup.
-- [ ] Verify that provisioned bloat AppX packages were removed for the newly created user profile.
-- [ ] Verify the first-logon commands applied the bundled profile, then removed WindowCraft: `%WINDIR%\Setup\Scripts\WindowCraft` and `%LOCALAPPDATA%\WindowCraft` no longer exist.
+- [ ] On a build with updates paused only during setup, confirm that `NoAutoUpdate` is absent under `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU`.
+- [ ] For a dark theme build, check `AppsUseLightTheme` and `SystemUsesLightTheme` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`. Both should be 0 for the first user. Inspect the desktop after a second sign-in too.
+- [ ] Compare removed and retained packages with the build report. Check that Windows Advanced Settings remains installed.
+- [ ] When bundling, check each selected application and the command exit code. The first-logon command waits for the application, removes its two staged files and tries to remove the empty bundle folder. Pre-existing user data and unrelated files must remain intact. Repeat offline with a failing download.
 
 ---
 
-## 11. Installer Upgrade
+## 11. Installer upgrade on GitHub Actions
 
-### Verify upgrade preserves Time Machine database and settings
-- [ ] Build a second copy of the installers with a higher version in `Cargo.toml`. An upgrade needs a higher version, so two 0.1.0 builds do not test it.
-- [ ] Install the older version through `setup.exe` or the MSI, then apply tweaks so `%LOCALAPPDATA%\WindowCraft\timemachine.redb` holds sessions.
-- [ ] Run the newer installer. Repeat the whole section with the other installer type.
-- [ ] Confirm the installer finishes with exit code `0`.
-- [ ] Launch `windowcraft.exe` and navigate to the **`Time Machine`** module.
-- [ ] **Expected result:** All prior sessions, tweak modification records, and snapshot tables remain intact without data loss or corruption.
+- [ ] Run `.github/ci/test-windows.ps1` through the Windows workflow on disposable GitHub-hosted x64 and ARM64 runners. Record the commit and the previous stable version.
+- [ ] Verify the portable executable. For MSI and Setup separately, check the installed version, hash against the portable build, CLI and Start menu shortcut before and after the upgrade. Check that the marker in the data folder survives.
+- [ ] Test actual history separately in WCTest with both portable binaries. Apply `activity` with 2.2.2, change `PublishUserActivities` outside the app, repair with 2.2.3 and check that `EnableActivityFeed` stays untouched. Open an old profile and verify the six retired choices are skipped.
 
----
+## 12. Installer removal on GitHub Actions
 
-## 12. Uninstallation
-
-### Verify clean removal of application data
-- [ ] Install WindowCraft via `setup.exe` or `MSI`.
-- [ ] Apply at least one tweak and enable a feature (such as `reg-backup` and OpenSSH Server) to create data in `%LOCALAPPDATA%\WindowCraft`.
-- [ ] Close WindowCraft.
-- [ ] Uninstall WindowCraft via Windows Settings -> **`Apps`** -> **`Installed apps`** -> **`Uninstall`** (or `msiexec /x <ProductCode> /qn`).
-- [ ] Verify file and task cleanup in elevated PowerShell:
-  ```powershell
-  Test-Path "$env:LOCALAPPDATA\WindowCraft"
-  Get-ChildItem -Path "C:\Users" | ForEach-Object { Test-Path "$($_.FullName)\AppData\Local\WindowCraft" }
-  schtasks /query /tn "AutoRegBackup" 2>$null
-  Test-Path "$env:SystemRoot\SoftwareDistribution\Download.wcbak", "$env:SystemRoot\SoftwareDistribution\DataStore.wcbak", "$env:SystemRoot\System32\catroot2.wcbak"
-  ```
-- [ ] **Expected result:**
-  - `%LOCALAPPDATA%\WindowCraft` is deleted across all user profiles.
-  - The `AutoRegBackup` scheduled task is deleted.
-  - Any `*.wcbak` folders left by Windows Update resets are deleted.
-  - The OpenSSH firewall rule survives uninstallation on purpose.
-  - Tweaks and packages modified on the live system remain in their modified state on purpose.
-- [ ] Reinstall WindowCraft, launch it, start a long-running job, and attempt uninstallation while the process runs to confirm clean process handling.
+- [ ] On the same disposable runners, lock the marker during silent MSI removal. Expect a failed removal with the executable still installed. Release the handle, retry and check removal of the application, CLI, shortcut and data folder. Check a normal Setup uninstall too.
+- [ ] For a damaged installation only, the MSI property `WCSKIPCLEANUP=1` skips both process shutdown and data cleanup. Data left by this recovery path needs a separate cleanup.
+- [ ] Check scheduled tasks and Windows Update backup folders in the separate portable purge test below. Installed applications and applied system settings survive a purge.
 
 ---
 
@@ -496,18 +455,31 @@ WindowCraft's `usb::assess` and `usb::prepare_disk` enforce four independent che
   ```powershell
   Start-Process -Wait C:\Test\windowcraft.exe -ArgumentList "--purge-data"
   ```
-- [ ] **Expected result:** Only the active user's `%LOCALAPPDATA%\WindowCraft` folder is deleted; other user directories and system tasks remain untouched.
+- [ ] Check that the current user's data folder and drift-check task are gone. Other profiles and machine tasks should be unchanged.
 
 ---
 
-## Summary of Actions That Cannot Be Rolled Back
+## Other live cases
+
+| Case | What to check in WCTest |
+| --- | --- |
+| t10, t11 | Install and remove the PowerShell profile block. Verify surrounding text, backups and the scheduled drift check. |
+| t12, t13 | Run Standard from a fresh checkpoint. Check restore point order and irreversible work. Verify telemetry writes, the service and rollback separately. |
+| t14 | Record the actual tweak and option counts. Compare values and service states before and after rollback. List every excluded item and reason. |
+| t15 | Compare the active power plan GUID. Keep unrelated plans with matching names. |
+| t16 | Check Teredo and reserved storage. Record servicing errors and retry after Windows finishes servicing. |
+| t17 | Read Sticky Keys, mouse acceleration and window arrangement through SystemParametersInfo before, after and following undo. |
+| t18 | Verify the folder contents, access control lists and Explorer views. |
+| t19 | Read IPv4 and IPv6 server lists independently, change providers and restore the initial configuration. |
+
+## Actions without a full rollback
 
 | Area | Action | Why It Cannot Be Rolled Back by Time Machine | Recovery Path in VM |
 | :--- | :--- | :--- | :--- |
 | **AppX Removal** | Removing / deprovisioning AppX packages (`appx_remove`) | Package payloads are deleted from the system and deprovisioned for all users. | Reinstall via **`Install`** in the `AppX Packages` tab (`winget` / Microsoft Store) or restore VM snapshot. |
 | **Software & Apps** | Uninstalling Win32/Store apps (`winget uninstall`) | Application binaries and uninstaller state are removed externally by `winget`. | Reinstall via **`Install Selected`** in `Software & Apps` or restore VM snapshot. |
-| **BitLocker** | **`BitLocker - Disable`** (`disable-bit-locker`) | Marked `irreversible: true`; decrypts the OS volume via WMI `Win32_EncryptableVolume.Decrypt`. | Re-enable BitLocker manually with `manage-bde -on C:` or restore VM snapshot. |
-| **USB Write** | **`Erase and Write`** in ISO Studio | Wipes partition table, formats FAT32, and overwrites the target USB drive. | Reformat the USB drive manually. |
+| BitLocker | Turn off BitLocker (`disable-bit-locker`) | Time Machine cannot encrypt a volume again. | Restore the VM checkpoint. |
+| USB write | Erase and Write in ISO Studio | Formatting removes the partition table and its files. | Only use expendable media. Reformatting cannot restore its contents. |
 
 ---
 
@@ -517,7 +489,7 @@ After completing the checklist in the VM, export the privacy-safe environment re
 ```powershell
 C:\Test\windowcraft-cli.exe --export-report C:\Test\environment-report.json
 ```
-*(Verify `C:\Test\environment-report.json` contains OS build, CPU/GPU/memory summary, active power plan GUID, Windows Update mode, applied tweak count, and session history, and no username, computer name, serial numbers, or file paths.)*
+Check the generator, OS version and build, architecture, RAM, logical processor count, package manager flags and the `tweaks` map. Unknown and unavailable tweaks must be absent. Check that the report contains no user or computer name, serial number, file path or session history.
 
 Include the following in your test report:
 - [ ] **Checklist status:** Which sections passed and which checkboxes failed or behaved unexpectedly.

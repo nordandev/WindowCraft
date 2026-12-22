@@ -26,12 +26,21 @@ pub struct ScanResult {
     pub files: u64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CleanResult {
     pub removed_bytes: u64,
     pub removed_files: u64,
     /// Locked or protected entries that were left alone.
     pub skipped: u64,
+}
+
+impl CleanResult {
+    pub fn merge(mut self, other: Self) -> Self {
+        self.removed_bytes += other.removed_bytes;
+        self.removed_files += other.removed_files;
+        self.skipped += other.skipped;
+        self
+    }
 }
 
 fn target(id: &'static str, name: &'static str, group: &'static str, paths: &[&str]) -> CleanTarget {
@@ -96,8 +105,17 @@ fn is_directory_link(metadata: &fs::Metadata) -> bool {
     metadata.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0
 }
 
+pub(crate) fn plain_root(path: &Path) -> bool {
+    path.is_absolute() && path.parent().is_some()
+        && !path.components().any(|c| c == std::path::Component::ParentDir)
+        && path.ancestors().all(is_plain_dir)
+}
+
 /// Sizes a directory without following links.
 pub fn scan_dir(root: &Path) -> ScanResult {
+    if !plain_root(root) {
+        return ScanResult::default();
+    }
     let Ok(entries) = fs::read_dir(root) else {
         return ScanResult::default();
     };
@@ -122,18 +140,20 @@ pub fn scan_dir(root: &Path) -> ScanResult {
 /// Empties a directory, keeping the directory itself. Files held open by
 /// other processes are counted and skipped.
 pub fn clean_dir(root: &Path) -> CleanResult {
+    let skipped = || CleanResult { skipped: 1, ..CleanResult::default() };
+    match fs::symlink_metadata(root) {
+        Ok(_) if plain_root(root) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return CleanResult::default(),
+        _ => return skipped(),
+    }
     let Ok(entries) = fs::read_dir(root) else {
-        return CleanResult::default();
+        return skipped();
     };
-    let entries: Vec<_> = entries.flatten().collect();
+    let entries: Vec<_> = entries.collect();
     entries
         .par_iter()
-        .map(|entry| clean_entry(&entry.path()))
-        .reduce(CleanResult::default, |a, b| CleanResult {
-            removed_bytes: a.removed_bytes + b.removed_bytes,
-            removed_files: a.removed_files + b.removed_files,
-            skipped: a.skipped + b.skipped,
-        })
+        .map(|entry| entry.as_ref().map_or_else(|_| skipped(), |entry| clean_entry(&entry.path())))
+        .reduce(CleanResult::default, CleanResult::merge)
 }
 
 fn clean_entry(path: &Path) -> CleanResult {
@@ -193,23 +213,16 @@ pub fn clean(target: &CleanTarget) -> CleanResult {
     if target.id == ISO_TARGET && paths.iter().any(|path| has_mounted_image(path)) {
         return CleanResult { skipped: 1, ..CleanResult::default() };
     }
-    paths.par_iter().map(|path| clean_dir(path)).reduce(CleanResult::default, |a, b| CleanResult {
-        removed_bytes: a.removed_bytes + b.removed_bytes,
-        removed_files: a.removed_files + b.removed_files,
-        skipped: a.skipped + b.skipped,
-    })
+    let rejected = (target.paths.len() - paths.len()) as u64;
+    let mut result = paths.par_iter().map(|path| clean_dir(path)).reduce(CleanResult::default, CleanResult::merge);
+    result.skipped += rejected;
+    result
 }
 
 /// Removes everything in `%TEMP%` and `%SystemRoot%\Temp` that is not in use.
 pub fn clean_temporary_files() -> CleanResult {
-    let mut total = CleanResult::default();
-    for target in targets().iter().filter(|target| target.id.starts_with("temp-")) {
-        let result = clean(target);
-        total.removed_bytes += result.removed_bytes;
-        total.removed_files += result.removed_files;
-        total.skipped += result.skipped;
-    }
-    total
+    targets().iter().filter(|target| target.id.starts_with("temp-")).map(clean)
+        .fold(CleanResult::default(), CleanResult::merge)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -343,6 +356,27 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
+    }
+
+    #[test]
+    fn cleanup_and_scan_never_follow_a_redirected_root() {
+        let outside = tempfile::tempdir().unwrap();
+        let data = outside.path().join("keep.txt");
+        fs::write(&data, b"saved").unwrap();
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("temp");
+        junction(&root, outside.path());
+        assert_eq!(scan_dir(&root).files, 0);
+        let cleaned = clean_dir(&root);
+        assert_eq!((cleaned.removed_files, cleaned.skipped), (0, 1));
+        assert_eq!(fs::read(data).unwrap(), b"saved");
+        let nested = outside.path().join("child");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("keep.txt"), b"nested").unwrap();
+        assert_eq!(scan_dir(&root.join("child")).files, 0);
+        assert_eq!(clean_dir(&root.join("child")).skipped, 1);
+        assert_eq!(fs::read(nested.join("keep.txt")).unwrap(), b"nested");
+        assert!(!plain_root(Path::new(r"C:\")));
     }
 
     #[test]

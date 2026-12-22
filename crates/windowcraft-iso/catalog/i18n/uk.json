@@ -12,10 +12,6 @@
    "name": "Microsoft Teams",
    "description": "Видаляє Teams, блокує його тихе встановлення і ховає значок Чату."
   },
-  "dev-home": {
-   "name": "Dev Home",
-   "description": "Видаляє Dev Home і не дає Windows Update встановити його знову."
-  },
   "cortana": {
    "name": "Cortana",
    "description": "Видаляє застосунок Cortana."
@@ -162,7 +158,7 @@
   },
   "app-reinstall-block": {
    "name": "Блокування повторних встановлень",
-   "description": "Windows Update не встановить новий Outlook і Dev Home після встановлення системи."
+   "description": "Блокує заплановане встановлення нового Outlook після налаштування Windows."
   },
   "bypass-requirements": {
    "name": "Пропустити перевірку обладнання",

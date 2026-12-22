@@ -46,7 +46,7 @@ pub(super) fn settings_page(app: &App, p: Palette) -> El<'_> {
     } else {
         format_1(t(lang, Msg::SettingsLastCheck), &relative_time(lang, app.settings.last_check))
     };
-    let checks = vec![
+    let mut checks = vec![
         setting_row(p, t(lang, Msg::SettingsInterval), t(lang, Msg::SettingsIntervalDetail), intervals.into()),
         setting_row(
             p,
@@ -66,6 +66,9 @@ pub(super) fn settings_page(app: &App, p: Palette) -> El<'_> {
         .into(),
     ];
 
+    if let Some(error) = &app.schedule_error {
+        checks.push(container(caption(error.as_str(), p.red)).padding([10.0, ROW_INSET]).into());
+    }
     let guide = vec![
         setting_row(
             p,

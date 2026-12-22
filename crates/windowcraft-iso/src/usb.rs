@@ -17,6 +17,7 @@ use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::*;
 use windows::core::GUID;
 use windowcraft_engine::EngineError;
+use windowcraft_engine::jobs::CancelToken;
 use windowcraft_engine::win::{HandleGuard, pcwstr, wide};
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -412,11 +413,30 @@ fn clear_old_signatures(number: u32) -> Result<()> {
 /// still has to pass the guard, and its serial number and partition table id
 /// must match the confirmed ones.
 pub fn prepare_disk(number: u32, confirmed: &DiskIdentity, label: &str) -> Result<PathBuf> {
+    prepare_disk_cancellable(number, confirmed, label, &CancelToken::new())
+}
+
+fn lock_before_erase<T>(cancel: &CancelToken, lock: impl FnOnce() -> Result<T>) -> Result<T> {
+    cancel.check().map_err(IsoError::Engine)?;
+    let locks = lock()?;
+    cancel.check().map_err(IsoError::Engine)?;
+    Ok(locks)
+}
+
+pub(crate) fn prepare_disk_cancellable(
+    number: u32,
+    confirmed: &DiskIdentity,
+    label: &str,
+    cancel: &CancelToken,
+) -> Result<PathBuf> {
     let disk = query_disk(number).ok_or_else(|| IsoError::DiskGuard(format!("disk {number} is gone")))?;
     assess(&disk, system_drive_letter())?;
     same_disk(confirmed, &disk.identity, number)?;
 
-    let locks: Vec<LockedVolume> = disk.letters.iter().map(|letter| lock_volume(*letter)).collect::<Result<_>>()?;
+    let locks: Vec<LockedVolume> = lock_before_erase(cancel, || {
+        disk.letters.iter().map(|letter| lock_volume(*letter)).collect()
+    })?;
+    // Once the first signature is gone, finish the file system before honoring cancellation.
     clear_old_signatures(number)?;
     let device = open_device(&format!(r"\\.\PhysicalDrive{number}"), GENERIC_READ.0 | GENERIC_WRITE.0)?;
     let bytes = write_gpt(device.raw(), disk.bytes)?;
@@ -448,6 +468,26 @@ pub fn prepare_disk(number: u32, confirmed: &DiskIdentity, label: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancellation_before_or_during_locking_prevents_all_writes() {
+        for before in [true, false] {
+            let cancel = CancelToken::new();
+            if before {
+                cancel.cancel();
+            }
+            let mut locked = false;
+            let mut writes = 0;
+            let result = lock_before_erase(&cancel, || {
+                locked = true;
+                cancel.cancel();
+                Ok(())
+            }).map(|()| writes += 1);
+            assert!(result.is_err());
+            assert_eq!(locked, !before);
+            assert_eq!(writes, 0);
+        }
+    }
 
     fn usb_stick() -> DiskFacts {
         DiskFacts {

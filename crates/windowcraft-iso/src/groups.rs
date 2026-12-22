@@ -106,7 +106,7 @@ pub struct RemovalGroup {
     /// Presets that include this group: `[]`, `["lite", "core"]`, or `["core"]`.
     #[serde(default)]
     pub modes: Vec<Mode>,
-    /// True for the six extreme Payload groups available only in Custom mode.
+    /// True when the group requires an explicit choice in Custom mode.
     #[serde(default)]
     pub custom_only: bool,
     /// True when applying the group stops future Windows updates or repair.
@@ -234,7 +234,6 @@ pub fn english_title(id: &str) -> &'static str {
         "copilot" => "Copilot",
         "outlook-new" => "New Outlook",
         "teams" => "Microsoft Teams",
-        "dev-home" => "Dev Home",
         "cortana" => "Cortana",
         "clipchamp" => "Clipchamp",
         "bing-apps" => "Bing News, Weather and Search",
@@ -513,7 +512,8 @@ mod tests {
     #[test]
     fn catalog_validates() {
         validate_catalog().expect("embedded catalog must pass validation");
-        assert_eq!(all().len(), 57);
+        assert_eq!(all().len(), 56);
+        assert!(all().iter().flat_map(|g| &g.appx).all(|p| !p.eq_ignore_ascii_case("Microsoft.Windows.DevHome")));
     }
 
     #[test]
@@ -543,7 +543,7 @@ mod tests {
         assert!(custom.is_empty());
 
         let custom_only_groups: Vec<&RemovalGroup> = all().iter().filter(|entry| entry.custom_only).collect();
-        assert_eq!(custom_only_groups.len(), 6);
+        assert_eq!(custom_only_groups.len(), 8);
         for entry in custom_only_groups {
             assert!(entry.modes.is_empty(), "{} has non-empty modes", entry.id);
             assert!(!lite.contains(entry.id.as_str()), "{} is in Lite", entry.id);
@@ -665,7 +665,7 @@ mod tests {
         custom_with_mode.modes.push(Mode::Core);
         assert!(validate_groups(&[custom_with_mode], false).is_err());
 
-        let mut empty_reg = base.clone();
+        let mut empty_reg = base;
         empty_reg.registry.push(RegOp::DeleteKey { hive: Hive::Software, path: String::new() });
         assert!(validate_groups(&[empty_reg], false).is_err());
     }

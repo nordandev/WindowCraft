@@ -12,7 +12,7 @@ When an earlier build left `build.json` in `%LocalAppData%\WindowCraft\iso`, a b
 
 ### Resume
 
-Continues an interrupted build from the stage after its last saved checkpoint in `build.json`. The button appears when a build stopped cleanly between stages and no image is mounted. Resume can use a new output path or a changed Keep work files setting, and keeps the original mode, groups, and options.
+Resume continues from the last checkpoint in `build.json` once all images are unmounted. Check the original mode, groups and options in the dialog. You can change the output path, compression and Keep work files where the saved stage allows them. The dialog also shows whether you want to remove the size limit.
 
 Changes: Continues writing work files in `%LocalAppData%\WindowCraft\iso`, the output ISO, and `report.json`.
 
@@ -28,7 +28,7 @@ Undo: The source ISO is untouched. Start a new build or click Resume.
 
 ### Publish without the limit
 
-Moves an ISO that exceeded ISO size limit (MB) out of `%LocalAppData%\WindowCraft\iso\oversized.iso` to the chosen output path without running the build again, then writes `report.json`.
+Publishes the staged `%LocalAppData%\WindowCraft\iso\oversized.iso` to the confirmed output path and writes `report.json`. When the destination is on another volume, WindowCraft writes the whole file beside its destination and checks its length before replacing any existing file.
 
 Changes: Moves `oversized.iso` to the output path and writes `report.json`.
 
@@ -62,7 +62,7 @@ Note: Rejects media that has no Windows 11 image.
 
 ### Direct download URL from microsoft.com/software-download/windows11
 
-Accepts a direct Windows 11 ISO link. The Expected SHA-256 (optional) box next to it takes the hash of the file. Click Download to fetch the file into `%LocalAppData%\WindowCraft\iso\Win11.iso` and place its path in the source ISO box. When you enter a SHA-256 hash, WindowCraft checks the file before keeping it.
+Paste a direct Windows 11 ISO link. Enter the expected SHA-256 if you have one. Click Download to save the image as `%LocalAppData%\WindowCraft\iso\Win11.iso` and use it as the source. WindowCraft reports whether it checked a hash. Canceling a download or getting a hash mismatch leaves any previous image in place.
 
 Changes: Writes `%LocalAppData%\WindowCraft\iso\Win11.iso`.
 
@@ -70,7 +70,7 @@ Undo: Delete `Win11.iso` manually or clean ISO Studio work files in the Cleaner 
 
 ## 2. Edition
 
-This section appears after Open reads the source ISO. It lists every edition inside `sources\install.wim` or `sources\install.esd` with its index, architecture, and build number. Pick the edition you want the new media to install.
+Open reads the editions in `sources\install.wim` or `sources\install.esd`. Pick the edition by name, architecture and build. Changing the source clears this list. WindowCraft ignores results from an earlier file and checks the chosen edition again when building.
 
 Changes: Exports only the chosen edition into the new install image, pins `/IMAGE/INDEX` to `1` in `autounattend.xml`, writes `sources\ei.cfg` with the `Retail` channel and `VL = 0`, and deletes `sources\PID.txt`.
 
@@ -84,13 +84,13 @@ Pick one of three build modes. Changing any group checkbox while Lite or Core is
 
 ### Lite
 
-Selects 41 groups across Apps, System parts, Privacy, and Setup. Lite removes built-in apps, Microsoft Edge, and OneDrive setup, turns off telemetry and ads, and writes the hardware-check bypass. Windows Update, Microsoft Defender, and WinRE keep working. Component cleanup runs without `/ResetBase`.
+Lite selects 38 groups across Apps, System parts, Privacy and Setup. It removes some built-in apps, Microsoft Edge and OneDrive setup. It limits telemetry and ads. Windows Update, Defender and WinRE stay in the image. Component cleanup runs without `/ResetBase`. Both Lite and Core keep Windows hardware requirements and automatic device encryption at their defaults.
 
 Undo: Select another build mode before building.
 
 ### Core
 
-Selects 47 groups: all 41 Lite groups plus the 6 irreversible Servicing (Core) groups. Core resets the component store with `/ResetBase`, truncates `winre.wim` to 0 bytes, turns off Windows Update and Microsoft Defender, trims `Windows\WinSxS` to a boot whitelist, and removes optional packages. The page shows a warning under Core, and building asks for confirmation. Use Core only in throwaway virtual machines.
+Core selects the 38 Lite groups plus all 6 Servicing groups. It resets the component store with `/ResetBase`, truncates `winre.wim`, turns off Windows Update and Defender, trims `Windows\WinSxS` and removes optional packages. The page asks for confirmation because these changes can prevent future updates, recovery and repair.
 
 Undo: Select another build mode before building.
 
@@ -98,32 +98,31 @@ Note: A Core image cannot receive Windows updates or be repaired, and it has no 
 
 ### Custom
 
-Lets you tick any of the 57 groups yourself, including the 6 System files (Custom only) groups that are not part of Lite or Core. Use the Start from buttons (`Nothing`, `Lite`, `Core`) above the list to reset your checkboxes to a starting point.
+Choose from 56 groups. Eight require Custom mode. These include the six System files groups and two independent Setup choices for hardware checks and automatic device encryption. The Start from buttons reset the list to Nothing, Lite or Core.
 
 Undo: Select another build mode or another Start from preset before building.
 
 ## 4. What the image loses
 
-Lists all 57 removal groups in 6 categories and shows how many groups are selected.
+The page shows the number selected across 56 groups in 6 categories.
 
-Groups that stop future Windows updates or repair carry the `no updates` tag. When any tagged group is selected, WindowCraft asks for confirmation before starting the build.
+Review the list in the confirmation dialog before building or resuming. Groups that prevent updates or repair carry the `no updates` tag. The dialog also lists any request to skip hardware checks or turn off automatic device encryption.
 
 Four groups have a `Disable only` chip when ticked: Recall, Turn off Windows Update, Turn off Microsoft Defender, and Printing. With `Disable only` on, WindowCraft disables the group's services, features, and registry policies instead of deleting packages, files, or payloads.
 
 Hardware-check bypass writes its `LabConfig` values into the offline `SYSTEM` hive of `boot.wim` index 2 and of the Windows image. When any selected group trims `Windows\WinSxS` or removes System files (Custom only) payloads, WindowCraft also writes `Windows\System32\Winpeshl.ini` and `wc-setup.cmd` into `boot.wim` index 2 so Windows Setup launches the classic `sources\setup.exe`.
 
-The 6 categories and their 57 groups are listed below.
+The following tables list the groups in catalog order.
 
-### Apps (32 groups)
+### Apps (31 groups)
 
-All 32 groups are optional in Custom mode. Lite and Core include 29 of them and leave out Windows Terminal, Paint, and Camera.
+Lite and Core each select 28 of these groups. Windows Terminal, Paint and Camera are optional. Older recipes that listed Dev Home skip it to preserve Windows Advanced Settings.
 
 | Group | Modes | What it does |
 | --- | --- | --- |
 | Copilot | Lite, Core | Removes the Copilot app and turns Copilot and the Edge sidebar off by policy. |
 | New Outlook | Lite, Core | Removes the new Outlook app and stops Windows Update from installing it again. Requires Block app reinstalls. |
 | Microsoft Teams | Lite, Core | Removes Teams, blocks its silent install, and hides the Chat icon. |
-| Dev Home | Lite, Core | Removes Dev Home and stops Windows Update from installing it again. Requires Block app reinstalls. |
 | Cortana | Lite, Core | Removes the Cortana app. |
 | Clipchamp | Lite, Core | Removes the Clipchamp video editor. |
 | Bing News, Weather and Search | Lite, Core | Removes the News, Weather, and Bing Search apps. |
@@ -172,15 +171,15 @@ Lite and Core include 3 of the 4 groups and leave out Edge WebView2.
 | Telemetry tasks | Lite, Core | Deletes scheduled tasks that collect compatibility and usage data. |
 | Ads and suggestions | Lite, Core | Stops suggested apps, tips, and silent app installs in Start and Settings. |
 | Empty Start menu | Lite, Core | Starts the Start menu with no pinned apps. |
-| Block app reinstalls | Lite, Core | Stops Windows Update from installing New Outlook or Dev Home after setup. |
+| Block app reinstalls | Lite, Core | Requests that Windows Update leave New Outlook uninstalled. |
 
 ### Setup (4 groups)
 
 | Group | Modes | What it does |
 | --- | --- | --- |
-| Skip hardware checks | Lite, Core | Skips TPM 2.0, Secure Boot, CPU, RAM, and disk checks in `boot.wim` index 2 and in the image. The CPU still needs SSE4.2 and POPCNT. |
+| Skip hardware checks | Custom | Changes the setup checks for TPM, Secure Boot, CPU, RAM and disk space. This can leave Windows on unsupported hardware. |
 | No reserved storage | Lite, Core | Turns off reserved storage so Windows does not set aside about 7 GB for updates. |
-| No automatic encryption | Lite, Core | Stops Windows from turning on BitLocker device encryption automatically. |
+| No automatic encryption | Custom | Prevents automatic device encryption. The new installation can leave data unencrypted. |
 | Local account | Lite, Core | Lets you create a local account in OOBE without internet access. |
 
 ### Servicing (Core) (6 groups)
@@ -241,7 +240,7 @@ Undo: Turn off the switch before building.
 
 ### Turn on .NET 3.5
 
-Enables `.NET Framework 3.5` offline from `sources\sxs` during the build.
+Enables `NetFx3` offline from `sources\sxs` if the image has that optional feature. WindowCraft checks the resulting state. Windows 11 build 28000 and newer use a separate [.NET Framework 3.5 installer](https://learn.microsoft.com/en-us/dotnet/framework/install/dotnet-35-windows-11).
 
 Undo: Turn off the switch before building.
 
@@ -265,7 +264,7 @@ Undo: Turn off the switch before building.
 
 ### Dark mode by default
 
-Sets dark theme colors in `autounattend.xml` (`SystemUsesLightTheme` and `UWPAppsUseLightTheme` set to `false`) and writes `AppsUseLightTheme = 0` and `SystemUsesLightTheme = 0` into `Users\Default\NTUSER.DAT` from `SetupComplete.cmd` so new user accounts start in dark mode. On by default.
+WindowCraft requests dark colors in `autounattend.xml`. It writes `AppsUseLightTheme = 0` and `SystemUsesLightTheme = 0` in the default user profile at setup and again in the first user's profile at sign-in. The taskbar may stay light until the next sign-in. Dark mode is on by default.
 
 Undo: Turn off the switch before building.
 
@@ -277,7 +276,7 @@ Undo: Turn off the switch before building.
 
 ### Inject system drivers
 
-Exports third-party drivers from the running PC into `%LocalAppData%\WindowCraft\iso\drivers` and keeps the newest driver per INF name. `SCSIAdapter` and `HDC` drivers go into `sources\boot.wim` index 2, and all other exported drivers go into the chosen edition of `install.wim`.
+Exports third-party drivers from this PC into `%LocalAppData%\WindowCraft\iso\drivers`. Separate driver packages can have the same INF name. WindowCraft keeps their folder paths and records the INF hashes and destinations in `report.json`. Storage drivers from the `SCSIAdapter` and `HDC` classes go into both Windows Setup and the installed system. The other drivers go into the selected Windows image. Check the architecture and any warnings about missing storage drivers before using the media on other hardware.
 
 Undo: Turn off the switch before building.
 
@@ -285,7 +284,7 @@ Note: Requires administrator rights.
 
 ### Bundle selected applications
 
-Copies the running `windowcraft.exe` and a `profile.json` holding the apps ticked on the Applications page into `sources\$OEM$\$$\Setup\Scripts\WindowCraft`. Adds `FirstLogonCommands` in `autounattend.xml` to run `windowcraft.exe --config ... --run`, `windowcraft.exe --purge-data`, and `rd /s /q` on that folder after first logon.
+When apps are selected, the media includes `windowcraft.exe` and an apps-only `profile.json` under `sources\$OEM$\$$\Setup\Scripts\WindowCraft`. The first logon command waits for installation before removing those two files. It leaves existing WindowCraft data alone. WinGet needs an internet connection to download the apps.
 
 Undo: Turn off the switch before building.
 
@@ -299,19 +298,19 @@ Undo: Clear the text box before building.
 
 ### Updates (.cab, .msu)
 
-Click Add to pick `.cab` or `.msu` update files to integrate into the mounted image before any group removal runs. Click the close icon on a row to remove a file from the list.
+Choose Add to select `.cab` or `.msu` files. ISO Studio records each file's SHA-256 when you select it or load the recipe. Wait for the checks to finish. If a file changes after selection, remove it and select it again only after you verify the new file.
 
-During the build, WindowCraft copies each update into `%LocalAppData%\WindowCraft\iso\updates`, checks its SHA-256 before and after copying, orders servicing stack updates (files with `ssu` in the name) first, and runs up to 3 passes until all updates are applied. The work volume must have free space of at least 3 times the total update size in addition to 2 times the source ISO size.
+The builder checks the selected hashes again when starting or resuming and checks the staged copies under `%LocalAppData%\WindowCraft\iso\updates`. It integrates updates before removing groups. It processes servicing stack updates (files with `ssu` in the name) first and makes up to three passes.
 
 Undo: Remove the update from the list before building.
 
 ### Recipe
 
-Click Save to write the current build settings to a portable JSON file (`windowcraft-recipe.json` by default). The saved file stores `format` (`1`), `mode`, `base`, `groups`, `disable_only`, `options`, `compression`, `iso_size_limit_bytes`, and `updates`, with empty `source_iso`, `edition`, and `output` fields so it works on another PC.
+Click Save to write the current build settings to a portable `.json` file (`windowcraft-recipe.json` by default). Keep the recipe outside the work folders and separate from `report.json`. The file stores `format` (`1`), `mode`, `base`, `groups`, `disable_only`, `options`, `compression`, `iso_size_limit_bytes` and `updates`. The `source_iso`, `edition` and `output` fields are empty so you can use the recipe on another PC.
 
 Click Load to read a recipe JSON file and apply its settings to the page. Unknown or retired fields are rejected with an error that names the field.
 
-The repository includes a sample recipe at `crates/windowcraft-iso/catalog/recipes/minimal-cd.json`. It uses Custom mode starting from Core with all 57 groups, Recovery ESD compression, Turbo, Compact installation, Remove leftover data, Leave out the .NET 3.5 files, Shrink boot.wim, and a size limit of `700000000` bytes (700 MB). There is no guarantee that the resulting ISO fits under 700 MB or boots on every Windows 11 build.
+The sample recipe [minimal-cd.json](../../crates/windowcraft-iso/catalog/recipes/minimal-cd.json) selects 54 groups. It leaves hardware checks and automatic device encryption unchanged. It uses Recovery ESD, Turbo, Compact installation, removal of leftover data and .NET 3.5 files, a smaller boot image and a 700,000,000-byte limit. The resulting size depends on the source image.
 
 Changes: Save writes the chosen `.json` file.
 
@@ -319,7 +318,7 @@ Undo: Delete the saved `.json` file, or pick another mode and options on the pag
 
 ### Component list
 
-Click Export (available after Open reads the editions) to mount the chosen edition read-only and write a UTF-8 text file (`windows-components.txt` by default, no BOM) listing its provisioned AppX packages, CBS packages, capabilities, optional features, services from `ControlSet001\Services`, and top-level `Windows\WinSxS` folder sizes sorted largest first. The temporary work directory is removed when the export finishes.
+After opening an ISO, click Export and choose a separate `.txt` file outside the work folders. ISO Studio checks the selected edition again, mounts it read-only and writes `windows-components.txt` by default. It lists provisioned AppX packages, CBS packages, capabilities, optional features, services from `ControlSet001\Services` and top-level `Windows\WinSxS` folder sizes from largest to smallest. It uses UTF-8 without a BOM and removes its temporary folder after export.
 
 Changes: Writes the chosen `.txt` file.
 
@@ -331,18 +330,19 @@ Note: Requires administrator rights.
 
 ### Build ISO
 
-Runs preflight checks, builds the modified image across 13 stages, writes a bootable ISO, and saves `report.json` next to the ISO. Click Browse to pick a save path (defaults to `Windows11-WindowCraft.iso`).
+Runs preflight checks, builds the modified image in 13 stages, writes a bootable ISO and saves `report.json` next to it. Click Browse to pick a save path (defaults to `Windows11-WindowCraft.iso`). If `report.json` already exists, ISO Studio checks that it can read it as a WindowCraft build report before replacing it. Move any unrelated file or choose another output folder.
 
-Preflight checks run before any work starts:
+Preflight checks the following conditions before starting.
 
 1. WindowCraft is running as administrator.
 2. The work folder `%LocalAppData%\WindowCraft\iso` is on an NTFS volume.
 3. Free space on the work volume is at least 2 times the source ISO size plus 3 times the total update size.
 4. A verified `dism.exe` is present and new enough for the image build (DISM build `26100` or newer is required for image build `26100` or newer).
 5. The source ISO exists, has `sources\install.wim` or `sources\install.esd`, has no split `sources\install.swm`, holds the chosen edition index, and is not a Windows Server edition.
-6. The recipe is valid and every listed update file exists.
+6. The recipe is valid and every update matches its recorded hash.
+7. The chosen output cannot overwrite the source or a staged build file, even through a path alias. WindowCraft checks free space on the output volume when it differs from the work volume.
 
-Build stages:
+The build has 13 stages.
 
 1. Preflight checks and cleanup of stale hives or mount points.
 2. Mount source ISO and copy its files into `work\media`.
@@ -355,7 +355,7 @@ Build stages:
 9. Service `sources\boot.wim` index 2 (hardware-check bypass registry keys, storage drivers, `Winpeshl.ini` and `wc-setup.cmd` when needed, and optional Shrink boot.wim).
 10. Export the committed image to `work\media\sources\install.esd` or `install.wim` with the chosen Final compression.
 11. Write `autounattend.xml`, `sources\ei.cfg`, `SetupComplete.cmd`, optional bundled apps, and remove `sources\sxs` when requested.
-12. Write the bootable ISO with WindowCraft's own writer (`UDF 1.50` and `ISO 9660` with El Torito boot for BIOS and UEFI on x64, UEFI only on ARM64, volume label `WIN11`, no `oscdimg` or WinGet required) and compute its SHA-256.
+12. Write the new image to a temporary file before replacing the output. The writer uses UDF 1.50 and ISO 9660, El Torito for BIOS and UEFI on x64, and UEFI on ARM64. The volume label is `WIN11`. Compute SHA-256 for the result.
 13. Write `report.json` next to the ISO and inside the work folder with stage times, per-group counts, warnings, deferred items, sizes, and the ISO SHA-256 (the completion notice also shows the SHA-256). Delete work files unless Keep work files is on.
 
 Cancel stops only between stages and never interrupts an active mount or commit. Checkpoints are saved to `work\build.json` after each stage.
@@ -382,9 +382,9 @@ Changes: Find Drives only reads disk properties.
 
 ### Erase and Write
 
-Builds the configured media tree without writing an ISO file, wipes the selected USB drive, formats it as a single GPT FAT32 partition labeled `WIN11` (capped at 32 GB), copies the media onto the stick, and removes the work media tree afterwards.
+Builds the media tree and prepares any large install image before formatting the selected drive. The new GPT layout has a single FAT32 partition labeled `WIN11`, capped at 32 GB.
 
-WindowCraft asks for confirmation ("Erase disk <number>?") and re-checks the drive's model, size, and serial number or MBR/GPT disk ID right before wiping. If `sources\install.esd` is larger than 3.8 GB, WindowCraft converts it to `sources\install.wim`. If `sources\install.wim` is larger than 3.8 GB, WindowCraft splits it into `install.swm` files before copying.
+WindowCraft asks you to confirm the disk number. If `sources\install.esd` exceeds 3.8 GB, it converts it to a WIM. It splits a large WIM into `install.swm` files before erasing the drive. Immediately before writing, WindowCraft checks the disk identity again and checks for cancellation. After erasure starts, canceling cannot restore the original data.
 
 Changes: Destroys all partitions and data on the selected USB drive and writes the configured Windows 11 installation media to it.
 

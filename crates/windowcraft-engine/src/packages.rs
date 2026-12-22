@@ -81,10 +81,7 @@ pub fn bootstrap_chocolatey(cancel: &CancelToken) -> Result<()> {
         return Ok(());
     }
     let winget = ensure_winget(cancel)?;
-    let args = [
-        "install", "--id", "Chocolatey.Chocolatey", "--exact", "--silent", "--accept-package-agreements",
-        "--accept-source-agreements", "--disable-interactivity",
-    ];
+    let args = winget_args("install", "Chocolatey.Chocolatey");
     let output = run(&winget, &args, cancel, INSTALL_TIMEOUT, |_| {})?;
     if !winget_succeeded(output.code) {
         return Err(fail("winget", &output));
@@ -101,6 +98,19 @@ fn powershell_is_msi_based() -> bool {
     installed_programs().iter().any(|program| program.name.starts_with("PowerShell 7"))
 }
 
+fn winget_args<'a>(verb: &'a str, id: &'a str) -> Vec<&'a str> {
+    let store = id.strip_prefix("msstore:").or_else(|| {
+        (matches!(id.len(), 12 | 14) && id.starts_with(['9', 'X']) && id.bytes().all(|c| c.is_ascii_alphanumeric()))
+            .then_some(id)
+    });
+    let mut args = vec![verb, "--id", store.unwrap_or(id), "--exact", "--silent", "--disable-interactivity"];
+    args.extend(["--source", if store.is_some() { "msstore" } else { "winget" }]);
+    if verb == "install" {
+        args.extend(["--accept-package-agreements", "--accept-source-agreements"]);
+    }
+    args
+}
+
 pub fn install(manager: PackageManager, app: &App, cancel: &CancelToken, log: &mut dyn FnMut(&str)) -> Result<()> {
     match manager {
         PackageManager::Winget => {
@@ -110,10 +120,7 @@ pub fn install(manager: PackageManager, app: &App, cancel: &CancelToken, log: &m
                 return upgrade_powershell_msi(architecture, cancel, log);
             }
             let winget = ensure_winget(cancel)?;
-            let args = [
-                "install", "--id", id, "--exact", "--silent", "--accept-package-agreements",
-                "--accept-source-agreements", "--disable-interactivity",
-            ];
+            let args = winget_args("install", id);
             let output = execute(&winget, &args, cancel, log)?;
             if winget_succeeded(output.code) { Ok(()) } else { Err(fail("winget", &output)) }
         }
@@ -132,7 +139,7 @@ pub fn uninstall(manager: PackageManager, app: &App, cancel: &CancelToken, log: 
         PackageManager::Winget => {
             let id = app.winget.as_deref().ok_or_else(|| EngineError::NotFound(format!("WinGet id for {}", app.name)))?;
             let winget = ensure_winget(cancel)?;
-            let args = ["uninstall", "--id", id, "--exact", "--silent", "--disable-interactivity"];
+            let args = winget_args("uninstall", id);
             let output = execute(&winget, &args, cancel, log)?;
             if output.code == 0 { Ok(()) } else { Err(fail("winget", &output)) }
         }
@@ -241,38 +248,48 @@ pub fn parse_winget_upgrades(text: &str) -> Vec<(String, String)> {
     let Some(rule) = lines.iter().position(is_rule) else { return Vec::new() };
     let Some(header) = rule.checked_sub(1).and_then(|index| lines.get(index)) else { return Vec::new() };
 
-    let characters: Vec<char> = header.chars().collect();
-    let starts: Vec<usize> = (0..characters.len())
-        .filter(|&index| !characters[index].is_whitespace() && (index == 0 || characters[index - 1].is_whitespace()))
-        .collect();
-    let (Some(&id_at), Some(&version_at), Some(&available_at)) = (starts.get(1), starts.get(2), starts.get(3)) else {
-        return Vec::new();
-    };
-    let source_at = starts.get(4).copied().unwrap_or(usize::MAX);
-
     let mut upgrades = Vec::new();
     for line in &lines[rule + 1..] {
-        // Columns are counted in characters, because names can be non-ASCII.
-        let row: Vec<char> = line.chars().collect();
-        if row.len() <= available_at {
+        // The last four fields are fixed even when a translated column
+        // heading or the product name contains spaces.
+        let mut fields = line.split_whitespace().rev();
+        let (Some(source), Some(available), Some(current), Some(id)) =
+            (fields.next(), fields.next(), fields.next(), fields.next()) else { continue };
+        if fields.next().is_none() || !header.contains(char::is_whitespace)
+            || id.contains('…') || id.ends_with("...") || current == available
+            || !id.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+            || !(source.eq_ignore_ascii_case("winget") || source.eq_ignore_ascii_case("msstore"))
+        {
             continue;
         }
-        let id: String = row[id_at..version_at].iter().collect();
-        let available: String = row[available_at..source_at.min(row.len())].iter().collect();
-        let (id, available) = (id.trim(), available.trim());
-        if !id.is_empty() && !id.contains(' ') && !available.is_empty() {
-            upgrades.push((id.to_owned(), available.to_owned()));
-        }
+        let id = if source.eq_ignore_ascii_case("msstore") { format!("msstore:{id}") } else { id.to_owned() };
+        upgrades.push((id, available.to_owned()));
     }
     upgrades
 }
 
-/// Latest versions for pending upgrades, from `winget upgrade`.
+fn upgrade_result(output: &Output, text: &str) -> Result<Vec<(String, String)>> {
+    match output.code.cast_unsigned() {
+        0x8A15_002B | 0x8A15_0014 => return Ok(Vec::new()),
+        0 => {}
+        _ => return Err(fail("winget", output)),
+    }
+    let packages = parse_winget_upgrades(text);
+    if packages.is_empty() {
+        return Err(EngineError::Invalid("WinGet returned no readable upgrade table".into()));
+    }
+    Ok(packages)
+}
+
 pub fn available_upgrades(cancel: &CancelToken) -> Result<Vec<(String, String)>> {
     let winget = winget_path().ok_or_else(|| EngineError::NotFound("winget.exe".to_owned()))?;
     let args = ["upgrade", "--include-unknown", "--accept-source-agreements", "--disable-interactivity"];
-    let output = run(&winget, &args, cancel, Duration::from_secs(120), |_| {})?;
-    Ok(parse_winget_upgrades(&output.text))
+    let mut text = String::new();
+    let output = run(&winget, &args, cancel, Duration::from_secs(120), |line| {
+        text.push_str(line);
+        text.push('\n');
+    })?;
+    upgrade_result(&output, &text)
 }
 
 #[derive(Debug, Deserialize)]
@@ -353,6 +370,30 @@ mod tests {
 
     fn program(name: &str) -> InstalledProgram {
         InstalledProgram { name: name.to_owned(), version: "1.0".to_owned(), publisher: String::new() }
+    }
+
+    #[test]
+    fn accepts_long_upgrade_lists_and_multiword_headers_and_rejects_errors() {
+        let mut list = "Product name   Package ID   Installed version   Available version   Source\n---------------------\n".to_owned();
+        for index in 0..600 {
+            list.push_str(&format!("Example program {index}   Name.App{index}   1.0   2.0   winget\n"));
+        }
+        let mut output = Output { code: 0, text: String::new() };
+        assert_eq!(upgrade_result(&output, &list).unwrap().len(), 600);
+        assert!(upgrade_result(&output, "unexpected format").is_err());
+        output.code = 1;
+        assert!(upgrade_result(&output, &list).is_err());
+        output.code = 0x8A15_002Bu32 as i32;
+        assert!(upgrade_result(&output, "").unwrap().is_empty());
+        for verb in ["install", "uninstall"] {
+            let ordinary = winget_args(verb, "7zip.7zip");
+            assert!(ordinary.windows(2).any(|pair| pair == ["--source", "winget"]));
+            let args = winget_args(verb, "msstore:9NKSQGP7F2NH");
+            assert_eq!(args, winget_args(verb, "9NKSQGP7F2NH"));
+            assert!(winget_args(verb, "XP8BT8DW290MPQ").contains(&"msstore"));
+            assert!(args.windows(2).any(|pair| pair == ["--source", "msstore"]));
+            assert!(args.windows(2).any(|pair| pair == ["--id", "9NKSQGP7F2NH"]));
+        }
     }
 
     #[test]

@@ -67,6 +67,11 @@ fn data_dirs() -> Result<Vec<PathBuf>> {
 
 /// Removes one data folder. Returns false when there was nothing to remove.
 fn remove_data_dir(dir: &Path) -> Result<bool> {
+    if dir.try_exists().map_err(|e| EngineError::io(dir.display().to_string(), e))?
+        && dir.parent().is_none_or(|parent| !crate::cleaner::plain_root(parent))
+    {
+        return Err(EngineError::Invalid(format!("Refusing to delete a redirected data folder: {}", dir.display())));
+    }
     match std::fs::remove_dir_all(dir) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),

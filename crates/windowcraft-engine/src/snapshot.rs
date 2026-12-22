@@ -1,8 +1,7 @@
 // Made by Nordan
 //! Transactional snapshot store backed by redb.
 //!
-//! The pre-change state of every target is committed before the first
-//! mutation, so a crash or power loss mid-apply still leaves a usable undo.
+//! Each mutation records its original value before the write.
 
 use crate::error::Result;
 use crate::registry::RegValue;
@@ -15,6 +14,7 @@ use windowcraft_config::StartupType;
 const SESSIONS: TableDefinition<u64, &str> = TableDefinition::new("sessions");
 const CHANGES: TableDefinition<(u64, u32), &str> = TableDefinition::new("changes");
 const APPLIED: TableDefinition<&str, &str> = TableDefinition::new("applied");
+const PREVIOUS: TableDefinition<(u64, &str), &str> = TableDefinition::new("previous_applied");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SessionState {
@@ -97,6 +97,48 @@ pub struct ChangeRecord {
     pub rolled_back: bool,
 }
 
+/// Kept alongside the public record. A missing step is a pre-2.2.3 entry.
+#[derive(Serialize, Deserialize)]
+struct StoredChange {
+    #[serde(flatten)]
+    record: ChangeRecord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    step: Option<NativeStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    created_keys: Option<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum StepState {
+    Started,
+    Completed,
+    Undoing,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct NativeStep {
+    pub state: StepState,
+    pub permanent: bool,
+    pub catalog_undo: bool,
+    pub acl: Option<AclSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setting: Option<crate::native::state::Setting>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<crate::cleaner::CleanResult>,
+}
+
+impl NativeStep {
+    pub(crate) fn started(permanent: bool, catalog_undo: bool) -> Self {
+        Self { state: StepState::Started, permanent, catalog_undo, acl: None, setting: None, cleanup: None }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct AclSnapshot {
+    pub before: String,
+    pub after: Option<String>,
+}
+
 /// What a tweak left on the system, used to detect drift.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppliedState {
@@ -169,6 +211,7 @@ impl SnapshotStore {
         transaction.open_table(SESSIONS)?;
         transaction.open_table(CHANGES)?;
         transaction.open_table(APPLIED)?;
+        transaction.open_table(PREVIOUS)?;
         transaction.commit()?;
         Ok(Self { database })
     }
@@ -203,6 +246,59 @@ impl SnapshotStore {
 
     /// Appends a batch of changes atomically. Call before mutating anything.
     pub fn record(&self, session: u64, owner: &str, changes: &[Change]) -> Result<Vec<u32>> {
+        self.append(session, owner, changes, None, None)
+    }
+
+    pub(crate) fn start_step(&self, session: u64, owner: &str, change: Change, step: &NativeStep) -> Result<u32> {
+        Ok(self.append(session, owner, &[change], Some(step), None)?[0])
+    }
+
+    pub(crate) fn step(&self, session: u64, index: u32) -> Result<Option<NativeStep>> {
+        let transaction = self.database.begin_read()?;
+        let table = transaction.open_table(CHANGES)?;
+        let Some(row) = table.get((session, index))? else { return Ok(None) };
+        Ok(serde_json::from_str::<StoredChange>(row.value())?.step)
+    }
+
+    pub fn cleanup_result(&self, session: u64) -> Result<Option<crate::cleaner::CleanResult>> {
+        let transaction = self.database.begin_read()?;
+        let table = transaction.open_table(CHANGES)?;
+        for row in table.range((session, 0)..=(session, u32::MAX))? {
+            let item: StoredChange = serde_json::from_str(row?.1.value())?;
+            if let Some(result) = item.step.and_then(|step| step.cleanup) {
+                return Ok(Some(result));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn update_step(&self, session: u64, index: u32, step: NativeStep) -> Result<()> {
+        let transaction = self.database.begin_write()?;
+        {
+            let mut table = transaction.open_table(CHANGES)?;
+            let mut stored: StoredChange = serde_json::from_str(table.get((session, index))?
+                .ok_or_else(|| crate::error::EngineError::NotFound(format!("step {session}/{index}")))?.value())?;
+            stored.step = Some(step);
+            table.insert((session, index), serde_json::to_string(&stored)?.as_str())?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn record_target(&self, session: u64, owner: &str, change: Change, created_keys: u8) -> Result<()> {
+        self.append(session, owner, &[change], None, (created_keys != 0).then_some(created_keys)).map(drop)
+    }
+
+    pub(crate) fn created_keys(&self, session: u64, index: u32) -> Result<u8> {
+        let transaction = self.database.begin_read()?;
+        let table = transaction.open_table(CHANGES)?;
+        let Some(row) = table.get((session, index))? else { return Ok(0) };
+        Ok(serde_json::from_str::<StoredChange>(row.value())?.created_keys.unwrap_or(0))
+    }
+
+    fn append(
+        &self, session: u64, owner: &str, changes: &[Change], step: Option<&NativeStep>, created_keys: Option<u8>,
+    ) -> Result<Vec<u32>> {
         let transaction = self.database.begin_write()?;
         let mut indexes = Vec::with_capacity(changes.len());
         {
@@ -220,7 +316,8 @@ impl SnapshotStore {
                     change: change.clone(),
                     rolled_back: false,
                 };
-                table.insert((session, index), serde_json::to_string(&record)?.as_str())?;
+                let stored = StoredChange { record, step: step.cloned(), created_keys };
+                table.insert((session, index), serde_json::to_string(&stored)?.as_str())?;
                 indexes.push(index);
             }
         }
@@ -235,8 +332,8 @@ impl SnapshotStore {
             for &index in indexes {
                 let current = table.get((session, index))?.map(|value| value.value().to_owned());
                 if let Some(text) = current {
-                    let mut record: ChangeRecord = serde_json::from_str(&text)?;
-                    record.rolled_back = true;
+                    let mut record: StoredChange = serde_json::from_str(&text)?;
+                    record.record.rolled_back = true;
                     table.insert((session, index), serde_json::to_string(&record)?.as_str())?;
                 }
             }
@@ -276,10 +373,23 @@ impl SnapshotStore {
         Ok(records)
     }
 
+    pub(crate) fn previous_applied(&self, session: u64, owner: &str) -> Result<Option<AppliedState>> {
+        let transaction = self.database.begin_read()?;
+        let table = transaction.open_table(PREVIOUS)?;
+        let Some(row) = table.get((session, owner))? else { return Ok(None) };
+        Ok(Some(serde_json::from_str(row.value())?))
+    }
+
     pub fn set_applied(&self, state: &AppliedState) -> Result<()> {
         let transaction = self.database.begin_write()?;
         {
             let mut table = transaction.open_table(APPLIED)?;
+            if let Some(old) = table.get(state.tweak_id.as_str())?
+                && serde_json::from_str::<AppliedState>(old.value())?.session < state.session
+            {
+                let mut previous = transaction.open_table(PREVIOUS)?;
+                previous.insert((state.session, state.tweak_id.as_str()), old.value())?;
+            }
             table.insert(state.tweak_id.as_str(), serde_json::to_string(state)?.as_str())?;
         }
         transaction.commit()?;

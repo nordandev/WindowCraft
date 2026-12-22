@@ -115,5 +115,15 @@
         }
       ]
     }
+  },
+  "downloads": {
+    "x64": {
+      "url": "https://github.com/windowcraftdev/WindowCraftExtensions/releases/download/youtube-downloader-v1.0.0/youtube-downloader-x64.exe",
+      "sha256": "592ddd021710ce3d16b5d033215377587fef824025c52ecb40cea4e3593b28de"
+    },
+    "arm64": {
+      "url": "https://github.com/windowcraftdev/WindowCraftExtensions/releases/download/youtube-downloader-v1.0.0/youtube-downloader-arm64.exe",
+      "sha256": "4717298eeaa8feeafe9153b2f849c41d8c0587fcd5127da8d80808cc6cd92d88"
+    }
   }
 }

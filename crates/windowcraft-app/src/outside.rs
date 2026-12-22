@@ -1,10 +1,5 @@
 // Made by Nordan
-//! A layer that reports a press anywhere it is reached and lets the press go on.
-//!
-//! It sits in the window stack under a floating card and over the pages. A
-//! press on the card never reaches it, because the card takes the press
-//! first. A press anywhere else publishes the message and is not captured,
-//! so the button or row under the pointer still gets it.
+//! Transparent layers for window input and presses outside a floating card.
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
@@ -14,12 +9,31 @@ use iced::mouse::{self, Cursor};
 use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme, touch};
 
 pub struct Outside<Message> {
-    on_press: Message,
+    handler: Handler<Message>,
+}
+
+enum Handler<Message> {
+    Press(Message),
+    Window(fn(&Event) -> Option<Message>),
+}
+
+/// The bottom of the stack sees keys the focused control did not consume.
+/// Deliver close requests in the same event pass, even if subscriptions are busy.
+pub(crate) fn window_input() -> Outside<crate::app::Message> {
+    use crate::app::Message;
+    Outside {
+        handler: Handler::Window(|event| match event {
+            Event::Window(iced::window::Event::CloseRequested) => Some(Message::CloseRequested),
+            Event::Keyboard(iced::keyboard::Event::KeyReleased { .. }) => None,
+            Event::Keyboard(key) => Some(Message::Keyboard(key.clone())),
+            _ => None,
+        }),
+    }
 }
 
 /// Fills its parent and publishes `on_press` for every button press over it.
 pub fn outside<Message>(on_press: Message) -> Outside<Message> {
-    Outside { on_press }
+    Outside { handler: Handler::Press(on_press) }
 }
 
 impl<Message: Clone> Widget<Message, Theme, Renderer> for Outside<Message> {
@@ -42,12 +56,24 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Outside<Message> {
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
-        let pressed = matches!(
-            event,
-            Event::Mouse(mouse::Event::ButtonPressed(_)) | Event::Touch(touch::Event::FingerPressed { .. })
-        );
-        if pressed && !shell.is_event_captured() && cursor.is_over(layout.bounds()) {
-            shell.publish(self.on_press.clone());
+        if shell.is_event_captured() {
+            return;
+        }
+        match &self.handler {
+            Handler::Window(map) => {
+                if let Some(message) = map(event) {
+                    shell.publish(message);
+                }
+            }
+            Handler::Press(message) => {
+                let pressed = matches!(
+                    event,
+                    Event::Mouse(mouse::Event::ButtonPressed(_)) | Event::Touch(touch::Event::FingerPressed { .. })
+                );
+                if pressed && cursor.is_over(layout.bounds()) {
+                    shell.publish(message.clone());
+                }
+            }
         }
     }
 
