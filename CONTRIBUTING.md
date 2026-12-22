@@ -3,6 +3,8 @@
 
 Send changes as GitHub pull requests. WindowCraft is written in Rust for Windows 11 on x64 and ARM64.
 
+Follow the [code of conduct](CODE_OF_CONDUCT.md). See the [accessibility statement](ACCESSIBILITY.md) for known limitations and how to report a barrier. Report vulnerabilities privately as described in the [security policy](SECURITY.md).
+
 The project requires the Rust toolchain specified in `rust-toolchain.toml`, the MSVC build tools, and the Windows SDK.
 
 ## Build commands
