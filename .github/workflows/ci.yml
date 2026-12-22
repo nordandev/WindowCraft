@@ -3,24 +3,48 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
+  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  verify:
-    runs-on: windows-latest
+  windows:
+    uses: ./.github/workflows/windows.yml
+    with:
+      app: WindowCraft
+      rust: 1.99.1
+
+  report:
+    needs: [windows]
+    if: always()
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          toolchain: 1.99.1
-          targets: aarch64-pc-windows-msvc
-          components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo check --workspace --all-targets --locked
-      - run: cargo check --target aarch64-pc-windows-msvc --locked -p windowcraft-app -p windowcraft-cli
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked --no-fail-fast
+          persist-credentials: false
+      - name: Check platform results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | .key + " " + (if .value.result == "success" then "PASS" else "FAIL (" + .value.result + ")" end)' >> "$GITHUB_STEP_SUMMARY"
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows
+          path: dist
+      - name: Verify the complete release
+        run: node .github/ci/verify.mjs WindowCraft all
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release
+          path: |
+            dist/*
+            !dist/linux.sha256
+          if-no-files-found: error
+      - if: always()
+        run: |
+          if [[ "${{ job.status }}" == success ]]; then echo 'Release checks PASS'; else echo 'Release checks FAIL'; fi >> "$GITHUB_STEP_SUMMARY"

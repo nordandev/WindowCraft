@@ -1,0 +1,137 @@
+# Made by Nordan
+name: Windows packages
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        required: true
+        type: string
+      rust:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      APP: ${{ inputs.app }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: version
+        name: Check the release tag and notes
+        shell: pwsh
+        run: |
+          if ((Get-Content Cargo.toml -Raw) -notmatch '(?m)^version = "(\d+\.\d+\.\d+)"') { throw 'No version.' }
+          $version = $Matches[1]
+          "version=$version" >> $env:GITHUB_OUTPUT
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $prefix = if ($env:APP -eq 'WindowCraft') { 'v' } else { '' }
+            $tag = $env:GITHUB_REF_NAME
+            if ($tag -cnotmatch "^$prefix$([regex]::Escape($version))(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$") {
+              throw "Tag $tag does not match $version."
+            }
+            $notes = "docs/RELEASE-NOTES-$($tag.TrimStart('v')).md"
+            if (!(Get-Content $notes -Raw).Trim()) { throw "Empty $notes." }
+          }
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: ${{ inputs.rust }}
+          targets: aarch64-pc-windows-msvc
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: cargo check --workspace --all-targets --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked --no-fail-fast
+        env:
+          NORDAN_REQUIRE_WIM: '1'
+      - name: Build and verify Windows packages
+        shell: powershell
+        run: ./.github/ci/build-windows.ps1
+      - run: node .github/ci/verify.mjs $env:APP windows
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows
+          path: dist/
+          if-no-files-found: error
+      - if: inputs.app == 'TaskCraft'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: arm-tests
+          path: |
+            target/arm-tests.exe
+            target/anivers-farm.rec
+          if-no-files-found: error
+      - if: inputs.app == 'WindowCraft'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: screenshots
+          path: target/pages-preview/*.png
+          if-no-files-found: error
+
+  installers:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-2025 }
+          - { arch: arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      APP: ${{ inputs.app }}
+      ARCH: ${{ matrix.arch }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows
+          path: dist
+      - name: Verify downloaded packages
+        run: node .github/ci/verify.mjs $env:APP windows
+      - if: inputs.app == 'TaskCraft' && matrix.arch == 'arm64'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: arm-tests
+          path: target
+      - if: inputs.app == 'TaskCraft' && matrix.arch == 'arm64'
+        name: Run the Rust tests on ARM64
+        shell: pwsh
+        run: |
+          $env:TASKCRAFT_REC_SAMPLE = "$PWD/target/anivers-farm.rec"
+          ./target/arm-tests.exe
+          if ($LASTEXITCODE) { throw 'ARM64 tests failed.' }
+          ./target/arm-tests.exe --ignored tiny_task_external_recording
+      - name: Verify the previous stable release
+        id: baseline
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/ci/previous.ps1 -App $env:APP -Version $env:VERSION -Architecture $env:ARCH
+      - name: Test Portable, MSI and Setup on native Windows
+        shell: pwsh
+        env:
+          NORDAN_RUNNER: ${{ runner.environment }}
+          PREVIOUS: ${{ steps.baseline.outputs.previous }}
+        run: ./.github/ci/test-windows.ps1 -Version $env:VERSION -Architecture $env:ARCH -Previous $env:PREVIOUS
+      - name: Report
+        if: always()
+        shell: pwsh
+        env:
+          RESULT: ${{ job.status }}
+          PREVIOUS: ${{ steps.baseline.outputs.previous }}
+        run: |
+          $result = if ($env:RESULT -eq 'success') { 'PASS' } else { 'FAIL' }
+          "Windows $env:ARCH $env:PREVIOUS -> $env:VERSION (Portable, MSI, Setup) $result" >> $env:GITHUB_STEP_SUMMARY

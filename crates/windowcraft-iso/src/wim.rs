@@ -267,6 +267,7 @@ pub(crate) mod tests {
             if !capture(&wim, &source) {
                 // SAFETY: Reads the last-error value of the failed capture.
                 let code = unsafe { GetLastError() }.0;
+                assert!(std::env::var_os("NORDAN_REQUIRE_WIM").is_none(), "WIM capture failed with error {code}");
                 eprintln!("skipped: capture needs backup privileges here (error {code})");
                 assert!(matches!(code, 5 | 1314), "only missing privileges may skip this test, got {code}");
                 return;

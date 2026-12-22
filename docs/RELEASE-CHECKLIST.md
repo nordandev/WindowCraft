@@ -54,7 +54,7 @@ language. German, Ukrainian and Polish were captured at 980 by 600 on the develo
       `.mcp.json` contains a local path.
 - [x] Use the GitHub `noreply` commit email, which keeps a personal one private.
 - [x] Create the repository at <https://github.com/nordandev/WindowCraft>.
-- [x] Run `git init` on branch `main` and make the first commit. CI only triggers on `main`.
+- [x] Run `git init` on branch `main` and make the first commit.
 - [x] Push `main` to GitHub.
 - [x] Check that the name WindowCraft is free on GitHub, winget and in the Microsoft Store.
 - [x] Set the repository URL in `Cargo.toml`, `packaging/build.ps1`, the README and the
@@ -278,11 +278,16 @@ packaged app sees a virtualized `%LOCALAPPDATA%`, which makes the data folder ch
 
 1. Set `version` in `Cargo.toml`, write `docs/RELEASE-NOTES-<version>.md`, date the
    `CHANGELOG.md` entry and push `main`.
-2. Confirm CI passes.
-3. Push tag `v<version>`. `release.yml` builds everything and publishes a pre-release with the
-   notes from `docs/RELEASE-NOTES-<version>.md`.
-4. Download the files on a clean machine, check `SHA256SUMS.txt`, install and uninstall.
-5. Finish section 4 in a VM, and fix what it finds before any stable release.
+2. Check the CI summary and the light and dark renders in the `screenshots` artifact.
+   The Windows jobs test the sandbox, capture a small WIM and check Portable, MSI and Setup
+   on x64 and ARM64. Each installer upgrades the highest earlier stable release.
+3. Finish section 4 in WCTest before a stable release. Keep real system changes, UAC, WinGet,
+   DPI, GPU and animation checks there. Test full ISO servicing, boot and installation in a VM.
+   Physical USB writes need a separate machine with access to the device.
+4. After approval, push `v<version>` for a stable release or add a suffix for a pre-release.
+   The Release workflow runs CI on the tag. It publishes only the tested packages with the
+   notes from `docs/RELEASE-NOTES-<version>.md`. Include the suffix in the notes filename.
+5. Download the files on a clean machine, check `SHA256SUMS.txt`, install and uninstall.
 
 To make a pre-release stable without changes, edit its GitHub release: clear "Set as a
 pre-release", set it as the latest release and drop the suffix from the title. Do not rebuild the
