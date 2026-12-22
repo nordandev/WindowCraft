@@ -143,6 +143,8 @@ cargo test --workspace
 
 ## Support
 
+See [Accessibility](ACCESSIBILITY.md) for keyboard shortcuts and known limitations.
+
 Write to <support@windowcraft.dev> or open an issue on [GitHub Issues](https://github.com/nordandev/WindowCraft/issues). Security reports go through [SECURITY.md](SECURITY.md).
 
 ## License
