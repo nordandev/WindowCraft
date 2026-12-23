@@ -985,6 +985,13 @@
         "kind": "String",
         "value": "",
         "original": "<RemoveEntry>"
+      },
+      {
+        "path": "HKCU\\Software\\Classes\\CLSID\\{51668040-5e31-4023-bbe3-149163bd80f1}\\InprocServer32",
+        "name": "",
+        "kind": "String",
+        "value": "",
+        "original": "<RemoveEntry>"
       }
     ],
     "apply": [

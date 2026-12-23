@@ -228,7 +228,7 @@ impl App {
                     {
                         Ok(resolved) => {
                             self.dismiss_notice();
-                            let kept = self.apply_loaded_profile(resolved.profile);
+                            let kept = self.apply_loaded_profile(resolved);
                             let mut notice = format_1(t(self.language, Msg::NoticeImported), &path.display().to_string());
                             if let Some(skipped) = self.notice.take() {
                                 notice.push_str(". ");

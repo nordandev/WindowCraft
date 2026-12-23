@@ -28,7 +28,7 @@ When you ask for a restore point, WindowCraft creates it first. If that fails, i
 
 ## Profiles
 
-Import accepts a WindowCraft profile or a compatible WinUtil JSON file. It replaces the selections across pages. Importing DNS selects the provider. Choose the provider on this page to apply it or use the command line to run the profile. Windows Update modes and custom service rules stay in the export and run through the command line.
+Import accepts a WindowCraft profile or a compatible WinUtil JSON file. It replaces the selections across pages. Settings in a WinUtil file that WindowCraft does not have are skipped and listed. Importing DNS selects the provider. Choose the provider on this page to apply it or use the command line to run the profile. Windows Update modes and custom service rules stay in the export and run through the command line.
 
 Export writes `%LocalAppData%\WindowCraft\profile.json` and copies a command to the clipboard. The file contains queued items, imported switches and choices still waiting to run, the selected DNS provider and any retained update or service rules. Copy it elsewhere before you export another profile. The command on the clipboard has no `--confirm-item` arguments. Add the confirmations you need before you run it.
 
@@ -470,6 +470,7 @@ Undo removes only empty keys that WindowCraft created for this setting.
 | Registry value | Type | Requested change |
 | --- | --- | --- |
 | `HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32\(Default)` | String | Empty string |
+| `HKCU\Software\Classes\CLSID\{51668040-5e31-4023-bbe3-149163bd80f1}\InprocServer32\(Default)` | String | Empty string |
 
 ### Reset the Windows component base
 

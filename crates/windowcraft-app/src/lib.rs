@@ -137,7 +137,7 @@ fn run_gui(cli: cli::Cli) -> ExitCode {
         }
     };
     let profile = match cli::load_selection(&cli, &catalog) {
-        Ok(selection) => selection.map(|resolved| resolved.profile),
+        Ok(selection) => selection,
         Err(error) => return report_fatal(lang, &error),
     };
     let page = match (cli.open, &profile) {

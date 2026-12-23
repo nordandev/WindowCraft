@@ -267,12 +267,12 @@ fn winutil_config_imports() {
 }
 
 #[test]
-fn winutil_config_rejects_unknown_keys_and_ids() {
+fn winutil_config_rejects_unknown_keys_and_skips_unknown_ids() {
     let catalog = catalog();
     let unknown = import_any(r#"{"WPFTweaks":[],"Surprise":1}"#, &catalog).unwrap_err();
     assert!(matches!(unknown, ProfileError::UnknownKeys(_)));
-    let bad_id = import_any(r#"{"WPFTweaks":["WPFTweaksNope"]}"#, &catalog).unwrap_err();
-    assert!(matches!(bad_id, ProfileError::UnknownId { .. }));
+    let resolved = import_any(r#"{"WPFTweaks":["WPFTweaksNope"]}"#, &catalog).unwrap();
+    assert_eq!(resolved.skipped, ["WPFTweaksNope"]);
 }
 
 #[test]

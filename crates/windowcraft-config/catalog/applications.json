@@ -1287,7 +1287,7 @@
     "description": "Open-source terminal coding agent that connects to local or cloud LLM providers.",
     "link": "https://opencode.ai/",
     "foss": true,
-    "winget": "Anomalyco.OpenCode",
+    "winget": "Anomaly.OpenCode",
     "choco": "opencode"
   },
   {

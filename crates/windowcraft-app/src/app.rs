@@ -33,8 +33,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 use windowcraft_config::{
-    Answers, Area, Catalog, CleanScope, Depth, Feature, Goal, NativeOp, PresetName, Profile, SearchHit, SearchKind, StartPlan, Tweak,
-    TweakKind,
+    Answers, Area, Catalog, CleanScope, Depth, Feature, Goal, NativeOp, PresetName, Profile, ResolvedProfile, SearchHit, SearchKind,
+    StartPlan, Tweak, TweakKind,
 };
 use windowcraft_engine::app_update::{self, Release};
 use windowcraft_engine::autoruns::{self, AutorunEntry};
@@ -175,7 +175,7 @@ pub struct StartView {
     pub page: Page,
     pub inspect: Option<String>,
     /// Selection loaded from `--config` or `--preset`, ready to review.
-    pub profile: Option<Profile>,
+    pub profile: Option<ResolvedProfile>,
     /// Detected once at startup, see `i18n::detect_language`.
     pub language: Language,
     /// The window is transparent and shows Mica, which only tiny-skia can do.
@@ -1286,7 +1286,7 @@ impl App {
             } else {
                 match crate::cli::load_selection(&cli, &self.catalog) {
                     Ok(Some(resolved)) => {
-                        let _ = self.apply_loaded_profile(resolved.profile);
+                        let _ = self.apply_loaded_profile(resolved);
                         page = page.or(Some(Page::Tweaks));
                     }
                     Ok(None) => {}
@@ -1500,8 +1500,9 @@ impl App {
 
     /// Takes over every section of a profile. Returns true when it holds an
     /// update mode or service rules, which the GUI keeps without applying.
-    fn apply_loaded_profile(&mut self, mut profile: Profile) -> bool {
-        let omitted = profile.omit_retired(&self.catalog);
+    fn apply_loaded_profile(&mut self, resolved: ResolvedProfile) -> bool {
+        let ResolvedProfile { mut profile, skipped: mut omitted } = resolved;
+        omitted.extend(profile.omit_retired(&self.catalog));
         if !omitted.is_empty() {
             self.show_warning(format_1(t(self.language, Msg::NoticeRetired), &omitted.join(", ")));
         }
@@ -2948,8 +2949,9 @@ mod tests {
             "update_mode": "security",
             "services": [{"name": "DiagTrack", "startup": "Disabled", "original": "Automatic"}]
         }"#;
-        let profile = windowcraft_config::import_any(text, &rig.app.catalog).unwrap().profile;
-        assert!(rig.app.apply_loaded_profile(profile.clone()), "the update mode and services are only kept");
+        let resolved = windowcraft_config::import_any(text, &rig.app.catalog).unwrap();
+        let profile = resolved.profile.clone();
+        assert!(rig.app.apply_loaded_profile(resolved), "the update mode and services are only kept");
         assert_eq!(rig.app.selected_profile(), profile);
 
         // Toggles and options wait in the Tweaks queue next to the ticked tweak.
@@ -3409,7 +3411,7 @@ mod tests {
         let rig = rig("uiprofile");
         let mut profile = Profile::new();
         profile.tweaks.push("activity".to_owned());
-        let start = StartView { page: Page::Tweaks, profile: Some(profile), ..StartView::default() };
+        let start = StartView { page: Page::Tweaks, profile: Some(ResolvedProfile { profile, skipped: Vec::new() }), ..StartView::default() };
         let (app, _) = App::new(rig.app.catalog.clone(), rig.app.engine.clone(), rig.app.info, start);
         assert_eq!(app.page, Page::Tweaks);
         assert!(app.selected_tweaks.contains("activity"));

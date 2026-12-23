@@ -886,11 +886,37 @@ impl Engine {
             let session = state.undo_session();
             let records: Vec<ChangeRecord> =
                 self.store.changes(session)?.into_iter().filter(|record| record.owner == tweak.id).collect();
+            self.revert_later_targets(tweak, &state, &records)?;
             self.revert_records(session, &records)?;
             return self.store.clear_applied(&tweak.id);
         }
 
         Err(EngineError::Unsupported(format!("No snapshot for {}", tweak.name)))
+    }
+
+    /// Reverts values a newer catalog added to a tweak that was already
+    /// applied. Their originals are in the first session that wrote them.
+    fn revert_later_targets(&self, tweak: &Tweak, state: &AppliedState, baseline: &[ChangeRecord]) -> Result<()> {
+        let mut seen: Vec<String> = baseline.iter().map(|record| record.change.target()).collect();
+        let mut later: Vec<u64> = self.store.sessions()?.into_iter().map(|session| session.id)
+            .filter(|id| *id > state.undo_session() && *id <= state.session)
+            .collect();
+        later.sort_unstable();
+        for session in later {
+            let mut added = Vec::new();
+            for record in self.store.changes(session)? {
+                let target = record.change.target();
+                if record.owner == tweak.id && !record.rolled_back
+                    && matches!(record.change, Change::Registry { .. } | Change::Service { .. })
+                    && !seen.contains(&target)
+                {
+                    seen.push(target);
+                    added.push(record);
+                }
+            }
+            self.revert_records(session, &added)?;
+        }
+        Ok(())
     }
 
     fn lookup_tweak(&self, id: &str) -> Option<Tweak> {

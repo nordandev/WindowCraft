@@ -91,6 +91,8 @@ pub struct Profile {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResolvedProfile {
     pub profile: Profile,
+    /// WinUtil ids with no counterpart in the catalog, left out of `profile`.
+    pub skipped: Vec<String>,
 }
 
 impl Profile {
@@ -221,7 +223,7 @@ impl Profile {
             check(known, "DNS provider", dns)?;
         }
         self.order_tweaks();
-        Ok(ResolvedProfile { profile: self })
+        Ok(ResolvedProfile { profile: self, skipped: Vec::new() })
     }
 }
 
@@ -234,8 +236,18 @@ fn strings(value: &Value) -> Vec<String> {
     })
 }
 
-/// Converts a legacy WinUtil config, mapping ids through `legacy_id`.
-fn from_winutil(map: &serde_json::Map<String, Value>, catalog: &Catalog) -> Result<Profile, ProfileError> {
+/// Current name of a setting that WinUtil has renamed.
+fn renamed(legacy: &str) -> &str {
+    match legacy {
+        "WPFTweaksDisableLockscreen" => "WPFToggleDisableLockscreen",
+        other => other,
+    }
+}
+
+/// Converts a legacy WinUtil config, mapping ids through `legacy_id`. WinUtil
+/// adds and drops settings between releases, so unknown ids are returned
+/// instead of failing the whole file.
+fn from_winutil(map: &serde_json::Map<String, Value>, catalog: &Catalog) -> Result<(Profile, Vec<String>), ProfileError> {
     let unknown: Vec<&str> =
         map.keys().map(String::as_str).filter(|key| !WINUTIL_KEYS.contains(key)).collect();
     if !unknown.is_empty() {
@@ -250,10 +262,12 @@ fn from_winutil(map: &serde_json::Map<String, Value>, catalog: &Catalog) -> Resu
         }
     }
     let mut profile = Profile::new();
+    let mut skipped = Vec::new();
     for legacy in map.get("WPFTweaks").map(strings).unwrap_or_default() {
-        let tweak = catalog
-            .tweak_by_legacy(&legacy)
-            .ok_or_else(|| ProfileError::UnknownId { kind: "tweak", id: legacy.clone() })?;
+        let Some(tweak) = catalog.tweak_by_legacy(renamed(&legacy)) else {
+            skipped.push(legacy);
+            continue;
+        };
         match tweak.kind {
             TweakKind::Toggle => {
                 if profile.toggles.insert(tweak.id.clone(), true).is_some() {
@@ -264,28 +278,29 @@ fn from_winutil(map: &serde_json::Map<String, Value>, catalog: &Catalog) -> Resu
         }
     }
     for legacy in map.get("WPFToggle").map(strings).unwrap_or_default() {
-        let tweak = catalog
-            .tweak_by_legacy(&legacy)
-            .ok_or_else(|| ProfileError::UnknownId { kind: "toggle", id: legacy.clone() })?;
+        let Some(tweak) = catalog.tweak_by_legacy(renamed(&legacy)) else {
+            skipped.push(legacy);
+            continue;
+        };
         if profile.toggles.insert(tweak.id.clone(), true).is_some() {
             return Err(ProfileError::Shape(format!("duplicate toggle '{}'", tweak.id)));
         }
     }
     for legacy in map.get("WPFFeature").map(strings).unwrap_or_default() {
-        let feature = catalog
-            .features
-            .iter()
-            .find(|feature| feature.legacy_id == legacy)
-            .ok_or_else(|| ProfileError::UnknownId { kind: "feature", id: legacy.clone() })?;
+        let Some(feature) = catalog.features.iter().find(|feature| feature.legacy_id == legacy) else {
+            skipped.push(legacy);
+            continue;
+        };
         profile.features.push(feature.id.clone());
     }
 
     // `WPFInstall` holds WPFInstall<id> names; `Install` holds package objects.
     for name in map.get("WPFInstall").map(strings).unwrap_or_default() {
         let id = name.strip_prefix("WPFInstall").unwrap_or(&name);
-        let app = catalog
-            .app(id)
-            .ok_or_else(|| ProfileError::UnknownId { kind: "application", id: id.to_owned() })?;
+        let Some(app) = catalog.app(id) else {
+            skipped.push(name);
+            continue;
+        };
         profile.apps.push(app.id.clone());
     }
     for item in map.get("Install").and_then(Value::as_array).into_iter().flatten() {
@@ -300,15 +315,14 @@ fn from_winutil(map: &serde_json::Map<String, Value>, catalog: &Catalog) -> Resu
     }
     for key in ["WPFAppx", "WPFAppxPackages"] {
         for legacy in map.get(key).map(strings).unwrap_or_default() {
-            let package = catalog
-                .appx
-                .iter()
-                .find(|package| package.legacy_id == legacy)
-                .ok_or_else(|| ProfileError::UnknownId { kind: "AppX package", id: legacy.clone() })?;
+            let Some(package) = catalog.appx.iter().find(|package| package.legacy_id == legacy) else {
+                skipped.push(legacy);
+                continue;
+            };
             profile.appx_remove.push(package.id.clone());
         }
     }
-    Ok(profile)
+    Ok((profile, skipped))
 }
 
 /// Accepts either a WindowCraft profile or a legacy WinUtil config.
@@ -321,14 +335,14 @@ pub fn import_any(source: &str, catalog: &Catalog) -> Result<ResolvedProfile, Pr
     // read as a WinUtil config.
     const PROFILE_KEYS: [&str; 9] =
         ["tweaks", "toggles", "segmented", "features", "apps", "appx_remove", "dns", "update_mode", "services"];
-    let profile = if map.contains_key("version") {
-        Profile::parse(source)?
+    let (profile, skipped) = if map.contains_key("version") {
+        (Profile::parse(source)?, Vec::new())
     } else if map.keys().any(|key| PROFILE_KEYS.contains(&key.as_str())) {
         return Err(ProfileError::MissingVersion);
     } else {
         from_winutil(map, catalog)?
     };
-    profile.resolve(catalog)
+    Ok(ResolvedProfile { skipped, ..profile.resolve(catalog)? })
 }
 
 #[cfg(test)]
@@ -442,6 +456,25 @@ mod tests {
     }
 
     #[test]
+    fn a_winutil_import_skips_unknown_ids_and_follows_renamed_ones() {
+        let catalog = catalog();
+        let winutil = r#"{
+            "WPFTweaks": ["WPFTweaksActivity", "WPFTweaksRevertStartMenu", "WPFTweaksDisableLockscreen"],
+            "WPFToggle": ["WPFNoSuchToggle"],
+            "WPFFeature": ["WPFNoSuchFeature"],
+            "WPFInstall": ["WPFInstallNoSuchApp"],
+            "WPFAppx": ["WPFAppxNoSuch"]
+        }"#;
+        let resolved = import_any(winutil, &catalog).unwrap();
+        assert_eq!(resolved.profile.tweaks, ["activity"]);
+        assert_eq!(resolved.profile.toggles.get("disable-lockscreen"), Some(&true));
+        assert_eq!(
+            resolved.skipped,
+            ["WPFTweaksRevertStartMenu", "WPFNoSuchToggle", "WPFNoSuchFeature", "WPFInstallNoSuchApp", "WPFAppxNoSuch"]
+        );
+    }
+
+    #[test]
     fn rejects_malformed_json_bad_shapes_unknown_keys_and_future_versions() {
         let catalog = catalog();
         assert!(matches!(Profile::parse("{not json"), Err(ProfileError::Malformed(_))));
@@ -459,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_unknown_catalog_references_in_profiles_and_legacy_imports() {
+    fn rejects_unknown_catalog_references_in_profiles() {
         let catalog = catalog();
         let cases = [
             (r#"{"version":1,"tweaks":["no-such-tweak"]}"#, "tweak", "no-such-tweak"),
@@ -471,11 +504,6 @@ mod tests {
             (r#"{"version":1,"appx_remove":["no-such-appx"]}"#, "AppX package", "no-such-appx"),
             (r#"{"version":1,"update_mode":"turbo"}"#, "update mode", "turbo"),
             (r#"{"version":1,"dns":"BogusDns"}"#, "DNS provider", "BogusDns"),
-            (r#"{"WPFTweaks":["WPFNoSuchTweak"]}"#, "tweak", "WPFNoSuchTweak"),
-            (r#"{"WPFToggle":["WPFNoSuchToggle"]}"#, "toggle", "WPFNoSuchToggle"),
-            (r#"{"WPFFeature":["WPFNoSuchFeature"]}"#, "feature", "WPFNoSuchFeature"),
-            (r#"{"WPFInstall":["WPFInstallNoSuchApp"]}"#, "application", "NoSuchApp"),
-            (r#"{"WPFAppx":["WPFAppxNoSuch"]}"#, "AppX package", "WPFAppxNoSuch"),
         ];
         for (source, expected_kind, expected_id) in cases {
             match import_any(source, &catalog) {

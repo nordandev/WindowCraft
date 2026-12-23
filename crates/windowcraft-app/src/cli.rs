@@ -161,6 +161,9 @@ fn run(cli: &Cli) -> Result<(), String> {
     }
     let catalog = Arc::new(Catalog::load()?);
     let selection = cli.run.then(|| load_profile(cli, &catalog)).transpose()?;
+    for id in selection.iter().flat_map(|resolved| &resolved.skipped) {
+        eprintln!("Skipped unknown setting: {id}");
+    }
     // The ISO first-logon bundle only installs apps. It needs no history database or purge.
     if let Some(resolved) = &selection
         && !cli.check_drift && cli.export_report.is_none() && resolved.profile.apps_only()
