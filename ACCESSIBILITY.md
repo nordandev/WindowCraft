@@ -9,7 +9,7 @@ WindowCraft runs on Windows 11 on x64 and ARM64. Our goal is for people to revie
 - Use `Tab` and `Shift+Tab` to move between controls that accept keyboard focus.
 - Focus an app row or a switch and press `Enter` or `Space` to change it.
 - When you close the window with pending selections, press `Esc` to keep working. `Tab` and `Shift+Tab` move between the two answers.
-- Press `Esc` to dismiss a confirmation or a tip. When the search box has focus, the first `Esc` leaves the box. Press `Esc` again to clear the query. If the inspector is still open, another `Esc` closes it.
+- Press `Esc` to dismiss a confirmation or a tip. Press `Esc` once to clear a search, even when the search box has focus. Press `Esc` again to close the inspector.
 
 ## Contrast and motion
 

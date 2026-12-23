@@ -1,5 +1,3 @@
-<!-- Made by Nordan -->
-
 # WindowCraft user guide
 
 - [Applications](applications.md)
@@ -14,7 +12,7 @@
 
 ## Keyboard
 
-Press Ctrl+K or Ctrl+F to search. If the search box has focus, press Esc to leave the box and Esc again to clear the query.
+Press Ctrl+K or Ctrl+F to search. Press Esc once to clear the search and return to the top of the page. If the inspector is open, press Esc again to close it.
 
 Use Tab and Shift+Tab to move between buttons, switches and other controls. Press Enter or Space to activate the focused control. The accent ring shows where the next key press will go. In a confirmation dialog, Tab stays inside the dialog and Esc returns to the page. A focused item outside the visible area may still need manual scrolling.
 

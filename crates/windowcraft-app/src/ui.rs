@@ -515,13 +515,6 @@ pub fn scroll_style(p: Palette) -> impl Fn(&iced::Theme, scrollable::Status) -> 
 }
 
 pub fn scroll_area<'a>(p: Palette, content: impl Into<El<'a>>) -> El<'a> {
-    // The credit ends every page, right-aligned under the last group.
-    let credit = container(
-        text(crate::i18n::t(crate::i18n::current(), crate::i18n::Msg::MadeBy)).size(11).color(p.ink_tertiary).font(SANS),
-    )
-    .width(Length::Fill)
-    .align_x(Alignment::End);
-    let content = column![content.into(), credit].spacing(14);
     let body = scrollable(
         container(content).padding(Padding { top: 8.0, right: 22.0, bottom: 96.0 - SCROLL_FOOT, left: 22.0 }).width(Length::Fill),
     )
@@ -530,7 +523,7 @@ pub fn scroll_area<'a>(p: Palette, content: impl Into<El<'a>>) -> El<'a> {
     .height(Length::Fill)
     .style(scroll_style(p));
     let scrolled = stack![
-        smooth(body),
+        smooth(body).id(crate::app::page_scroll_id()),
         column![fade(p.surface, true), space().height(Length::Fill), fade(p.surface, false)].width(Length::Fill).height(Length::Fill)
     ];
     column![scrolled.clip(true).height(Length::Fill), space().height(SCROLL_FOOT)].into()

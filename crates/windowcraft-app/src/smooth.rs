@@ -13,7 +13,7 @@
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::overlay;
 use iced::advanced::renderer;
-use iced::advanced::widget::{Operation, Tree, Widget, tree};
+use iced::advanced::widget::{Id, Operation, Tree, Widget, operation, tree};
 use iced::advanced::{Clipboard, Shell};
 use iced::keyboard::{self, Modifiers};
 use iced::mouse::{self, Cursor, ScrollDelta};
@@ -61,6 +61,7 @@ fn notch_pixels() -> f32 {
 
 pub struct Smooth<'a, Message> {
     content: Element<'a, Message>,
+    id: Option<Id>,
 }
 
 /// One axis of the motion: how far the list still has to go and how fast
@@ -189,7 +190,35 @@ mod trace {
 }
 
 pub fn smooth<'a, Message>(content: impl Into<Element<'a, Message>>) -> Smooth<'a, Message> {
-    Smooth { content: content.into() }
+    Smooth { content: content.into(), id: None }
+}
+
+impl<Message> Smooth<'_, Message> {
+    pub fn id(mut self, id: Id) -> Self {
+        self.id = Some(id);
+        self
+    }
+}
+
+/// Discard any remaining wheel motion before snapping the inner scrollable.
+pub(crate) struct ScrollToTop(pub Id);
+
+impl<T> Operation<T> for ScrollToTop {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+        operate(self);
+    }
+
+    fn custom(&mut self, id: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if id == Some(&self.0) && let Some(motion) = state.downcast_mut::<State>() {
+            motion.stop();
+        }
+    }
+
+    fn scrollable(&mut self, id: Option<&Id>, _: Rectangle, _: Rectangle, _: Vector, state: &mut dyn operation::Scrollable) {
+        if id == Some(&self.0) {
+            state.snap_to(operation::scrollable::RelativeOffset::START.into());
+        }
+    }
 }
 
 impl<Message> Widget<Message, Theme, Renderer> for Smooth<'_, Message> {
@@ -222,6 +251,9 @@ impl<Message> Widget<Message, Theme, Renderer> for Smooth<'_, Message> {
     }
 
     fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+        if let Some(id) = &self.id {
+            operation.custom(Some(id), layout.bounds(), tree.state.downcast_mut::<State>());
+        }
         self.content.as_widget_mut().operate(&mut tree.children[0], layout, renderer, operation);
     }
 
@@ -388,10 +420,11 @@ mod tests {
                 rows = rows.push(iced::widget::space().width(Length::Fill).height(40));
             }
             let list = iced::widget::scrollable(rows)
+                .id(Id::new("list"))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .on_scroll(|viewport| viewport.absolute_offset().y);
-            let mut root: Element<'static, f32> = smooth(list).into();
+            let mut root: Element<'static, f32> = smooth(list).id(Id::new("list")).into();
             let renderer = software_renderer();
             let mut tree = Tree::new(root.as_widget());
             let node = root.as_widget_mut().layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, BOUNDS));
@@ -457,6 +490,24 @@ mod tests {
         ui.wheel(ScrollDelta::Lines { x: 0.0, y: -1.0 });
         set_enabled(true);
         assert_eq!(ui.offset, 90.0, "iced moves 60 px per line on its own");
+    }
+
+    #[test]
+    fn returning_to_the_top_stops_a_wheel_in_motion() {
+        let _guard = SWITCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        set_enabled(true);
+        let mut ui = Pipeline::new();
+        ui.wheel(ScrollDelta::Lines { x: 0.0, y: -9.0 });
+        ui.frame();
+        assert!(ui.offset > 0.0);
+        ui.root.as_widget_mut().operate(&mut ui.tree, Layout::new(&ui.node), &ui.renderer, &mut ScrollToTop(Id::new("list")));
+        ui.offset = 0.0;
+        for _ in 0..20 {
+            ui.frame();
+        }
+        assert_eq!(ui.offset, 0.0);
+        ui.wheel(ScrollDelta::Pixels { x: 0.0, y: -10.0 });
+        assert_eq!(ui.offset, 10.0);
     }
 
     #[test]

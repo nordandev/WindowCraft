@@ -1,6 +1,12 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 2.2.4 - 2026-12-23
+
+Press Esc once to clear a search, even while typing. The inspector stays open until you press Esc again. Changing the search shows the first result, and clearing it takes you to the top of the page.
+
+Ctrl+K and Ctrl+F focus the search box even when the sidebar is collapsed or a page tip is open. Both shortcuts now work with the Ukrainian keyboard layout. Selecting an AppX result opens the AppX Packages tab.
+
 ## 2.2.3 - 2026-12-22
 
 WindowCraft asks before closing with pending tweaks, application downloads, AppX removals or optional features. Press Escape to return to the queue. A partial tweak status counts the settings that already match. Open the inspector for details.

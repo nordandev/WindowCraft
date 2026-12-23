@@ -1,4 +1,3 @@
-<!-- Made by Nordan -->
 <p align="center">
   <img src="crates/windowcraft-app/assets/logo-256.png" alt="WindowCraft logo" width="128">
 </p>
@@ -122,7 +121,7 @@ DNS changes, app installs and removals from the AppX tab have no Time Machine se
 
 ## Install
 
-WindowCraft runs on Windows 11 (build 22000 or later). Download the [latest release](https://github.com/nordandev/WindowCraft/releases/latest) or read [what changed in 2.2.3](docs/RELEASE-NOTES-2.2.3.md).
+WindowCraft runs on Windows 11 (build 22000 or later). Download the [latest release](https://github.com/nordandev/WindowCraft/releases/latest) or read [what changed in 2.2.4](docs/RELEASE-NOTES-2.2.4.md).
 
 | File | Use it when |
 | :--- | :--- |
@@ -135,7 +134,7 @@ Checksums are in `SHA256SUMS.txt`. The builds are unsigned, so SmartScreen may w
 An administrator can preset the interface language for every user with `WCLANGUAGE` (`en`, `pl`, `de`, `fr`, `es`, `it`, `pt-BR` or `uk`). A user's own choice in the app wins.
 
 ```powershell
-msiexec /i WindowCraft-2.2.3-x64.msi WCLANGUAGE=pl /qn
+msiexec /i WindowCraft-2.2.4-x64.msi WCLANGUAGE=pl /qn
 ```
 
 ## Update or uninstall
@@ -144,7 +143,7 @@ Run a newer Setup or MSI to update WindowCraft and keep your history. To remove 
 
 If removal fails because a file is in use, close the program that holds it and try again. If the cleanup program cannot run, an administrator can use `WCSKIPCLEANUP=1` with `msiexec /x` as a last resort. This skips process shutdown and data removal. Close WindowCraft first and use a working portable copy to clean up afterwards.
 
-For a portable copy, run `.\WindowCraft-2.2.3-x64-portable.exe --purge-data` from an elevated PowerShell window in the download folder, then delete the executable. Use the ARM64 filename if you downloaded that build. Without elevation the command removes only your own data.
+For a portable copy, run `.\WindowCraft-2.2.4-x64-portable.exe --purge-data` from an elevated PowerShell window in the download folder, then delete the executable. Use the ARM64 filename if you downloaded that build. Without elevation the command removes only your own data.
 
 ## Privacy
 
@@ -173,5 +172,3 @@ Write to <support@windowcraft.dev> or open an issue on [GitHub Issues](https://g
 ## License
 
 WindowCraft is under the MIT License, see [LICENSE](LICENSE). [NOTICE.md](NOTICE.md) lists the third-party material in the repository and the installers, and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) the licenses of the Rust crates.
-
-Made by Nordan.

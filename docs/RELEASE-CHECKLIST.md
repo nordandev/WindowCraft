@@ -1,6 +1,16 @@
 <!-- Made by Nordan -->
 # Release checklist
 
+## WindowCraft 2.2.4
+
+On Windows x64, 746 tests passed and 47 were ignored in the release profile. The two separate rendering tests produced 30 light and dark previews. Clippy passed with warnings treated as errors. The Windows ARM64 cross-check passed. See the [release notes](RELEASE-NOTES-2.2.4.md).
+
+WCTest ran the app tests again on Windows 11 Pro 26H2 x64, build 26300.10251. Three extension tests needed their JSON files at the original build path. With those files in place, 193 tests passed and 11 were ignored.
+
+The x64 release build passed the CLI version and help checks in WCTest. Ctrl+K opened search from the collapsed sidebar while a page tip was visible. Ctrl+K and Ctrl+F also worked with the Ukrainian keyboard layout. Esc cleared the query and left the inspector open. The next Esc closed it.
+
+Esc during a fast scroll and Ctrl+A followed by Backspace both returned to the top of the page. Selecting Feedback Hub opened the AppX Packages tab with its full label visible at 1024 px. The layout test covered all eight languages at 980, 1024 and 1280 px.
+
 ## WindowCraft 2.2.3
 
 In Hyper-V, 740 tests passed on Windows 11 Pro 26H2 x64, build 26300.10251. The live checks covered 80 variants of 51 reversible tweaks. Other runs checked profile import, app installation, rollback, update modes, DNS, UAC and the warning about pending selections. See the [release notes](RELEASE-NOTES-2.2.3.md).
@@ -157,7 +167,7 @@ Check the commit and the tag separately. The Release workflow runs CI again befo
 
 ### Interface
 
-- [ ] Escape in search closes it. The logic has a test, but it was never tried by hand.
+- [x] Esc clears a focused search on the first press. Checked with keyboard input in WCTest for 2.2.4.
 - [ ] Mica, the sidebar and animations on the tiny-skia path by hand. In the 1.0.2 VM run the CPU
       path drew every page and scrolled; Mica itself was not judged by eye.
 - [x] GPU path on a GeForce RTX 2060 at 2560 by 1440 and 164 Hz: 152 scroll frames 6.07 ms apart

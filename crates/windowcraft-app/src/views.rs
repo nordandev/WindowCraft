@@ -340,7 +340,19 @@ fn page_toolbar(app: &App, p: Palette) -> El<'_> {
             // Sized from the labels, as in the Inspector, so a long translation fits.
             let labels: Vec<&str> = TweakTab::ALL.iter().map(|tab| tab.title_in(app.language)).collect();
             let width = tab_width(&labels, 104.0);
-            let bar = tabs(p, labels, app.timeline.channels[TAB].value(), width, |index| Message::Tweaks(TweaksMessage::Tab(TweakTab::ALL[index])));
+            let bar = iced::widget::responsive(move |size| {
+                let select = |index| Message::Tweaks(TweaksMessage::Tab(TweakTab::ALL[index]));
+                if width * labels.len() as f32 <= size.width {
+                    return tabs(p, labels.clone(), app.timeline.channels[TAB].value(), width, select);
+                }
+                // The inspector can leave too little room for four equal tabs.
+                let mut choices = Row::new().spacing(6);
+                for (index, label) in labels.iter().enumerate() {
+                    choices = choices.push(filter_chip(p, (*label).to_owned(), index == app.tab.index(), select(index)));
+                }
+                choices.wrap().vertical_spacing(6).into()
+            })
+            .height(Length::Shrink);
             // The tabs get their own line and the actions a line under them,
             // so no single button is left to wrap onto a line of its own.
             // The presets are one joined control; the other actions are quiet

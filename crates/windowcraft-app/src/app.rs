@@ -663,7 +663,7 @@ pub fn page_scroll_id() -> widget::Id {
 
 /// Puts the page body back at the top, for a new page or tab.
 pub(crate) fn scroll_page_to_top() -> Task<Message> {
-    widget::operation::snap_to(page_scroll_id(), widget::operation::RelativeOffset::START)
+    iced::advanced::widget::operate(crate::smooth::ScrollToTop(page_scroll_id()))
 }
 
 fn work_dir() -> PathBuf {
@@ -858,6 +858,9 @@ impl App {
         }
         if self.grip_hover || self.drag.is_active() || self.drag_armed {
             subscriptions.push(event::listen_with(pointer_event));
+        }
+        if !self.query.is_empty() && self.confirm.is_none() && self.wizard.is_none() && self.tip.is_none() {
+            subscriptions.push(event::listen_with(search_escape));
         }
         Subscription::batch(subscriptions)
     }
@@ -1144,14 +1147,29 @@ impl App {
         self.timeline.channels[DOCK].animate_to(target, mode);
     }
 
-    /// The search field lives in the sidebar, so a folded sidebar opens first.
+    /// The field must exist when Iced runs the focus operation on this frame.
     fn focus_search(&mut self) -> Task<Message> {
+        self.tip = None;
         if self.settings.sidebar_collapsed {
             self.settings.sidebar_collapsed = false;
-            self.animate(RAIL, 1.0);
             self.save_settings();
         }
+        self.timeline.channels[RAIL].snap(1.0);
         Task::batch([widget::operation::focus(search_id()), widget::operation::select_all(search_id())])
+    }
+
+    fn set_query(&mut self, query: String) -> Task<Message> {
+        if !query.is_empty() {
+            self.tip = None;
+        }
+        let changed = self.query.trim() != query.trim();
+        self.query = query;
+        if !changed {
+            return Task::none();
+        }
+        self.hits = windowcraft_config::search(&self.catalog, &self.query, 60);
+        // The results and the page underneath share the same scroll area.
+        scroll_page_to_top()
     }
 
     /// Width of the sidebar this frame, between the rail and the full width.
@@ -1573,21 +1591,18 @@ impl App {
             Message::Remote(request) => return self.on_remote(&request),
             Message::Navigate(page) => return self.navigate(page),
             Message::Keyboard(event) => return self.on_keyboard(event),
-            Message::Query(query) => {
-                self.hits = windowcraft_config::search(&self.catalog, &query, 60);
-                self.query = query;
-            }
+            Message::Query(query) => return self.set_query(query),
             Message::SearchSelected(kind, id) => {
-                self.query.clear();
-                self.hits.clear();
                 let (page, inspected) = match kind {
                     SearchKind::App => (Page::Applications, Inspected::App(id)),
                     SearchKind::Fix => (Page::System, Inspected::Feature(id)),
-                    SearchKind::Appx => (Page::Tweaks, Inspected::Appx(id)),
+                    SearchKind::Appx => {
+                        self.tab = TweakTab::Appx;
+                        (Page::Tweaks, Inspected::Appx(id))
+                    }
                     SearchKind::Tweak | SearchKind::RegistryKey | SearchKind::Service => {
                         if let Some(tab) = self.catalog.tweak(&id).map(|tweak| tab_of(tweak.group)) {
                             self.tab = tab;
-                            self.animate(TAB, tab.index() as f64);
                         }
                         (Page::Tweaks, Inspected::Tweak(id))
                     }
@@ -1893,8 +1908,12 @@ impl App {
                 }
             }
             keyboard::Event::KeyPressed { repeat: true, key, .. } if !matches!(key, Key::Named(key::Named::Tab)) => {}
+            keyboard::Event::KeyPressed { key, modifiers, physical_key, .. }
+                if modifiers.control() && self.wizard.is_none() && matches!(key.to_latin(physical_key), Some('k' | 'f')) =>
+            {
+                return self.focus_search();
+            }
             keyboard::Event::KeyPressed { key, modifiers, .. } => match key.as_ref() {
-                Key::Character("k" | "f") if modifiers.control() && self.wizard.is_none() => return self.focus_search(),
                 // On a question screen 1 to 4 pick the answer with that number, and
                 // Enter on the summary starts. Nothing else listens while it is open.
                 Key::Character(digit) if self.wizard.is_some() && self.confirm.is_none() => {
@@ -1917,8 +1936,7 @@ impl App {
                     } else if self.tip.is_some() {
                         self.tip = None;
                     } else if !self.query.is_empty() {
-                        self.query.clear();
-                        self.hits.clear();
+                        return self.set_query(String::new());
                     } else {
                         self.close_inspector();
                     }
@@ -2092,6 +2110,16 @@ fn apply_motion_settings(accessibility: Accessibility) {
     }
     crate::smooth::set_enabled(accessibility.animations);
     crate::smooth::set_lines_per_notch(accessibility.wheel_lines);
+}
+
+// A focused text input consumes Escape when it drops focus. Unhandled keys
+// already reach the window, so forwarding those too would close the inspector.
+fn search_escape(event: Event, status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        Event::Keyboard(keyboard::Event::KeyPressed { key: Key::Named(key::Named::Escape), repeat: false, .. })
+            if status == event::Status::Captured => Some(Message::Query(String::new())),
+        _ => None,
+    }
 }
 
 fn pointer_event(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
@@ -2470,6 +2498,22 @@ mod tests {
         assert_eq!(rig.app.page, Page::Tweaks);
         assert_eq!(rig.app.inspected, Some(Inspected::Tweak("telemetry".to_owned())));
         assert!(rig.app.query.is_empty());
+    }
+
+    #[test]
+    fn appx_search_opens_the_package_tab_and_its_queue() {
+        let mut rig = rig("uisearchappx");
+        let app = &mut rig.app;
+        send(app, Message::Query("FeedbackHub".into()));
+        let id = app.hits.iter().find(|hit| hit.kind == SearchKind::Appx).unwrap().id.clone();
+        app.selected_appx.insert(id.clone());
+        send(app, Message::SearchSelected(SearchKind::Appx, id.clone()));
+        assert_eq!((app.page, app.tab), (Page::Tweaks, TweakTab::Appx));
+        assert_eq!(app.queued_count(), 1);
+        assert_eq!(app.inspected, Some(Inspected::Appx(id)));
+        assert!(app.query.is_empty() && app.hits.is_empty());
+        settle(app);
+        assert_eq!(app.timeline.channels[TAB].value(), TweakTab::Appx.index() as f64);
     }
 
     #[test]
@@ -3239,6 +3283,68 @@ mod tests {
     }
 
     #[test]
+    fn search_shortcuts_open_the_field_immediately_and_leave_tips_unread() {
+        let mut rig = toured("uisearchkeys");
+        let app = &mut rig.app;
+        for (letter, code) in [("л", key::Code::KeyK), ("а", key::Code::KeyF)] {
+            send(app, Message::Navigate(Page::System));
+            assert_eq!(app.tip, Some(Area::System));
+            send(app, Message::ToggleSidebar);
+            settle(app);
+            let mut shortcut = key_press(Key::Character(letter.into()));
+            if let keyboard::Event::KeyPressed { modifiers, physical_key, .. } = &mut shortcut {
+                *modifiers = Modifiers::CTRL;
+                *physical_key = key::Physical::Code(code);
+            }
+            assert!(app.update(Message::Keyboard(shortcut)).units() > 0);
+            assert!(!app.settings.sidebar_collapsed);
+            assert_eq!(app.timeline.channels[RAIL].value(), 1.0);
+            assert!(app.tip.is_none());
+            assert!(settings::load().onboarding.tip_due(Area::System));
+        }
+    }
+
+    #[test]
+    fn search_resets_the_scroll_only_when_the_visible_query_changes() {
+        let mut rig = rig("uisearchscroll");
+        let app = &mut rig.app;
+        assert_eq!(app.set_query(" ".into()).units(), 0);
+        assert!(app.set_query("microsoft".into()).units() > 0);
+        assert_eq!(app.set_query("microsoft ".into()).units(), 0);
+        assert!(app.set_query("".into()).units() > 0);
+        assert!(app.hits.is_empty());
+        send(app, Message::Query("telemetry".into()));
+        assert!(app.on_keyboard(key_press(Key::Named(key::Named::Escape))).units() > 0);
+        assert!(app.hits.is_empty());
+    }
+
+    #[test]
+    fn escape_captured_by_the_search_field_clears_the_results_once() {
+        let mut rig = rig("uisearchfocused");
+        let app = &mut rig.app;
+        send(app, Message::Inspect(Inspected::Tweak("activity".to_owned())));
+        send(app, Message::Query("telemetry".to_owned()));
+        assert!(!app.hits.is_empty());
+        let window = window::Id::unique();
+        let escape = Event::Keyboard(key_press(Key::Named(key::Named::Escape)));
+        let renderer = headless::renderer();
+        let mut tree = headless::tree(app);
+        let click = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        headless::pass(app, &mut tree, &renderer, Some((click, Point::new(84.0, 88.0))));
+        let (_, messages) = headless::pass(app, &mut tree, &renderer, Some((escape.clone(), Point::ORIGIN)));
+        assert!(messages.is_empty(), "the field consumed Escape before it reached the window");
+        assert!(search_escape(escape.clone(), event::Status::Ignored, window).is_none());
+        let enter = Event::Keyboard(key_press(Key::Named(key::Named::Enter)));
+        assert!(search_escape(enter, event::Status::Captured, window).is_none());
+        assert!(app.update(search_escape(escape, event::Status::Captured, window).unwrap()).units() > 0);
+        assert!(app.query.is_empty() && app.hits.is_empty());
+        assert!(app.inspected.is_some());
+        let next = Event::Keyboard(key_press(Key::Named(key::Named::Escape)));
+        let (_, messages) = headless::pass(app, &mut tree, &renderer, Some((next, Point::ORIGIN)));
+        assert!(matches!(messages.as_slice(), [Message::Keyboard(_)]));
+    }
+
+    #[test]
     fn escape_clears_the_search_before_closing_anything() {
         let mut rig = rig("uiescape");
         send(&mut rig.app, Message::Inspect(Inspected::Tweak("activity".to_owned())));
@@ -3770,6 +3876,27 @@ mod tests {
                 let row = found.iter().find(|(text, _)| text.starts_with(group) && text.contains(&files.to_string()));
                 let row = row.unwrap_or_else(|| panic!("{language:?}: no cleaner row"));
                 assert!(!row.0.contains('{'), "{language:?}: {}", row.0);
+            }
+        }
+    }
+
+    #[test]
+    fn tweak_tabs_fit_with_the_appx_inspector_open_in_every_language() {
+        let mut rig = rig("appxtabs");
+        let app = &mut rig.app;
+        send(app, Message::SearchSelected(SearchKind::Appx, "microsoft-windows-feedback-hub".into()));
+        settle(app);
+        for &language in Language::ALL {
+            app.language = language;
+            for width in [980.0, 1024.0, 1280.0] {
+                let size = iced::Size::new(width, 600.0);
+                let found = texts(app, size);
+                for tab in TweakTab::ALL {
+                    let label = tab.title_in(language);
+                    let bounds = find(&found, label);
+                    assert!(inside(bounds, size) && bounds.height < 26.0, "{language:?} {width} {label}: {bounds:?}");
+                    assert!(bounds.x + bounds.width <= width - INSPECTOR_WIDTH, "{language:?} {label} overlaps the inspector");
+                }
             }
         }
     }

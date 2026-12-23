@@ -162,7 +162,6 @@ pub enum Msg {
     // Elevation & Author
     Administrator,
     StandardUser,
-    MadeBy,
     BuildFormat,
 
     // Pages
@@ -815,7 +814,6 @@ impl Msg {
     pub const ALL: &'static [Self] = &[
         Self::Administrator,
         Self::StandardUser,
-        Self::MadeBy,
         Self::BuildFormat,
         Self::PageApplications,
         Self::PageTweaks,
@@ -1776,7 +1774,6 @@ fn en(msg: Msg) -> &'static str {
     match msg {
         Msg::Administrator => "Administrator",
         Msg::StandardUser => "Standard user",
-        Msg::MadeBy => "Made by Nordan",
         Msg::BuildFormat => "Build {}",
 
         Msg::PageApplications => "Applications",
@@ -2402,7 +2399,6 @@ fn pl(msg: Msg) -> &'static str {
     match msg {
         Msg::Administrator => "Administrator",
         Msg::StandardUser => "Użytkownik standardowy",
-        Msg::MadeBy => "Twórca: Nordan",
         Msg::BuildFormat => "Kompilacja {}",
 
         Msg::PageApplications => "Aplikacje",
@@ -3028,7 +3024,6 @@ fn de(msg: Msg) -> &'static str {
     match msg {
         Msg::Administrator => "Administrator",
         Msg::StandardUser => "Standardbenutzer",
-        Msg::MadeBy => "Von Nordan",
         Msg::BuildFormat => "Build {}",
 
         Msg::PageApplications => "Anwendungen",
@@ -3654,7 +3649,6 @@ fn fr(msg: Msg) -> &'static str {
     match msg {
         Msg::Administrator => "Administrateur",
         Msg::StandardUser => "Utilisateur standard",
-        Msg::MadeBy => "Par Nordan",
         Msg::BuildFormat => "Build {}",
 
         Msg::PageApplications => "Applications",
@@ -4280,7 +4274,6 @@ fn es(msg: Msg) -> &'static str {
     match msg {
         Msg::Administrator => "Administrador",
         Msg::StandardUser => "Usuario estándar",
-        Msg::MadeBy => "Por Nordan",
         Msg::BuildFormat => "Build {}",
 
         Msg::PageApplications => "Aplicaciones",
@@ -4906,7 +4899,6 @@ fn it(msg: Msg) -> &'static str {
     match msg {
         Msg::Administrator => "Amministratore",
         Msg::StandardUser => "Utente standard",
-        Msg::MadeBy => "Creato da Nordan",
         Msg::BuildFormat => "Build {}",
 
         Msg::PageApplications => "Applicazioni",
@@ -5532,7 +5524,6 @@ fn pt_br(msg: Msg) -> &'static str {
     match msg {
         Msg::Administrator => "Administrador",
         Msg::StandardUser => "Usuário padrão",
-        Msg::MadeBy => "Criado por Nordan",
         Msg::BuildFormat => "Compilação {}",
 
         Msg::PageApplications => "Aplicativos",
@@ -6158,7 +6149,6 @@ fn uk(msg: Msg) -> &'static str {
     match msg {
         Msg::Administrator => "Адміністратор",
         Msg::StandardUser => "Звичайний користувач",
-        Msg::MadeBy => "Автор: Nordan",
         Msg::BuildFormat => "Збірка {}",
 
         Msg::PageApplications => "Програми",

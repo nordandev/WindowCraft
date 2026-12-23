@@ -42,7 +42,7 @@ Setup and MSI install `windowcraft-cli.exe`. Open PowerShell as administrator in
 The portable download has one executable. Run it from the download folder in an elevated PowerShell window. This example applies the Standard preset on x64. On ARM64, use the ARM64 filename.
 
 ```powershell
-Start-Process -FilePath .\WindowCraft-2.2.3-x64-portable.exe -ArgumentList '--preset standard --run --confirm-item delete-temp-files' -Wait
+Start-Process -FilePath .\WindowCraft-2.2.4-x64-portable.exe -ArgumentList '--preset standard --run --confirm-item delete-temp-files' -Wait
 ```
 
 ### Older profiles
