@@ -9,9 +9,11 @@ WCTest used the released 2.2.4 x64 portable build to create a snapshot for the c
 
 Time Machine restored the original menu in both rollback orders. Rolling back the older session first left the lock screen change active until the second rollback. File Explorer showed the default menu again and the CLI reported no drift. The inspector, single-row undo, drift repair and service checks also passed. MapsBroker stayed disabled when it started that way.
 
-Before the version bump, the live rollback test covered 80 variants of 51 reversible tweaks and excluded 28 tweaks. WCTest also checked the OpenCode ID with WinGet, the BlurAutoClicker link, the open-source filter flags and the repair description in all eight languages.
+Before the version bump, the live rollback test covered 80 variants of 51 reversible tweaks and excluded 28 tweaks. WCTest also checked the OpenCode ID with WinGet, the BlurAutoClicker link, the FOSS flags and the repair description in all eight languages.
 
-GitHub Actions checks the portable app and tests MSI and Setup upgrades from 2.2.4 on x64 and ARM64. Check both jobs on the release tag before using the packages.
+The [main build](https://github.com/nordandev/WindowCraft/actions/runs/51584816529) passed on Windows x64 and ARM64. Both runners started the portable app, upgraded MSI and Setup from 2.2.4 and removed each installation. The MSI checks confirmed that a locked data file blocked removal. All 20 page previews matched the WCTest renders.
+
+The [release workflow for v2.2.5](https://github.com/nordandev/WindowCraft/actions/runs/51587527794) repeats those checks on the tag before publishing the packages.
 
 ## WindowCraft 2.2.4
 

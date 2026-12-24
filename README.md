@@ -60,6 +60,10 @@ WindowCraft has nine pages in one window. The [user guide](docs/guide/README.md)
 
 If you close WindowCraft with pending selections, it shows how many tweaks, apps, AppX packages and optional features are still queued. Press Esc to return to the app. Completed items leave the queue, so you can retry failed installations without picking the apps again.
 
+When you [import a WinUtil profile](docs/guide/tweaks.md#profiles), WindowCraft lists the settings and apps it skipped. Check the remaining selections before you run them.
+
+If you apply a tweak twice, roll back the latest session to keep the first change. Rolling back the earlier session also undoes later changes to that tweak. [Time Machine](docs/guide/time-machine.md#roll-back) leaves other tweaks in the later sessions alone.
+
 DNS changes, app installs and removals from the AppX tab have no Time Machine session. Write down any custom DNS addresses before you change them.
 
 <details>

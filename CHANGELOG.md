@@ -7,7 +7,7 @@ If you applied the classic right-click menu in an earlier version, apply it agai
 
 WinUtil imports list the settings and apps they skipped. WindowCraft recognizes the lock screen setting and leaves MapsBroker disabled if it was already off.
 
-The app catalog uses the current WinGet ID for OpenCode and the new BlurAutoClicker link. The open-source filter includes Nilesoft Shell and SyncTrayzor.
+The app catalog uses the current WinGet ID for OpenCode and the new BlurAutoClicker link. Nilesoft Shell and SyncTrayzor now show the FOSS badge.
 
 ## 2.2.4 - 2026-12-23
 

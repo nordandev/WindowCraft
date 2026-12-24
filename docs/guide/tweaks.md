@@ -28,7 +28,11 @@ When you ask for a restore point, WindowCraft creates it first. If that fails, i
 
 ## Profiles
 
-Import accepts a WindowCraft profile or a compatible WinUtil JSON file. It replaces the selections across pages. Settings in a WinUtil file that WindowCraft does not have are skipped and listed. Importing DNS selects the provider. Choose the provider on this page to apply it or use the command line to run the profile. Windows Update modes and custom service rules stay in the export and run through the command line.
+Import accepts a WindowCraft profile or a compatible WinUtil JSON file. It replaces the selections across pages. Importing DNS selects the provider. Choose the provider on this page to apply it or use the command line to run the profile. Windows Update modes and custom service rules stay in the export and run through the command line.
+
+When a WinUtil file contains unknown settings or apps, WindowCraft lists the skipped IDs and keeps the entries it recognizes. Both `WPFTweaksDisableLockscreen` and `WPFToggleDisableLockscreen` select Skip the lock screen. To review the selections first, open the file with Import. The CLI prints skipped IDs to standard error and runs the recognized entries with `--run`.
+
+An unknown top-level field stops the import. WindowCraft also rejects unknown IDs in its own profiles.
 
 Export writes `%LocalAppData%\WindowCraft\profile.json` and copies a command to the clipboard. The file contains queued items, imported switches and choices still waiting to run, the selected DNS provider and any retained update or service rules. Copy it elsewhere before you export another profile. The command on the clipboard has no `--confirm-item` arguments. Add the confirmations you need before you run it.
 
@@ -463,9 +467,9 @@ Hides Notification Center and turns off notification banners for this account. S
 
 `right-click-menu` · Checkbox
 
-Registers an empty in-process server for the Windows 11 context menu handler and restarts File Explorer to show the full menu.
+WindowCraft sets both registry values below to empty strings and restarts File Explorer to show the full menu. If you applied this tweak in 2.2.4 or earlier and still see the short menu, apply it again.
 
-Undo removes only empty keys that WindowCraft created for this setting.
+To restore the menu you had before the first change, open [Time Machine](time-machine.md#roll-back) and roll back the original session. Check the other changes in that session first. To undo just this tweak, use the X-Ray Inspector. WindowCraft restores the saved values and removes only empty keys it created.
 
 | Registry value | Type | Requested change |
 | --- | --- | --- |

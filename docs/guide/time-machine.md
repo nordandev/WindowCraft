@@ -24,6 +24,8 @@ Open a session and check its contents. Choose Roll Back and confirm to restore r
 
 If you applied a tweak again, rolling back the earlier session also undoes later applications of that tweak. Other tweaks in the later sessions stay in place. To keep the earlier settings, roll back only the latest session.
 
+For example, suppose you restored the [classic right-click menu](tweaks.md#restore-the-classic-right-click-menu) in one session, then applied it again and chose Skip the lock screen in a second session. Rolling back the first session restores the original menu. The lock screen stays off until you undo that setting or roll back the second session.
+
 Open or failed sessions can contain work completed before the interruption. WindowCraft records the start and completion of individual operations. It avoids repeating an undo step if the previous attempt may already have run it. An old session with incomplete information may need manual review.
 
 A partial rollback means something remains. Check the completion message and the job log. A snapshot cannot recreate deleted files, recover a removed app's data or re-encrypt a drive. Reinstalling an app can require a network connection and another sign-in.

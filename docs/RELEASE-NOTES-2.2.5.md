@@ -7,5 +7,5 @@ Time Machine keeps the original values when you apply a tweak more than once. Ro
 
 - WinUtil imports now recognize `WPFTweaksDisableLockscreen`. Both the app and the CLI list unknown tweaks and apps they skipped.
 - The services tweak leaves MapsBroker disabled if it was already off.
-- OpenCode uses the WinGet ID `Anomaly.OpenCode`. The catalog links to the new BlurAutoClicker site and includes Nilesoft Shell and SyncTrayzor in the open-source filter.
+- OpenCode uses the WinGet ID `Anomaly.OpenCode`. The catalog links to the new BlurAutoClicker site. Nilesoft Shell and SyncTrayzor now show the FOSS badge.
 - The system repair description shows the order in which the checks run. CHKDSK runs first, followed by DISM and SFC.
