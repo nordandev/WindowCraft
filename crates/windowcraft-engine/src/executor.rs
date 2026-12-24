@@ -258,6 +258,12 @@ impl Engine {
         if matches!(action, TweakAction::Set(false)) { rule.original } else { rule.startup }
     }
 
+    /// A catalog rule for manual startup must not re-enable a service the user
+    /// disabled. Custom rules name the mode the user asked for.
+    fn keeps_disabled(tweak_id: &str, rule: &ServiceRule, live: StartupType) -> bool {
+        tweak_id != "custom-services" && rule.startup == StartupType::Manual && live == StartupType::Disabled
+    }
+
     fn remaining_appx(&self, tweak: &Tweak) -> Result<Option<String>> {
         let patterns: Vec<_> = tweak.apply.iter().filter_map(|op| match op {
             NativeOp::RemoveAppx { pattern } => Some(pattern.as_str()),
@@ -296,7 +302,7 @@ impl Engine {
         for rule in &tweak.services {
             if let Some(info) = self.services.query(&rule.name)? {
                 total += 1;
-                matched += usize::from(info.startup == rule.startup);
+                matched += usize::from(info.startup == rule.startup || Self::keeps_disabled(&tweak.id, rule, info.startup));
             } else if !rule.optional {
                 return Ok(Detection::Unavailable);
             }
@@ -381,7 +387,10 @@ impl Engine {
         }
         for rule in &tweak.services {
             let live = self.services.query(&rule.name)?.map(|info| info.startup);
-            let desired = Self::service_target(rule, action);
+            let desired = match live {
+                Some(live) if !matches!(action, TweakAction::Set(false)) && Self::keeps_disabled(&tweak.id, rule, live) => live,
+                _ => Self::service_target(rule, action),
+            };
             rows.push(InspectRow {
                 target: format!("Service {}", rule.name),
                 kind: "StartupType".to_owned(),
@@ -396,24 +405,47 @@ impl Engine {
         Ok(rows)
     }
 
-    /// True pre-tweak values, from the first apply in an unbroken chain.
+    /// Follow the saved applications, skipping repairs and sessions already
+    /// rolled back. Older databases only identify the first and last apply.
+    fn applications(&self, state: &AppliedState) -> Result<Vec<u64>> {
+        let first = state.undo_session();
+        let mut session = state.session;
+        let mut sessions = vec![session];
+        while session > first {
+            session = self.store.previous_applied(session, &state.tweak_id)?
+                .filter(|prior| (first..session).contains(&prior.session))
+                .map_or(first, |prior| prior.session);
+            sessions.push(session);
+        }
+        sessions.reverse();
+        Ok(sessions)
+    }
+
+    /// A newer catalog can introduce a target long after the first apply.
+    fn applied_records(&self, state: &AppliedState, from: u64) -> Result<Vec<ChangeRecord>> {
+        let sessions = self.applications(state)?;
+        let Some(start) = sessions.iter().position(|&id| id == from) else { return Ok(Vec::new()) };
+        let mut records = Vec::new();
+        for &session in &sessions[start..] {
+            records.extend(self.store.changes(session)?.into_iter().filter(|r| r.owner == state.tweak_id));
+        }
+        Ok(records)
+    }
+
+    /// The inspector uses the first outstanding write to each target.
     fn undo_values(&self, tweak_id: &str) -> Result<Option<Vec<(String, String)>>> {
         let Some(state) = self.store.applied_state(tweak_id)? else {
             return Ok(None);
         };
-        let records = self.store.changes(state.undo_session())?;
+        let records = self.applied_records(&state, state.undo_session())?;
         let mut values = Vec::new();
-        for record in records.iter().filter(|record| record.owner == tweak_id && !record.rolled_back) {
-            if let Change::Service { name, before, .. } = &record.change {
-                values.push((format!("Service {name}"), startup_text(*before)));
-            }
-            if let Change::Registry { path, name, before, key, .. } = &record.change {
-                let target = match key {
-                    Some(key) => format!("{path}\\{name} [{key}]"),
-                    None => format!("{path}\\{name}"),
-                };
-                values.push((target, value_text(before.as_ref())));
-            }
+        for record in records.iter().filter(|record| !record.rolled_back) {
+            let value = match &record.change {
+                Change::Service { before, .. } => startup_text(*before),
+                Change::Registry { before, .. } => value_text(before.as_ref()),
+                _ => continue,
+            };
+            values.push((record.change.target(), value));
         }
         Ok(Some(values))
     }
@@ -445,7 +477,10 @@ impl Engine {
         }
         let mut service_targets = Vec::new();
         for rule in &tweak.services {
-            if self.services.query(&rule.name)?.is_some() {
+            if let Some(info) = self.services.query(&rule.name)? {
+                if !matches!(action, TweakAction::Set(false)) && Self::keeps_disabled(&tweak.id, rule, info.startup) {
+                    continue;
+                }
                 service_targets.push((rule.name.clone(), Self::service_target(rule, action)));
             } else if !rule.optional {
                 return Err(EngineError::NotFound(format!("service {}", rule.name)));
@@ -674,9 +709,14 @@ impl Engine {
 
     /// Restores recorded values in reverse order.
     pub(crate) fn revert_records(&self, session: u64, records: &[ChangeRecord]) -> Result<()> {
+        self.revert_batch(session, records, &mut std::collections::BTreeMap::new())
+    }
+
+    fn revert_batch(
+        &self, session: u64, records: &[ChangeRecord], owners: &mut std::collections::BTreeMap<String, bool>,
+    ) -> Result<()> {
         let mut first_error = None;
         let mut reverted = Vec::with_capacity(records.len());
-        let mut owners = std::collections::BTreeMap::new();
         for record in records.iter().filter(|record| matches!(record.change, Change::Native { .. })) {
             if let Some(step) = self.store.step(session, record.index)?
                 && step.state == crate::snapshot::StepState::Undoing
@@ -720,7 +760,7 @@ impl Engine {
                     })
                 }
                 Change::Service { name, before: Some(before), .. } => self.set_service(name, *before),
-                Change::Native { .. } => match self.undo_native(record, &mut owners) {
+                Change::Native { .. } => match self.undo_native(record, owners) {
                     Ok(true) => {
                         self.store.mark_rolled_back(session, &[record.index])?;
                         continue;
@@ -763,30 +803,77 @@ impl Engine {
         Ok(())
     }
 
-    /// Reverts a whole session, newest change first.
-    pub fn rollback_session(&self, session: u64) -> Result<()> {
-        let records = self.store.changes(session)?;
-        let partial = !self.irreversible_in_session(session)?.is_empty();
-        self.revert_records(session, &records)?;
-        let mut owners: Vec<&str> = Vec::new();
-        for record in records.iter().filter(|record| !record.rolled_back) {
-            if !owners.contains(&record.owner.as_str()) {
-                owners.push(record.owner.as_str());
+    /// Undo later writes first so their snapshots cannot bring the setting
+    /// back. Keep the original session id for key ownership and the journal.
+    /// Notify the shell only after all the values have been restored.
+    fn revert_applications(&self, mut records: Vec<ChangeRecord>) -> Result<()> {
+        records.sort_by_key(|r| (r.session, r.index));
+        let mut sessions: Vec<_> = records.iter().filter(|r| !r.rolled_back).map(|r| r.session).collect();
+        sessions.dedup();
+        let (native, values): (Vec<_>, Vec<_>) = records.into_iter()
+            .partition(|r| matches!(r.change, Change::Native { .. }));
+        let mut owners = std::collections::BTreeMap::new();
+        for group in [values, native] {
+            for batch in group.chunk_by(|a, b| a.session == b.session).rev() {
+                self.revert_batch(batch[0].session, batch, &mut owners)?;
             }
         }
-        for owner in owners {
-            if let Some(mut state) = self.store.applied_state(owner)? {
-                if state.undo_session() == session {
-                    self.store.clear_applied(owner)?;
-                } else if state.session == session {
-                    if let Some(previous) = self.store.previous_applied(session, owner)? {
-                        self.store.set_applied(&previous)?;
-                    } else {
-                        // Sessions saved before 2.2.3 have no previous target map.
-                        state.session = state.undo_session();
-                        self.store.set_applied(&state)?;
+        // A later session can still contain unrelated changes.
+        for id in sessions {
+            if self.store.changes(id)?.iter().all(|r| r.rolled_back)
+                && self.store.session(id)?.is_some_and(|s| s.state == SessionState::Committed)
+                && self.irreversible_in_session(id)?.is_empty()
+            {
+                self.store.finish_session(id, SessionState::RolledBack)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn forget_target(state: &mut AppliedState, change: &Change) {
+        match change {
+            Change::Registry { path, name, .. } => state.registry.retain(|(p, n, _)| p != path || n != name),
+            Change::Service { name, .. } => state.services.retain(|(n, _)| n != name),
+            _ => {}
+        }
+    }
+
+    /// Reverts the selected session and reapplications of its tweaks only.
+    pub fn rollback_session(&self, session: u64) -> Result<()> {
+        let mut records = self.store.changes(session)?;
+        let partial = !self.irreversible_in_session(session)?.is_empty();
+        let mut affected = Vec::new();
+        for state in self.store.applied()? {
+            if session < state.undo_session() || session > state.session
+                || !records.iter().any(|r| r.session == session && r.owner == state.tweak_id)
+            {
+                continue;
+            }
+            if session != state.session {
+                let chain = self.applied_records(&state, session)?;
+                if chain.is_empty() {
+                    continue;
+                }
+                records.extend(chain.into_iter().filter(|r| r.session != session));
+            }
+            affected.push(state);
+        }
+        self.revert_applications(records)?;
+        for mut state in affected {
+            if state.undo_session() == session {
+                self.store.clear_applied(&state.tweak_id)?;
+            } else if let Some(mut previous) = self.store.previous_applied(session, &state.tweak_id)? {
+                // An older row may have been undone after this snapshot was saved.
+                for row in self.store.changes(previous.session)? {
+                    if row.owner == state.tweak_id && row.rolled_back {
+                        Self::forget_target(&mut previous, &row.change);
                     }
                 }
+                self.store.set_applied(&previous)?;
+            } else {
+                // Sessions saved before 2.2.3 have no previous target map.
+                state.session = state.undo_session();
+                self.store.set_applied(&state)?;
             }
         }
         let state = if partial { SessionState::PartlyRolledBack } else { SessionState::RolledBack };
@@ -838,27 +925,27 @@ impl Engine {
 
     /// Reverts a single key or service from a session.
     pub fn rollback_change(&self, session: u64, index: u32) -> Result<()> {
-        let records = self.store.changes(session)?;
-        let record: Vec<ChangeRecord> = records.into_iter().filter(|record| record.index == index).collect();
-        if record.is_empty() {
-            return Err(EngineError::NotFound(format!("change {index} in session {session}")));
-        }
-        let entry = &record[0];
+        let entry = self.store.changes(session)?.into_iter().find(|r| r.index == index)
+            .ok_or_else(|| EngineError::NotFound(format!("change {index} in session {session}")))?;
         if entry.rolled_back {
             return Ok(());
         }
         if matches!(entry.change, Change::Native { .. }) {
             return Err(EngineError::Unsupported("Native operations require session rollback".into()));
         }
-        self.revert_records(session, &record)?;
-        if let Some(mut state) = self.store.applied_state(&entry.owner)?
-            && (state.session == session || state.undo_session() == session)
-        {
-            match &entry.change {
-                Change::Registry { path, name, .. } => state.registry.retain(|(p, n, _)| p != path || n != name),
-                Change::Service { name, .. } => state.services.retain(|(n, _)| n != name),
-                _ => {}
-            }
+        let state = self.store.applied_state(&entry.owner)?;
+        let mut chain = match &state {
+            Some(state) => self.applied_records(state, session)?,
+            None => Vec::new(),
+        };
+        let tracked = !chain.is_empty();
+        let target = entry.change.target();
+        chain.retain(|r| r.session > session && !matches!(r.change, Change::Native { .. })
+            && r.change.target().eq_ignore_ascii_case(&target));
+        chain.push(entry.clone());
+        self.revert_applications(chain)?;
+        if let Some(mut state) = state && tracked {
+            Self::forget_target(&mut state, &entry.change);
             if state.registry.is_empty() && state.services.is_empty() {
                 self.store.clear_applied(&entry.owner)?;
             } else {
@@ -873,8 +960,7 @@ impl Engine {
             return Ok(false);
         }
         let Some(state) = self.store.applied_state(&tweak.id)? else { return Ok(false) };
-        let records = self.store.changes(state.undo_session())?;
-        Ok(records.iter().any(|r| r.owner == tweak.id && !r.rolled_back))
+        Ok(self.applied_records(&state, state.undo_session())?.iter().any(|r| !r.rolled_back))
     }
 
     /// Restores only values for which a snapshot exists.
@@ -882,41 +968,15 @@ impl Engine {
         if tweak.irreversible {
             return Err(EngineError::Unsupported(format!("{} cannot be undone automatically", tweak.name)));
         }
-        if self.can_undo(tweak)? && let Some(state) = self.store.applied_state(&tweak.id)? {
-            let session = state.undo_session();
-            let records: Vec<ChangeRecord> =
-                self.store.changes(session)?.into_iter().filter(|record| record.owner == tweak.id).collect();
-            self.revert_later_targets(tweak, &state, &records)?;
-            self.revert_records(session, &records)?;
-            return self.store.clear_applied(&tweak.id);
+        if let Some(state) = self.store.applied_state(&tweak.id)? {
+            let records = self.applied_records(&state, state.undo_session())?;
+            if records.iter().any(|r| !r.rolled_back) {
+                self.revert_applications(records)?;
+                return self.store.clear_applied(&tweak.id);
+            }
         }
 
         Err(EngineError::Unsupported(format!("No snapshot for {}", tweak.name)))
-    }
-
-    /// Reverts values a newer catalog added to a tweak that was already
-    /// applied. Their originals are in the first session that wrote them.
-    fn revert_later_targets(&self, tweak: &Tweak, state: &AppliedState, baseline: &[ChangeRecord]) -> Result<()> {
-        let mut seen: Vec<String> = baseline.iter().map(|record| record.change.target()).collect();
-        let mut later: Vec<u64> = self.store.sessions()?.into_iter().map(|session| session.id)
-            .filter(|id| *id > state.undo_session() && *id <= state.session)
-            .collect();
-        later.sort_unstable();
-        for session in later {
-            let mut added = Vec::new();
-            for record in self.store.changes(session)? {
-                let target = record.change.target();
-                if record.owner == tweak.id && !record.rolled_back
-                    && matches!(record.change, Change::Registry { .. } | Change::Service { .. })
-                    && !seen.contains(&target)
-                {
-                    seen.push(target);
-                    added.push(record);
-                }
-            }
-            self.revert_records(session, &added)?;
-        }
-        Ok(())
     }
 
     fn lookup_tweak(&self, id: &str) -> Option<Tweak> {
@@ -970,6 +1030,9 @@ impl Engine {
             }
             if let Some(info) = self.services.query(name)?
                 && info.startup != *expected
+                && !tweak.as_ref().is_some_and(|t| t.kind != TweakKind::Toggle && t.services.iter().any(|rule| {
+                    rule.name.eq_ignore_ascii_case(name) && Self::keeps_disabled(&state.tweak_id, rule, info.startup)
+                }))
             {
                 changes.push(Change::Service { name: name.clone(), before: Some(info.startup), after: *expected });
             }

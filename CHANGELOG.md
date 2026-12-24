@@ -1,6 +1,14 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 2.2.5 - 2026-12-24
+
+If you applied the classic right-click menu in an earlier version, apply it again to set both registry values. Time Machine can restore both original values even if you roll back the older session first. Other tweaks in the newer session stay in place.
+
+WinUtil imports list the settings and apps they skipped. WindowCraft recognizes the lock screen setting and leaves MapsBroker disabled if it was already off.
+
+The app catalog uses the current WinGet ID for OpenCode and the new BlurAutoClicker link. The open-source filter includes Nilesoft Shell and SyncTrayzor.
+
 ## 2.2.4 - 2026-12-23
 
 Press Esc once to clear a search, even while typing. The inspector stays open until you press Esc again. Changing the search shows the first result, and clearing it takes you to the top of the page.

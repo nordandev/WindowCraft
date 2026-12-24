@@ -130,9 +130,9 @@ Undo: Not reversible by WindowCraft. Disable automatic sign-in inside `Autologon
 
 ### Reset Windows Update
 
-Clears stuck Windows Update queues and caches, re-registers 15 update DLLs, resets Winsock, and starts a fresh update scan. Run this when Windows Update is stuck or fails to download updates. The dropdown next to Run chooses Standard or Aggressive. Standard renames `SoftwareDistribution\Download`, and Aggressive also renames `SoftwareDistribution\DataStore` and `System32\catroot2`.
+Clears stuck Windows Update queues and caches, re-registers 10 update DLLs, resets Winsock, and starts a fresh update scan. Run this when Windows Update is stuck or fails to download updates. The dropdown next to Run chooses Standard or Aggressive. Standard renames `SoftwareDistribution\Download`, and Aggressive also renames `SoftwareDistribution\DataStore` and `System32\catroot2`.
 
-Changes: Stops services `BITS`, `wuauserv`, `appidsvc`, and `cryptsvc`, then restarts them when done. Deletes `%ProgramData%\Microsoft\Network\Downloader\qmgr*.dat`. Renames `%SystemRoot%\SoftwareDistribution\Download` to `Download.wcbak`. In Aggressive mode, also renames `%SystemRoot%\SoftwareDistribution\DataStore` to `DataStore.wcbak` and `%SystemRoot%\System32\catroot2` to `catroot2.wcbak`. Removes `AccountDomainSid`, `PingID`, `SusClientId`, and `SusClientIDValidation` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate`. Re-registers 15 Windows Update DLLs in-process. Runs `netsh winsock reset` and `usoclient StartScan`.
+Changes: Stops services `BITS`, `wuauserv`, `appidsvc`, and `cryptsvc`, then restarts them when done. Deletes `%ProgramData%\Microsoft\Network\Downloader\qmgr*.dat`. Renames `%SystemRoot%\SoftwareDistribution\Download` to `Download.wcbak`. In Aggressive mode, also renames `%SystemRoot%\SoftwareDistribution\DataStore` to `DataStore.wcbak` and `%SystemRoot%\System32\catroot2` to `catroot2.wcbak`. Removes `AccountDomainSid`, `PingID`, `SusClientId`, and `SusClientIDValidation` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate`. Re-registers 10 Windows Update DLLs in-process. Runs `netsh winsock reset` and `usoclient StartScan`.
 
 Undo: Not reversible automatically.
 

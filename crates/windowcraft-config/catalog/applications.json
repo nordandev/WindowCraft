@@ -183,7 +183,7 @@
     "name": "BlurAutoClicker",
     "category": "Utilities",
     "description": "Open-source mouse auto-clicker for Windows with configurable click intervals and hotkeys.",
-    "link": "https://blur009.vercel.app/projects/blur-autoclicker/",
+    "link": "https://autoclicker.blur009.com/",
     "foss": true,
     "winget": "Blur009.BlurAutoClicker"
   },
@@ -1684,7 +1684,7 @@
     "category": "Utilities",
     "description": "Context menu manager that replaces or extends the Windows File Explorer right-click menu via configuration scripts.",
     "link": "https://nilesoft.org/",
-    "foss": false,
+    "foss": true,
     "winget": "Nilesoft.Shell",
     "choco": "nilesoft-shell"
   },
@@ -1822,7 +1822,7 @@
     "category": "Self-hosted",
     "description": "Windows system tray wrapper for Syncthing with a built-in web view, file watcher and conflict resolver.",
     "link": "https://github.com/GermanCoding/SyncTrayzor",
-    "foss": false,
+    "foss": true,
     "winget": "GermanCoding.SyncTrayzor",
     "choco": "synctrayzor"
   },

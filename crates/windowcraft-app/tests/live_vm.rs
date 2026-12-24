@@ -89,6 +89,41 @@ fn run(engine: &Engine, label: &str, items: &[(&Tweak, TweakAction)]) -> u64 {
     report.session
 }
 
+#[test]
+#[ignore = "changes the live system; Hyper-V guest only"]
+fn t20_classic_menu_upgrade_preserves_both_originals() {
+    live();
+    let engine = engine();
+    let menu = tweak(&engine, "right-click-menu");
+    let mut old = menu.clone();
+    old.registry.truncate(1);
+    let before = registry_snapshot(menu);
+    assert_eq!(before.len(), 2);
+    assert!(engine.store.applied_state(&menu.id).unwrap().is_none(), "requires a fresh menu history");
+    for mode in ["oldest first", "newest first", "inspector"] {
+        let a = run(&engine, "Legacy menu", &[(&old, TweakAction::Apply)]);
+        let legacy = registry_snapshot(menu);
+        assert_eq!(legacy, ["String=", before[1].as_str()]);
+        let b = run(&engine, "Updated menu", &[(menu, TweakAction::Apply)]);
+        assert_eq!(registry_snapshot(menu), ["String=", "String="]);
+        match mode {
+            "oldest first" => engine.rollback_session(a).unwrap(),
+            "newest first" => {
+                engine.rollback_session(b).unwrap();
+                assert_eq!(registry_snapshot(menu), legacy);
+                engine.rollback_session(a).unwrap();
+            }
+            _ => engine.undo_tweak(menu).unwrap(),
+        }
+        assert_eq!(registry_snapshot(menu), before, "{mode}");
+        assert!(!engine.can_undo(menu).unwrap());
+        engine.rollback_session(b).unwrap();
+        assert_eq!(registry_snapshot(menu), before, "repeated rollback after {mode}");
+        println!("  {mode}: {before:?} -> {legacy:?} -> both set -> {before:?}");
+    }
+    finished();
+}
+
 /// Runs a pipeline step the way the app does, on a job thread with a context.
 fn job(name: &str, body: impl FnOnce(&JobContext) -> windowcraft_engine::Result<String> + Send + 'static) -> String {
     let mut handle = jobs::spawn(name, body);
@@ -192,7 +227,7 @@ fn t03_services_apply_and_roll_back() {
     let session = run(&engine, "VM services", &[(tweak(&engine, "services"), TweakAction::Apply)]);
     let after: Vec<Option<u32>> = names.iter().map(|name| service_start(name)).collect();
     println!("after:  {after:?}");
-    assert_eq!(after[0], before[0].map(|_| 3), "MapsBroker starts manually when installed");
+    assert_eq!(after[0], before[0].map(|start| if start == 4 { 4 } else { 3 }), "MapsBroker starts manually unless it was disabled");
     for i in 1..4 {
         assert_eq!(after[i], before[i].map(|_| 4), "{} must be disabled if installed", names[i]);
     }
@@ -796,7 +831,7 @@ fn t14_every_reversible_tweak_rolls_back_cleanly() {
                 break;
             }
             check_applied(&engine, tweak, &action, &label, &before, &mut problems);
-            for (rule, actual) in tweak.services.iter().zip(read_services()) {
+            for ((rule, actual), prior) in tweak.services.iter().zip(read_services()).zip(&services) {
                 let desired = if matches!(action, TweakAction::Set(false)) { rule.original } else { rule.startup };
                 let value = match desired {
                     windowcraft_config::StartupType::Disabled => 4,
@@ -805,6 +840,8 @@ fn t14_every_reversible_tweak_rolls_back_cleanly() {
                     windowcraft_config::StartupType::System => 1,
                     windowcraft_config::StartupType::Boot => 0,
                 };
+                let kept = value == 3 && *prior == Some(4) && !matches!(action, TweakAction::Set(false));
+                let value = if kept { 4 } else { value };
                 if actual != Some(value) && !(actual.is_none() && rule.optional) {
                     problems.push(format!("{label}: {} expected startup {value}, got {actual:?}", rule.name));
                 }

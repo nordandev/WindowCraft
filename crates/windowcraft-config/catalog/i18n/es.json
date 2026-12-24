@@ -123,7 +123,7 @@
    {"label": "A fondo", "description": "También cambia el nombre de DataStore y Catroot2."}
   ]},
   "network": {"name": "Restablecer la pila de red", "description": "Restablece con netsh el catálogo Winsock y la pila TCP/IP de IPv4 e IPv6."},
-  "dism": {"name": "Ejecutar el análisis de reparación DISM y SFC", "description": "Revisa la unidad del sistema con chkdsk, repara archivos del sistema con sfc /scannow y restaura el almacén de componentes con DISM."},
+  "dism": {"name": "Ejecutar el análisis de reparación DISM y SFC", "description": "Revisa la unidad del sistema con chkdsk, restaura el almacén de componentes con DISM y después repara archivos del sistema con sfc /scannow."},
   "winget": {"name": "Reparar WinGet", "description": "Vuelve a registrar el paquete Microsoft.DesktopAppInstaller para el usuario actual, lo que recupera el comando winget."},
   "panel-computer": {"name": "Administración de equipos", "description": "Abre la consola Administración de equipos (compmgmt.msc)."},
   "panel-control": {"name": "Panel de control", "description": "Abre el Panel de control clásico de Windows."},

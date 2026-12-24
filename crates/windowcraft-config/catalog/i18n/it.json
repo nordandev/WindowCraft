@@ -123,7 +123,7 @@
    {"label": "Approfondito", "description": "Rinomina anche DataStore e Catroot2."}
   ]},
   "network": {"name": "Reimposta lo stack di rete", "description": "Reimposta con netsh il catalogo Winsock e lo stack TCP/IP per IPv4 e IPv6."},
-  "dism": {"name": "Esegui la scansione di riparazione DISM e SFC", "description": "Controlla l'unità di sistema con chkdsk, ripara i file di sistema con sfc /scannow e ripristina l'archivio componenti con DISM."},
+  "dism": {"name": "Esegui la scansione di riparazione DISM e SFC", "description": "Controlla l'unità di sistema con chkdsk, ripristina l'archivio componenti con DISM e poi ripara i file di sistema con sfc /scannow."},
   "winget": {"name": "Ripara WinGet", "description": "Registra di nuovo il pacchetto Microsoft.DesktopAppInstaller per l'utente corrente, così il comando winget torna a funzionare."},
   "panel-computer": {"name": "Gestione computer", "description": "Apre la console Gestione computer (compmgmt.msc)."},
   "panel-control": {"name": "Pannello di controllo", "description": "Apre il Pannello di controllo classico di Windows."},

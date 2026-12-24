@@ -204,7 +204,7 @@
   {
     "id": "dism",
     "name": "Run the DISM and SFC repair scan",
-    "description": "Checks the system drive with chkdsk, repairs system files with sfc /scannow, and restores the component store with DISM.",
+    "description": "Checks the system drive with chkdsk, restores the component store with DISM, and then repairs system files with sfc /scannow.",
     "kind": "fix",
     "apply": [
       {

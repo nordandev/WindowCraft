@@ -123,7 +123,7 @@
    {"label": "Глибоко", "description": "Також перейменовує DataStore і Catroot2."}
   ]},
   "network": {"name": "Скинути мережевий стек", "description": "Через netsh скидає каталог Winsock і стек TCP/IP для IPv4 і IPv6."},
-  "dism": {"name": "Запустити перевірку й відновлення DISM і SFC", "description": "Перевіряє системний диск через chkdsk, відновлює системні файли через sfc /scannow і відновлює сховище компонентів через DISM."},
+  "dism": {"name": "Запустити перевірку й відновлення DISM і SFC", "description": "Перевіряє системний диск через chkdsk, відновлює сховище компонентів через DISM, а потім відновлює системні файли через sfc /scannow."},
   "winget": {"name": "Відновити WinGet", "description": "Повторно реєструє пакет Microsoft.DesktopAppInstaller для поточного користувача, що повертає команду winget."},
   "panel-computer": {"name": "Керування комп'ютером", "description": "Відкриває консоль «Керування комп'ютером» (compmgmt.msc)."},
   "panel-control": {"name": "Панель керування", "description": "Відкриває класичну панель керування Windows."},

@@ -2935,6 +2935,25 @@ mod tests {
     }
 
     #[test]
+    fn winutil_warnings_survive_startup_and_file_import_in_every_language() {
+        let text = r#"{"WPFTweaks":["WPFTweaksActivity","UnknownTweak"],"Install":[{"winget":"Unknown.Package"}]}"#;
+        let catalog = Catalog::load().unwrap();
+        let resolved = windowcraft_config::import_any(text, &catalog).unwrap();
+        for &language in Language::ALL {
+            let start = StartView { page: Page::Tweaks, language, profile: Some(resolved.clone()), ..StartView::default() };
+            let mut rig = rig_with("ui-winutil", start);
+            let warning = format_1(t(language, Msg::NoticeRetired), "UnknownTweak, Unknown.Package");
+            assert_eq!(rig.app.notice.as_deref(), Some(warning.as_str()));
+            let file = rig._dir.path().join("winutil.json");
+            std::fs::write(&file, text).unwrap();
+            send(&mut rig.app, Message::Tweaks(TweaksMessage::ProfilePicked(Some(file))));
+            assert!(rig.app.notice.as_ref().unwrap().ends_with(&warning));
+            assert!(rig.app.selected_tweaks.contains("activity"));
+            assert!(rig.app.job.is_none());
+        }
+    }
+
+    #[test]
     fn an_imported_profile_comes_back_whole_on_export() {
         let mut rig = rig("uiprofile");
         let text = r#"{

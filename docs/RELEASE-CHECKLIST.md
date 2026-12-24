@@ -1,6 +1,18 @@
 <!-- Made by Nordan -->
 # Release checklist
 
+## WindowCraft 2.2.5
+
+On Windows 11 Pro 26H2 x64, build 26300.10251, WCTest ran the release profile tests. The standard run passed 754 tests and ignored 48. Two separate rendering tests produced 30 light and dark previews. Clippy passed with warnings treated as errors. The Windows ARM64 cross-check passed. See the [release notes](RELEASE-NOTES-2.2.5.md).
+
+WCTest used the released 2.2.4 x64 portable build to create a snapshot for the classic menu. The 2.2.5 build then applied the menu and lock screen settings from a WinUtil profile. The app and CLI listed both unknown items. The CLI rejected malformed profiles without changing either setting.
+
+Time Machine restored the original menu in both rollback orders. Rolling back the older session first left the lock screen change active until the second rollback. File Explorer showed the default menu again and the CLI reported no drift. The inspector, single-row undo, drift repair and service checks also passed. MapsBroker stayed disabled when it started that way.
+
+Before the version bump, the live rollback test covered 80 variants of 51 reversible tweaks and excluded 28 tweaks. WCTest also checked the OpenCode ID with WinGet, the BlurAutoClicker link, the open-source filter flags and the repair description in all eight languages.
+
+GitHub Actions checks the portable app and tests MSI and Setup upgrades from 2.2.4 on x64 and ARM64. Check both jobs on the release tag before using the packages.
+
 ## WindowCraft 2.2.4
 
 On Windows x64, 746 tests passed and 47 were ignored in the release profile. The two separate rendering tests produced 30 light and dark previews. Clippy passed with warnings treated as errors. The Windows ARM64 cross-check passed. See the [release notes](RELEASE-NOTES-2.2.4.md).

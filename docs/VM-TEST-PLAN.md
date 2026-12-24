@@ -92,6 +92,12 @@ WindowCraft resolves its data directory via `LOCALAPPDATA` (`%LOCALAPPDATA%\Wind
 - [ ] Re-run the `reg query` commands above.
 - [ ] **Expected result:** All registry values written during the session are restored to their exact pre-session values (or deleted if `before` was `Absent`), and the session badge in Time Machine changes to **`Rolled back`**. If a session includes operations that could not be reversed, Time Machine lists those items and marks the session **`Partly rolled back`**.
 
+### Verify the classic menu after an upgrade
+
+- [ ] Run `t20_classic_menu_upgrade_preserves_both_originals` in a fresh guest. It applies the old one-entry tweak, then the current two-entry version. Check both rollback orders and the inspector. Repeating the rollback must leave both original values intact.
+- [ ] Apply the current tweak and another setting together. Roll back the earlier menu session. Verify the other setting stays applied and its session still has a Roll Back button.
+- [ ] After Explorer restarts, right-click a file and compare the menu with the one shown before applying the tweak. Repeat after rollback.
+
 ---
 
 ## 2. Drift Detection
@@ -144,7 +150,7 @@ WindowCraft resolves its data directory via `LOCALAPPDATA` (`%LOCALAPPDATA%\Wind
       Select-Object Name, StartMode, DelayedAutoStart, Started
   ```
 
-- [ ] For installed services, expect manual startup for `MapsBroker` and disabled startup for `CscService`, `RemoteRegistry` and `RetailDemo`. The other three services keep their original startup settings.
+- [ ] For installed services, expect manual startup for `MapsBroker` (disabled if it was disabled before) and disabled startup for `CscService`, `RemoteRegistry` and `RetailDemo`. The other three services keep their original startup settings.
 - [ ] Separately toggle an unprotected third-party service in Inspector. Undo and compare its original startup type and delayed start flag. Check the publisher filter with an unsigned test service in a test folder.
 
 ### Verify protected-services guard

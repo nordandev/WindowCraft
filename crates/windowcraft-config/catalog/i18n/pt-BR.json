@@ -123,7 +123,7 @@
    {"label": "Completa", "description": "Renomeia também DataStore e Catroot2."}
   ]},
   "network": {"name": "Redefinir a pilha de rede", "description": "Redefine pelo netsh o catálogo Winsock e a pilha TCP/IP de IPv4 e IPv6."},
-  "dism": {"name": "Executar a verificação de reparo DISM e SFC", "description": "Verifica a unidade do sistema com chkdsk, repara arquivos do sistema com sfc /scannow e restaura o repositório de componentes com DISM."},
+  "dism": {"name": "Executar a verificação de reparo DISM e SFC", "description": "Verifica a unidade do sistema com chkdsk, restaura o repositório de componentes com DISM e depois repara arquivos do sistema com sfc /scannow."},
   "winget": {"name": "Reparar o WinGet", "description": "Registra de novo o pacote Microsoft.DesktopAppInstaller para o usuário atual, o que traz de volta o comando winget."},
   "panel-computer": {"name": "Gerenciamento do Computador", "description": "Abre o console Gerenciamento do Computador (compmgmt.msc)."},
   "panel-control": {"name": "Painel de Controle", "description": "Abre o Painel de Controle clássico do Windows."},

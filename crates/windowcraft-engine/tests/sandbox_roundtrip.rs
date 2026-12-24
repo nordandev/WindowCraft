@@ -311,6 +311,42 @@ fn single_key_rollback_leaves_the_rest_applied() {
 }
 
 #[test]
+fn an_older_row_undo_survives_rolling_back_the_reapplication() {
+    let rig = rig("reapply-row");
+    let activity = tweak(&rig, "activity");
+    let run = || rig.engine.run("Activity", &[(activity, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap().session;
+    let a = run();
+    let b = run();
+    let row = rig.engine.store.changes(a).unwrap()[0].index;
+    rig.engine.rollback_change(a, row).unwrap();
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "PublishUserActivities"), None);
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "UploadUserActivities"), Some(RegValue::DWord(0)));
+    rig.engine.rollback_session(b).unwrap();
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "PublishUserActivities"), None);
+    assert_eq!(rig.engine.repair_drift().unwrap(), 0);
+    rig.engine.rollback_session(a).unwrap();
+    assert!(rig.engine.store.applied().unwrap().is_empty());
+}
+
+#[test]
+fn rolling_back_a_middle_application_keeps_the_earlier_snapshot() {
+    let rig = rig("reapply-middle");
+    let toggle = tweak(&rig, "show-ext");
+    let run = |on| rig.engine.run("Visibility", &[(toggle, TweakAction::Set(on))], &CancelToken::new(), |_, _| {}).unwrap().session;
+    let a = run(false);
+    let b = run(true);
+    let c = run(true);
+    rig.engine.rollback_session(b).unwrap();
+    assert_eq!(session_state(&rig, c), SessionState::RolledBack);
+    assert_eq!(rig.engine.store.applied_state(&toggle.id).unwrap().unwrap().session, a);
+    assert_eq!(rig.engine.detect(toggle).unwrap(), Detection::NotApplied);
+    rig.engine.rollback_session(c).unwrap();
+    assert!(rig.engine.detect_drift().unwrap().is_empty());
+    rig.engine.rollback_session(a).unwrap();
+    assert!(rig.engine.store.applied().unwrap().is_empty());
+}
+
+#[test]
 fn a_missing_value_takes_the_state_default_on_names() {
     let rig = rig("default-on");
     let path = RegPath::parse(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced").unwrap();
@@ -368,6 +404,76 @@ fn folder_discovery_rollback_brings_back_the_folder_type_it_replaced() {
 
     rig.engine.rollback_session(report.session).unwrap();
     assert_eq!(rig.sandbox.scope.read(&all_folders, "FolderType").unwrap(), Some(RegValue::String("Pictures".to_owned())));
+}
+
+#[test]
+fn menu_upgrade_rolls_back_in_either_order_without_replaying_old_values() {
+    for oldest_first in [true, false] {
+        let rig = rig(if oldest_first { "menu-old-first" } else { "menu-new-first" });
+        let menu = tweak(&rig, "right-click-menu");
+        let mut old = menu.clone();
+        old.registry.truncate(1);
+        let first = RegPath::parse(&menu.registry[0].path).unwrap();
+        let added = RegPath::parse(&menu.registry[1].path).unwrap();
+        let scope = &rig.sandbox.scope;
+        let original = RegValue::String("original.dll".into());
+        scope.write(&added, "", &original).unwrap();
+        let run = |items: &[(&Tweak, TweakAction)]| {
+            let report = rig.engine.run("Menu", items, &CancelToken::new(), |_, _| {}).unwrap();
+            assert!(report.failed.is_empty(), "{:?}", report.failed);
+            report.session
+        };
+        let a = run(&[(&old, TweakAction::Apply)]);
+        let b = run(&[(menu, TweakAction::Apply), (tweak(&rig, "activity"), TweakAction::Apply)]);
+        assert_eq!(rig.engine.detect(menu).unwrap(), Detection::Applied);
+
+        if oldest_first {
+            rig.engine.rollback_session(a).unwrap();
+            assert!(scope.open(&first).unwrap().is_none());
+            assert_eq!(scope.read(&added, "").unwrap(), Some(original.clone()));
+            assert_eq!(dword(&rig, SYSTEM_POLICY, "PublishUserActivities"), Some(RegValue::DWord(0)));
+            assert!(rig.engine.store.applied_state(&menu.id).unwrap().is_none());
+            assert_eq!(session_state(&rig, b), SessionState::Committed);
+            rig.engine.rollback_session(b).unwrap();
+        } else {
+            rig.engine.rollback_session(b).unwrap();
+            assert_eq!(scope.read(&first, "").unwrap(), Some(RegValue::String(String::new())));
+            assert_eq!(scope.read(&added, "").unwrap(), Some(original.clone()));
+            assert_eq!(rig.engine.store.applied_state(&menu.id).unwrap().unwrap().session, a);
+            rig.engine.rollback_session(a).unwrap();
+        }
+        assert!(scope.open(&first).unwrap().is_none());
+        assert_eq!(scope.read(&added, "").unwrap(), Some(original));
+        assert_eq!(dword(&rig, SYSTEM_POLICY, "PublishUserActivities"), None);
+        assert!(rig.engine.store.applied().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn inspector_undo_uses_the_first_snapshot_of_each_menu_value() {
+    let rig = rig("menu-inspector");
+    let menu = tweak(&rig, "right-click-menu");
+    let mut old = menu.clone();
+    old.registry.truncate(1);
+    let first = RegPath::parse(&menu.registry[0].path).unwrap();
+    let added = RegPath::parse(&menu.registry[1].path).unwrap();
+    let original = RegValue::String("existing.dll".into());
+    rig.sandbox.scope.write(&added, "", &original).unwrap();
+    for version in [&old, menu, menu] {
+        let result = rig.engine.run("Menu", &[(version, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
+        assert!(result.failed.is_empty());
+    }
+    let rows = rig.engine.inspect(menu, &TweakAction::Apply).unwrap();
+    assert_eq!(rows[1].undo, original.display());
+    rig.engine.undo_tweak(menu).unwrap();
+    assert_eq!(rig.native.ran.lock().unwrap().len(), 4, "three applications and only one shell restart on undo");
+    for session in rig.engine.store.sessions().unwrap() {
+        assert_eq!(session.state, SessionState::RolledBack);
+        rig.engine.rollback_session(session.id).unwrap();
+    }
+    assert!(rig.sandbox.scope.open(&first).unwrap().is_none());
+    assert_eq!(rig.sandbox.scope.read(&added, "").unwrap(), Some(original));
+    assert!(!rig.engine.can_undo(menu).unwrap());
 }
 
 #[test]
@@ -618,6 +724,47 @@ fn drift_on_a_service_is_detected_and_reported_after_update() {
     assert_eq!(rig.engine.repair_drift().unwrap(), 1);
     assert_eq!(rig.services.startup("lfsvc"), Some(StartupType::Disabled));
     assert!(Engine::drift_summary(&[]).is_none());
+}
+
+#[test]
+fn a_disabled_service_is_not_switched_back_to_manual() {
+    let rig = rig("keepdisabled");
+    let services = tweak(&rig, "services").clone();
+    rig.services.force("MapsBroker", StartupType::Disabled);
+
+    let rows = rig.engine.inspect(&services, &TweakAction::Apply).unwrap();
+    let row = rows.iter().find(|row| row.target == "Service MapsBroker").unwrap();
+    assert_eq!((row.desired.as_str(), row.matches), ("Disabled", true));
+
+    rig.engine.run("S", &[(&services, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
+    assert_eq!(rig.services.startup("MapsBroker"), Some(StartupType::Disabled));
+    assert_eq!(rig.services.startup("RemoteRegistry"), Some(StartupType::Disabled));
+    assert_eq!(rig.engine.detect(&services).unwrap(), Detection::Applied);
+    assert!(rig.engine.detect_drift().unwrap().is_empty());
+}
+
+#[test]
+fn a_service_disabled_after_apply_stays_disabled_during_drift_repair() {
+    let rig = rig("later-disabled");
+    let services = tweak(&rig, "services");
+    let apply = |tweak| rig.engine.run("Services", &[(tweak, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
+    let session = apply(services).session;
+    rig.services.force("MapsBroker", StartupType::Disabled);
+    rig.services.force("RemoteRegistry", StartupType::Automatic);
+    assert_eq!(rig.engine.repair_drift().unwrap(), 1);
+    assert_eq!(rig.services.startup("MapsBroker"), Some(StartupType::Disabled));
+    assert_eq!(rig.services.startup("RemoteRegistry"), Some(StartupType::Disabled));
+    rig.engine.rollback_session(session).unwrap();
+    assert_eq!(rig.services.startup("MapsBroker"), Some(StartupType::Automatic));
+
+    let mut custom = services.clone();
+    custom.id = "custom-services".to_owned();
+    custom.services.retain(|rule| rule.name == "MapsBroker");
+    rig.services.force("MapsBroker", StartupType::Disabled);
+    let session = apply(&custom).session;
+    assert_eq!(rig.services.startup("MapsBroker"), Some(StartupType::Manual));
+    rig.engine.rollback_session(session).unwrap();
+    assert_eq!(rig.services.startup("MapsBroker"), Some(StartupType::Disabled));
 }
 
 #[test]

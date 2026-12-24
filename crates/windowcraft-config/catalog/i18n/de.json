@@ -123,7 +123,7 @@
    {"label": "Gründlich", "description": "Benennt zusätzlich DataStore und Catroot2 um."}
   ]},
   "network": {"name": "Netzwerkstack zurücksetzen", "description": "Setzt über netsh den Winsock-Katalog und den TCP/IP-Stack für IPv4 und IPv6 zurück."},
-  "dism": {"name": "Reparaturprüfung mit DISM und SFC ausführen", "description": "Prüft das Systemlaufwerk mit chkdsk, repariert Systemdateien mit sfc /scannow und stellt den Komponentenspeicher mit DISM wieder her."},
+  "dism": {"name": "Reparaturprüfung mit DISM und SFC ausführen", "description": "Prüft das Systemlaufwerk mit chkdsk, stellt den Komponentenspeicher mit DISM wieder her und repariert danach Systemdateien mit sfc /scannow."},
   "winget": {"name": "WinGet reparieren", "description": "Registriert das Paket Microsoft.DesktopAppInstaller für den aktuellen Benutzer neu, damit der Befehl winget wieder funktioniert."},
   "panel-computer": {"name": "Computerverwaltung", "description": "Öffnet die Konsole Computerverwaltung (compmgmt.msc)."},
   "panel-control": {"name": "Systemsteuerung", "description": "Öffnet die klassische Windows-Systemsteuerung."},

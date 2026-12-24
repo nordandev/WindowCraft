@@ -123,7 +123,7 @@
    {"label": "Agresywnie", "description": "Zmienia też nazwy DataStore i Catroot2."}
   ]},
   "network": {"name": "Zresetuj stos sieciowy", "description": "Przez netsh resetuje katalog Winsock oraz stos TCP/IP dla IPv4 i IPv6."},
-  "dism": {"name": "Uruchom skanowanie naprawcze DISM i SFC", "description": "Sprawdza dysk systemowy przez chkdsk, naprawia pliki systemowe przez sfc /scannow i odtwarza magazyn składników przez DISM."},
+  "dism": {"name": "Uruchom skanowanie naprawcze DISM i SFC", "description": "Sprawdza dysk systemowy przez chkdsk, odtwarza magazyn składników przez DISM, a potem naprawia pliki systemowe przez sfc /scannow."},
   "winget": {"name": "Napraw WinGet", "description": "Ponownie rejestruje pakiet Microsoft.DesktopAppInstaller dla bieżącego użytkownika, co przywraca polecenie winget."},
   "panel-computer": {"name": "Zarządzanie komputerem", "description": "Otwiera konsolę Zarządzanie komputerem (compmgmt.msc)."},
   "panel-control": {"name": "Panel sterowania", "description": "Otwiera klasyczny Panel sterowania Windows."},

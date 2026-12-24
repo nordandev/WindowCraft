@@ -123,7 +123,7 @@
    {"label": "Approfondie", "description": "Renomme aussi DataStore et Catroot2."}
   ]},
   "network": {"name": "Réinitialiser la pile réseau", "description": "Réinitialise avec netsh le catalogue Winsock et la pile TCP/IP pour IPv4 et IPv6."},
-  "dism": {"name": "Lancer l'analyse de réparation DISM et SFC", "description": "Vérifie le lecteur système avec chkdsk, répare les fichiers système avec sfc /scannow et restaure le magasin de composants avec DISM."},
+  "dism": {"name": "Lancer l'analyse de réparation DISM et SFC", "description": "Vérifie le lecteur système avec chkdsk, restaure le magasin de composants avec DISM, puis répare les fichiers système avec sfc /scannow."},
   "winget": {"name": "Réparer WinGet", "description": "Réenregistre le paquet Microsoft.DesktopAppInstaller pour l'utilisateur actuel, ce qui rétablit la commande winget."},
   "panel-computer": {"name": "Gestion de l'ordinateur", "description": "Ouvre la console Gestion de l'ordinateur (compmgmt.msc)."},
   "panel-control": {"name": "Panneau de configuration", "description": "Ouvre le Panneau de configuration classique de Windows."},

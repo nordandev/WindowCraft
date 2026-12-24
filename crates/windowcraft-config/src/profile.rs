@@ -309,7 +309,13 @@ fn from_winutil(map: &serde_json::Map<String, Value>, catalog: &Catalog) -> Resu
         let found = catalog.apps.iter().find(|app| {
             (winget.is_some() && app.winget.as_deref() == winget) || (choco.is_some() && app.choco.as_deref() == choco)
         });
-        if let Some(app) = found.filter(|app| !profile.apps.contains(&app.id)) {
+        let Some(app) = found else {
+            // WinUtil writes "na" when a manager does not carry the package.
+            let name = [winget, choco].into_iter().flatten().find(|id| !id.is_empty() && *id != "na");
+            skipped.push(name.unwrap_or("Install").to_owned());
+            continue;
+        };
+        if !profile.apps.contains(&app.id) {
             profile.apps.push(app.id.clone());
         }
     }
@@ -463,6 +469,7 @@ mod tests {
             "WPFToggle": ["WPFNoSuchToggle"],
             "WPFFeature": ["WPFNoSuchFeature"],
             "WPFInstall": ["WPFInstallNoSuchApp"],
+            "Install": [{"winget": "NoSuch.Package", "choco": "na"}, {"winget": "na", "choco": "no-such-package"}],
             "WPFAppx": ["WPFAppxNoSuch"]
         }"#;
         let resolved = import_any(winutil, &catalog).unwrap();
@@ -470,7 +477,10 @@ mod tests {
         assert_eq!(resolved.profile.toggles.get("disable-lockscreen"), Some(&true));
         assert_eq!(
             resolved.skipped,
-            ["WPFTweaksRevertStartMenu", "WPFNoSuchToggle", "WPFNoSuchFeature", "WPFInstallNoSuchApp", "WPFAppxNoSuch"]
+            [
+                "WPFTweaksRevertStartMenu", "WPFNoSuchToggle", "WPFNoSuchFeature", "WPFInstallNoSuchApp",
+                "NoSuch.Package", "no-such-package", "WPFAppxNoSuch",
+            ]
         );
     }
 

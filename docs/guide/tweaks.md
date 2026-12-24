@@ -42,7 +42,7 @@ Setup and MSI install `windowcraft-cli.exe`. Open PowerShell as administrator in
 The portable download has one executable. Run it from the download folder in an elevated PowerShell window. This example applies the Standard preset on x64. On ARM64, use the ARM64 filename.
 
 ```powershell
-Start-Process -FilePath .\WindowCraft-2.2.4-x64-portable.exe -ArgumentList '--preset standard --run --confirm-item delete-temp-files' -Wait
+Start-Process -FilePath .\WindowCraft-2.2.5-x64-portable.exe -ArgumentList '--preset standard --run --confirm-item delete-temp-files' -Wait
 ```
 
 ### Older profiles
@@ -116,7 +116,7 @@ Denies location access and disables the Geolocation Service. Windows may stop se
 
 Sets MapsBroker to manual startup and disables CscService, RemoteRegistry and RetailDemo when present. Disabling CscService stops Offline Files from syncing network folders.
 
-WindowCraft skips optional services that are absent from this installation.
+WindowCraft skips optional services that are absent from this installation. If MapsBroker is already disabled, it stays disabled.
 
 | Service | Startup | If absent |
 | --- | --- | --- |

@@ -22,13 +22,15 @@ The repair has its own session. Roll back that session to restore the values fou
 
 Open a session and check its contents. Choose Roll Back and confirm to restore recorded changes in reverse order. A session can contain registry values, service startup types, scheduled task states, Windows components and other operations. WindowCraft disables a component only when the session enabled it. A feature that was already on stays on.
 
+If you applied a tweak again, rolling back the earlier session also undoes later applications of that tweak. Other tweaks in the later sessions stay in place. To keep the earlier settings, roll back only the latest session.
+
 Open or failed sessions can contain work completed before the interruption. WindowCraft records the start and completion of individual operations. It avoids repeating an undo step if the previous attempt may already have run it. An old session with incomplete information may need manual review.
 
 A partial rollback means something remains. Check the completion message and the job log. A snapshot cannot recreate deleted files, recover a removed app's data or re-encrypt a drive. Reinstalling an app can require a network connection and another sign-in.
 
 ### Undo one change
 
-Expand the session to compare stored values with the current system. Registry, service and scheduled task rows have individual undo buttons for changes that remain active. Undoing a single row takes that target out of drift checks for that change. Other rows stay tracked.
+Expand the session to compare stored values with the current system. Registry, service and scheduled task rows have individual undo buttons for changes that remain active. Undoing a row also undoes later writes to that value by the same tweak and takes it out of drift checks. Other rows stay tracked.
 
 Use the whole session to undo an operation like enabling a Windows component. The X-Ray Inspector can undo a tweak when WindowCraft has a saved state for it. If you have no snapshot, use Windows settings to choose a new value.
 
