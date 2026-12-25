@@ -16,6 +16,11 @@ const CHANGES: TableDefinition<(u64, u32), &str> = TableDefinition::new("changes
 const APPLIED: TableDefinition<&str, &str> = TableDefinition::new("applied");
 const PREVIOUS: TableDefinition<(u64, &str), &str> = TableDefinition::new("previous_applied");
 
+fn next_index(table: &impl ReadableTable<(u64, u32), &'static str>, session: u64) -> Result<u32> {
+    let last = table.range((session, 0)..=(session, u32::MAX))?.next_back().transpose()?;
+    Ok(last.map_or(0, |(key, _)| key.value().1 + 1))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SessionState {
     Open,
@@ -207,12 +212,23 @@ impl SnapshotStore {
             }
             Err(error) => return Err(error.into()),
         };
-        let transaction = database.begin_write()?;
-        transaction.open_table(SESSIONS)?;
-        transaction.open_table(CHANGES)?;
-        transaction.open_table(APPLIED)?;
-        transaction.open_table(PREVIOUS)?;
-        transaction.commit()?;
+        // Existing stores need no write transaction on launch. Opening each
+        // table also checks its key and value types before we use the store.
+        let ready = {
+            let read = database.begin_read()?;
+            read.open_table(SESSIONS).is_ok()
+                && read.open_table(CHANGES).is_ok()
+                && read.open_table(APPLIED).is_ok()
+                && read.open_table(PREVIOUS).is_ok()
+        };
+        if !ready {
+            let transaction = database.begin_write()?;
+            transaction.open_table(SESSIONS)?;
+            transaction.open_table(CHANGES)?;
+            transaction.open_table(APPLIED)?;
+            transaction.open_table(PREVIOUS)?;
+            transaction.commit()?;
+        }
         Ok(Self { database })
     }
 
@@ -303,11 +319,7 @@ impl SnapshotStore {
         let mut indexes = Vec::with_capacity(changes.len());
         {
             let mut table = transaction.open_table(CHANGES)?;
-            let first = table
-                .range((session, 0)..=(session, u32::MAX))?
-                .next_back()
-                .transpose()?
-                .map_or(0, |(key, _)| key.value().1 + 1);
+            let first = next_index(&table, session)?;
             for (index, change) in (first..).zip(changes) {
                 let record = ChangeRecord {
                     session,
@@ -346,10 +358,9 @@ impl SnapshotStore {
         let transaction = self.database.begin_read()?;
         let table = transaction.open_table(SESSIONS)?;
         let mut sessions = Vec::new();
-        for row in table.iter()? {
+        for row in table.iter()?.rev() {
             sessions.push(serde_json::from_str(row?.1.value())?);
         }
-        sessions.reverse();
         Ok(sessions)
     }
 
@@ -364,13 +375,30 @@ impl SnapshotStore {
     }
 
     pub fn changes(&self, session: u64) -> Result<Vec<ChangeRecord>> {
+        self.changes_from(session, 0)
+    }
+
+    /// Save a rollback boundary without decoding earlier tweaks in this session.
+    pub(crate) fn next_change_index(&self, session: u64) -> Result<u32> {
+        let transaction = self.database.begin_read()?;
+        next_index(&transaction.open_table(CHANGES)?, session)
+    }
+
+    pub(crate) fn changes_from(&self, session: u64, first: u32) -> Result<Vec<ChangeRecord>> {
         let transaction = self.database.begin_read()?;
         let table = transaction.open_table(CHANGES)?;
         let mut records = Vec::new();
-        for row in table.range((session, 0)..=(session, u32::MAX))? {
+        for row in table.range((session, first)..=(session, u32::MAX))? {
             records.push(serde_json::from_str(row?.1.value())?);
         }
         Ok(records)
+    }
+
+    pub(crate) fn change(&self, session: u64, index: u32) -> Result<Option<ChangeRecord>> {
+        let transaction = self.database.begin_read()?;
+        let table = transaction.open_table(CHANGES)?;
+        let Some(row) = table.get((session, index))? else { return Ok(None) };
+        Ok(Some(serde_json::from_str(row.value())?))
     }
 
     pub(crate) fn previous_applied(&self, session: u64, owner: &str) -> Result<Option<AppliedState>> {
@@ -397,10 +425,19 @@ impl SnapshotStore {
     }
 
     pub fn clear_applied(&self, tweak_id: &str) -> Result<()> {
+        self.clear_applied_batch(&[tweak_id])
+    }
+
+    pub(crate) fn clear_applied_batch(&self, tweak_ids: &[&str]) -> Result<()> {
+        if tweak_ids.is_empty() {
+            return Ok(());
+        }
         let transaction = self.database.begin_write()?;
         {
             let mut table = transaction.open_table(APPLIED)?;
-            table.remove(tweak_id)?;
+            for &id in tweak_ids {
+                table.remove(id)?;
+            }
         }
         transaction.commit()?;
         Ok(())
@@ -473,6 +510,25 @@ mod tests {
 
         store.mark_rolled_back(session, &[1]).unwrap();
         assert!(store.changes(session).unwrap()[1].rolled_back);
+    }
+
+    #[test]
+    fn rollback_boundary_is_local_to_the_session() {
+        let (_dir, store) = store();
+        let first = store.begin_session("a").unwrap();
+        let other = store.begin_session("b").unwrap();
+        assert_eq!(store.next_change_index(first).unwrap(), 0);
+        store.record(first, "one", &[change(1), change(2)]).unwrap();
+        let start = store.next_change_index(first).unwrap();
+        store.mark_rolled_back(first, &[1]).unwrap();
+        store.record(other, "two", &[change(3)]).unwrap();
+        assert!(store.changes_from(first, start).unwrap().is_empty());
+        store.record(first, "three", &[change(4)]).unwrap();
+        let tail = store.changes_from(first, start).unwrap();
+        assert_eq!(tail.len(), 1);
+        assert_eq!(tail[0].change, change(4));
+        assert_eq!(store.change(first, start).unwrap().as_ref(), tail.first());
+        assert!(store.change(other, start).unwrap().is_none());
     }
 
     #[test]

@@ -9,6 +9,7 @@ use crate::registry::{Hive, RegPath, RegValue, RegistryScope};
 use crate::win::system32;
 use rayon::prelude::*;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windowcraft_config::App;
@@ -175,7 +176,6 @@ pub fn upgrade_all(manager: PackageManager, cancel: &CancelToken, log: &mut dyn 
 pub struct InstalledProgram {
     pub name: String,
     pub version: String,
-    pub publisher: String,
 }
 
 fn read_uninstall_entry(hive: Hive, base: &str, subkey: &str) -> Option<InstalledProgram> {
@@ -189,7 +189,7 @@ fn read_uninstall_entry(hive: Hive, base: &str, subkey: &str) -> Option<Installe
     if name.is_empty() || matches!(key.read("SystemComponent"), Ok(Some(RegValue::DWord(1)))) {
         return None;
     }
-    Some(InstalledProgram { name, version: text("DisplayVersion"), publisher: text("Publisher") })
+    Some(InstalledProgram { name, version: text("DisplayVersion") })
 }
 
 /// Scans the machine and user Uninstall keys on the rayon pool.
@@ -226,17 +226,20 @@ fn contains_words(text: &str, needle: &str) -> bool {
     })
 }
 
-/// Matches a catalog app to an installed program.
-///
-/// Uninstall entries add vendors and versions ("Mozilla Firefox (x64 en-US)"),
-/// so whole-word matching finds them, while "GitHub Desktop" is not "Git".
-pub fn match_installed<'a>(app: &App, programs: &'a [InstalledProgram]) -> Option<&'a InstalledProgram> {
-    let wanted = app.name.to_lowercase();
-    let exact = programs.iter().find(|program| program.name.to_lowercase() == wanted);
-    if exact.is_some() || wanted.chars().count() < 3 {
-        return exact;
-    }
-    programs.iter().find(|program| contains_words(&program.name.to_lowercase(), &wanted))
+/// Normalize each uninstall entry once per scan. Exact names take priority
+/// over whole words in longer names like "Mozilla Firefox (x64 en-US)".
+pub fn installed_versions(apps: &[App], programs: &[InstalledProgram]) -> BTreeMap<String, String> {
+    let names: Vec<_> = programs.iter().map(|program| program.name.to_lowercase()).collect();
+    apps.iter().filter_map(|app| {
+        let wanted = app.name.to_lowercase();
+        let index = names.iter().position(|name| *name == wanted).or_else(|| {
+            if wanted.chars().count() < 3 {
+                return None;
+            }
+            names.iter().position(|name| contains_words(name, &wanted))
+        })?;
+        Some((app.id.clone(), programs[index].version.clone()))
+    }).collect()
 }
 
 /// Parses `winget upgrade` table output into `(id, available version)`.
@@ -369,7 +372,7 @@ mod tests {
     }
 
     fn program(name: &str) -> InstalledProgram {
-        InstalledProgram { name: name.to_owned(), version: "1.0".to_owned(), publisher: String::new() }
+        InstalledProgram { name: name.to_owned(), version: "1.0".to_owned() }
     }
 
     #[test]
@@ -459,18 +462,28 @@ Dostępne uaktualnienia: 2.";
             program("Mozilla Firefox (x64 en-US)"),
             program("Google Chrome"),
         ];
-        assert!(match_installed(&app("7-Zip"), &programs).is_some());
-        assert!(match_installed(&app("Git"), &programs).is_some());
-        assert!(match_installed(&app("Firefox"), &programs).is_some(), "the vendor prefix must not hide it");
-        assert!(match_installed(&app("Chrome"), &programs).is_some());
-        assert!(match_installed(&app("Vivaldi"), &programs).is_none());
+        for name in ["7-Zip", "Git", "Firefox", "Chrome"] {
+            assert_eq!(installed_versions(&[app(name)], &programs).len(), 1, "{name}");
+        }
+        assert!(installed_versions(&[app("Vivaldi")], &programs).is_empty());
+    }
+
+    #[test]
+    fn exact_names_win_even_when_a_longer_name_sorts_first() {
+        let mut exact = program("fIrEfOx");
+        exact.version = "2".into();
+        let firefox = app("Firefox");
+        let versions = installed_versions(std::slice::from_ref(&firefox), &[program("A Firefox"), exact]);
+        assert_eq!(versions[&firefox.id], "2");
+        assert!(installed_versions(&[app("Go")], &[program("Vendor Go")]).is_empty());
+        assert_eq!(installed_versions(&[app("Go")], &[program("GO")]).len(), 1);
     }
 
     #[test]
     fn a_longer_product_name_is_not_a_match() {
         let programs = [program("GitHub Desktop"), program("Gitea"), program("Notepad++")];
-        assert!(match_installed(&app("Git"), &programs).is_none());
-        assert!(match_installed(&app("Go"), &[program("Google Chrome")]).is_none());
+        assert!(installed_versions(&[app("Git")], &programs).is_empty());
+        assert!(installed_versions(&[app("Go")], &[program("Google Chrome")]).is_empty());
     }
 
     #[test]

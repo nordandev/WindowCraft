@@ -136,13 +136,6 @@ fn export_packages(drivers: &[DriverInfo], root: &Path) -> (Vec<DriverPackage>, 
     (deduplicate(packages), warnings)
 }
 
-/// Copies drivers from the Driver Store, failing if the caller would receive an incomplete set.
-pub fn export_system_drivers(export_root: &Path) -> Result<Vec<DriverPackage>> {
-    let drivers = DismSession::online()?.drivers()?;
-    let (packages, warnings) = export_packages(&drivers, export_root);
-    if warnings.is_empty() { Ok(packages) } else { Err(IsoError::Invalid(warnings.join("\n"))) }
-}
-
 pub(crate) fn stage(state: &mut crate::BuildState, root: &Path) -> Result<Vec<DriverPackage>> {
     let architecture = windowcraft_engine::sysinfo::query()?.architecture;
     if architecture == "unknown" || !state.edition.architecture.eq_ignore_ascii_case(architecture) {

@@ -114,7 +114,7 @@ impl App {
             profile,
         };
         let (work, catalog, lang) = (work_dir(), self.catalog.clone(), self.language);
-        self.start_job(t(lang, Msg::JobBuildingMedia), move |context| {
+        self.start_job_of_kind(t(lang, Msg::JobBuildingMedia), JobKind::IsoBuild, move |context| {
             let report = builder::build_checked(&request, &work, &catalog, context, Some(&selected), updates)
                 .map_err(|error| build_error(lang, error))?;
             match disk {
@@ -132,8 +132,7 @@ impl App {
             JobEvent::Progress { fraction, step } => {
                 let mut changed = false;
                 if let Some(job) = &mut self.job {
-                    // The taskbar call needs its own thread, so it only runs
-                    // when the visible percentage moves.
+                    // Skip taskbar updates within the same visible percentage.
                     changed = (job.fraction * 100.0) as u32 != (fraction * 100.0) as u32;
                     job.fraction = fraction;
                     job.step = step;
@@ -159,14 +158,8 @@ impl App {
                     None => Vec::new(),
                 };
                 let cancelled = job.as_ref().is_some_and(|job| job.cancel.is_cancelled());
-                let mut lines = job.map_or_else(Vec::new, |job| job.log.snapshot());
-                lines.push(match &outcome {
-                    Ok(summary) => summary.clone(),
-                    Err(error) => format_1(t(self.language, Msg::NoticeFailedPrefix), &failure_text(self.language, error)),
-                });
-                if kind != JobKind::ExtensionRun {
-                    actions::append_log(&windowcraft_engine::win::local_app_dir().join("windowcraft.log"), &label, &lines);
-                }
+                let mut lines = job.map_or_else(Vec::new, |job| job.log.tail(LOG_LINES_SHOWN - 1));
+                lines.push(job_summary(self.language, &outcome));
                 if kind == JobKind::Dns {
                     if outcome.is_ok() {
                         self.imported.dns = Some(self.dns_choice.clone());
@@ -174,11 +167,11 @@ impl App {
                         self.dns_choice = self.imported.dns.clone().unwrap_or_default();
                     }
                 }
-                if kind == JobKind::ExtensionChange {
-                    self.installed_extensions = extensions::installed();
-                }
                 self.last_log_label.clone_from(&label);
                 self.last_log = lines;
+                if let Some(window) = self.window {
+                    platform::taskbar_progress(window, None);
+                }
                 if self.quit_pending {
                     return iced::exit();
                 }
@@ -208,10 +201,10 @@ impl App {
                     }
                 }
                 self.update_dock();
-                if let Some(window) = self.window {
-                    platform::taskbar_progress(window, None);
-                }
                 let mut tasks = vec![self.refresh_all()];
+                if kind == JobKind::ExtensionChange {
+                    tasks.push(self.refresh_extensions());
+                }
                 // An open session or X-Ray drawer would keep the values from
                 // before the job, with an undo button for a change already undone.
                 if let Some(id) = self.open_session {
@@ -220,8 +213,9 @@ impl App {
                 if let Some(inspected) = self.inspected.clone() {
                     tasks.push(self.load_inspect_rows(inspected));
                 }
-                // Any ISO job can leave or finish a build that can be resumed.
-                self.iso.resume = builder::resumable(&work_dir());
+                if kind == JobKind::IsoBuild {
+                    self.iso.resume = builder::resumable(&work_dir());
+                }
                 Task::batch(tasks)
             }
         }

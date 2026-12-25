@@ -23,7 +23,7 @@ use windowcraft_config::{Catalog, Profile};
 use windowcraft_engine::EngineError;
 use windowcraft_engine::dism::{DismSession, MountedImage, cleanup_mountpoints, state as dism_state};
 use windowcraft_engine::dism_exe::{self, Compression as DismCompression, dism_exe, export_image, mui_languages};
-use windowcraft_engine::download::sha256_file;
+use windowcraft_engine::download::{TransferProgress, sha256_file};
 use windowcraft_engine::jobs::{CancelToken, JobContext};
 use windowcraft_engine::offline_hive::{LoadedHive, unload_stale_hives};
 use windowcraft_engine::process;
@@ -1028,14 +1028,15 @@ fn run_from(
             let boot = windows_boot_images(&media, false)?;
             let iso_opts = IsoOptions { volume_label: "WIN11".to_owned(), boot, dedupe: true };
 
+            let mut throttle = TransferProgress::default();
+            let mut progress = |written: u64, total: u64| {
+                if throttle.due(Instant::now(), written, Some(total)) {
+                    let frac = 0.90 + 0.08 * (written as f32 / total as f32);
+                    pipeline::report_step(context, frac, IsoStep::BuildingIso);
+                }
+            };
             if let Some(limit) = state.recipe.iso_size_limit_bytes {
                 let staged_iso = work.join("oversized.iso");
-                let mut progress = |written: u64, total: u64| {
-                    if total > 0 {
-                        let frac = 0.90 + 0.08 * (written as f32 / total as f32);
-                        pipeline::report_step(context, frac, IsoStep::BuildingIso);
-                    }
-                };
                 write_iso(&media, &staged_iso, &iso_opts, &mut progress, &context.cancel)?;
                 let actual = fs::metadata(&staged_iso)
                     .map_err(|e| IsoError::io(staged_iso.display().to_string(), e))?
@@ -1059,12 +1060,6 @@ fn run_from(
                 {
                     fs::create_dir_all(parent).map_err(|e| IsoError::io(parent.display().to_string(), e))?;
                 }
-                let mut progress = |written: u64, total: u64| {
-                    if total > 0 {
-                        let frac = 0.90 + 0.08 * (written as f32 / total as f32);
-                        pipeline::report_step(context, frac, IsoStep::BuildingIso);
-                    }
-                };
                 write_iso(&media, &state.output, &iso_opts, &mut progress, &context.cancel)?;
             }
         }

@@ -332,7 +332,23 @@ mod tests {
     #[test]
     fn never_closes_itself() {
         let own = std::env::current_exe().unwrap();
-        assert_eq!(close_processes_in(own.parent().unwrap(), Duration::from_secs(1)).unwrap(), 0);
+        // Other tests and benchmarks can run from Cargo's deps directory.
+        // Exercise the real self-exclusion check only in a private directory.
+        if let Some(expected) = std::env::var_os("WINDOWCRAFT_TEST_COPY") {
+            assert_eq!(Path::new(&expected), own);
+            assert_eq!(close_processes_in(own.parent().unwrap(), Duration::from_secs(1)).unwrap(), 0);
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let copy = folder.path().join("self-check.exe");
+        std::fs::copy(own, &copy).unwrap();
+        let output = std::process::Command::new(&copy)
+            .args(["--exact", "shell::tests::never_closes_itself"])
+            .env("WINDOWCRAFT_TEST_COPY", &copy)
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && report.contains("1 passed"), "{report}");
     }
 
     /// Opens a real window on the desktop, so it only runs on request:

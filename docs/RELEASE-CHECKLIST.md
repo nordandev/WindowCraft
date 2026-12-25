@@ -1,6 +1,28 @@
 <!-- Made by Nordan -->
 # Release checklist
 
+## WindowCraft 2.2.6
+
+The Windows x64 release tests passed 775 checks and skipped 52 opt-in tests. Clippy passed with warnings treated as errors. The Windows ARM64 cross-check covered all targets. The locked x64 release build passed after the tests. See the [release notes](RELEASE-NOTES-2.2.6.md) and [performance review](PERFORMANCE-2.2.6.md).
+
+The two rendering tests produced 30 light and dark previews. Of these, 26 matched 2.2.5 byte for byte. Each of the four Settings images differed by 43 pixels in the final digit of the version. A separate test compared the two lines in a row at four widths and 150% scaling. Tests also checked a click after scrolling, an interrupted click during search, changing filters, switching package managers and redrawing the cached list in another theme.
+
+After the last change to Extensions, both new regression tests passed. They check when a scan starts and whether a late result can re-enable actions. All 22 English and Polish extension previews matched 2.2.5 byte for byte. The README screenshot of Settings now shows 2.2.6.
+
+In WCTest, six checks passed on the final x64 build. Starting on Applications left a test extension's previous folder intact. Starting on Extensions restored the folder and preserved the test file. Both windows opened and closed normally.
+
+Before that change, the host benchmarks covered all nine pages at 100% and 150% scaling. Including input and engine work, throughput rose by 94% with software rendering and about 50% with Direct3D 12 on an RTX 2060. The two Direct3D 12 blocks gave 1.57x and 1.49x. A separate check compared 72 static image pairs on both renderers. Only the version digit changed.
+
+On Windows 11 x64 build 26300 in WCTest, five live tests passed. They covered single-row and session rollback, drift repair, service settings, the Standard preset and both rollback orders for the classic menu. The Standard preset skipped two unavailable tweaks, `consumer-features` and `wpbt`. It created one restore point and restored the watched values. The session ended as `PartlyRolledBack`. The preset includes deleting temporary files.
+
+The longer WCTest run checked 80 variants of 51 reversible tweaks. It excluded 28 protected, retired, unavailable or separately tested tweaks. That run preceded the final rendering changes and the change to how Time Machine clears tracking rows after rollback. All five focused live tests passed again after those changes.
+
+Before the last change to Extensions, the x64 build passed the CLI version and help checks in WCTest. The GUI switched between Chocolatey and WinGet, filtered browsers and selected Firefox after scrolling. Ctrl+K and a search followed by Esc returned to the top with Firefox still selected. Clearing the selection and opening the Brave inspector also worked.
+
+In WCTest, 20 warm launches per version gave a median time to page content of 333.5 ms in 2.2.5 and 286.5 ms in 2.2.6. One earlier run just after restoring the VM took 7.4 seconds to open a 2.2.6 window. Two more checks after restoring the same checkpoint completed all 44 launches. The longest wait for a window reached 4.7 seconds in 2.2.5 and 7.8 seconds in 2.2.6. The cause remains unknown. These timings preceded the final change to Extensions.
+
+Check the main and tag workflows separately on Windows x64 and ARM64, including Portable, MSI and Setup. Full ISO servicing, boot, physical USB writes, windowed GPU latency and Narrator remain unverified for this version.
+
 ## WindowCraft 2.2.5
 
 On Windows 11 Pro 26H2 x64, build 26300.10251, WCTest ran the release profile tests. The standard run passed 754 tests and ignored 48. Two separate rendering tests produced 30 light and dark previews. Clippy passed with warnings treated as errors. The Windows ARM64 cross-check passed. See the [release notes](RELEASE-NOTES-2.2.5.md).

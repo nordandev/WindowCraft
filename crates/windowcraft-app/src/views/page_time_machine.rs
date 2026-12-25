@@ -127,7 +127,7 @@ pub(super) fn time_machine(app: &App, p: Palette) -> El<'_> {
     sections = sections.push(button(p, t(app.language, Msg::ExportEnvironmentReport), Some(Icon::Terminal), Tone::Secondary, app.job.is_none().then_some(Message::ExportReport)));
     if !app.last_log.is_empty() {
         let mut lines = Column::new().spacing(2);
-        for line in app.last_log.iter().rev().take(LOG_LINES_SHOWN).rev() {
+        for line in &app.last_log {
             lines = lines.push(mono(line.as_str(), p.ink_secondary));
         }
         let log: El<'_> = container(lines).padding(ROW_INSET).width(Length::Fill).into();

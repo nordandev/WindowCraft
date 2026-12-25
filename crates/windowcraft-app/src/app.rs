@@ -45,7 +45,7 @@ use windowcraft_engine::fixes;
 use windowcraft_engine::gaming::{self, InterruptPriority, PciDevice, TimerResolution};
 use windowcraft_engine::jobs::{self, CancelToken, JobContext, JobEvent, JobFailure, LogRing};
 use windowcraft_engine::extensions::{self, Installed, Listing};
-use windowcraft_engine::packages::{self, InstalledProgram, PackageManager};
+use windowcraft_engine::packages::{self, PackageManager};
 use windowcraft_engine::snapshot::{ChangeRecord, Session};
 use windowcraft_engine::sysinfo::{self, SystemInfo};
 use windowcraft_engine::{Detection, Drift, Engine, EngineError, InspectRow, RegPath, TweakAction};
@@ -63,6 +63,7 @@ pub const ACCORDION: usize = 4;
 /// How open the sidebar is: 0 is the rail of icons, 1 the full width.
 pub const RAIL: usize = 5;
 pub const DNS_BARS: usize = 6;
+const LOG_LINES_SHOWN: usize = 40;
 pub(crate) const DNS_ROUNDS: u16 = 6;
 
 /// Motion smaller than this, in logical pixels, is not drawn differently.
@@ -396,7 +397,6 @@ pub enum Message {
     PointerLost,
     Inspect(Inspected),
     /// Rows for the item they were read for; a late answer for another one is dropped.
-    InspectRows(Inspected, Vec<InspectRow>),
     InspectResult(Inspected, Result<(Vec<InspectRow>, bool), String>),
     CloseInspector,
     // Jobs and dialogs
@@ -432,6 +432,8 @@ pub enum JobKind {
     #[default]
     Other,
     Dns,
+    /// Builds, resumes or cleans up an ISO workspace.
+    IsoBuild,
     /// Installs, updates or removes an extension; the installed list is read
     /// again when it ends.
     ExtensionChange,
@@ -512,6 +514,7 @@ pub struct App {
     pub page: Page,
     pub query: String,
     pub hits: Vec<SearchHit>,
+    search_index: Option<windowcraft_config::SearchIndex>,
     pub notice: Option<String>,
     pub(crate) notice_warning: bool,
     pub app_update: AppUpdate,
@@ -524,8 +527,7 @@ pub struct App {
     pub categories: BTreeSet<String>,
     pub selected_apps: BTreeSet<String>,
     pub manager: PackageManager,
-    /// Installed version per catalog id. Matched once when the scan arrives,
-    /// because `view` runs on every animation frame.
+    /// Installed version per catalog id, matched on the scan worker.
     pub installed: BTreeMap<String, String>,
     pub upgrades: BTreeMap<String, String>,
     pub checking_upgrades: bool,
@@ -548,6 +550,8 @@ pub struct App {
     pub extensions: ExtensionList,
     /// Read when the Extensions page opens and after each install or removal.
     pub installed_extensions: Vec<Installed>,
+    extension_scan: u64,
+    extensions_scanning: bool,
     /// The value picked in the list of each installed extension, by id. It is
     /// kept until WindowCraft closes.
     pub extension_choices: BTreeMap<String, String>,
@@ -670,10 +674,25 @@ fn work_dir() -> PathBuf {
     windowcraft_engine::win::local_app_dir().join("iso")
 }
 
+pub(crate) fn localized_catalog(english: &Arc<Catalog>, language: Language) -> Result<Arc<Catalog>, String> {
+    let Some(text) = windowcraft_config::localize::text_for(language.tag()) else {
+        return Ok(Arc::clone(english));
+    };
+    let mut translated = (**english).clone();
+    translated.apply(&text?);
+    Ok(Arc::new(translated))
+}
+
 impl App {
     pub fn new(catalog: Arc<Catalog>, engine: Arc<Engine>, info: SystemInfo, start: StartView) -> (Self, Task<Message>) {
+        Self::with_settings(catalog, engine, info, start, platform::accessibility(), settings::load())
+    }
+
+    pub(crate) fn with_settings(
+        catalog: Arc<Catalog>, engine: Arc<Engine>, info: SystemInfo, start: StartView,
+        accessibility: Accessibility, saved: Settings,
+    ) -> (Self, Task<Message>) {
         let StartView { page, inspect, profile, language, mica, guided } = start;
-        let accessibility = platform::accessibility();
         apply_motion_settings(accessibility);
         let mut timeline = Timeline::new([0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         // Each channel rests once it moves less than about a quarter pixel.
@@ -689,7 +708,6 @@ impl App {
         }
         timeline.mode = if accessibility.animations { MotionMode::Spring } else { MotionMode::Reduced };
         timeline.channels[NAV].snap(page.index() as f64);
-        let saved = settings::load();
         timeline.channels[RAIL].snap(if saved.sidebar_collapsed { 0.0 } else { 1.0 });
         let ms_arch = if info.architecture == "ARM64" { msdownload::Arch::Arm64 } else { msdownload::Arch::X64 };
         let resume = builder::resumable(&work_dir());
@@ -708,6 +726,7 @@ impl App {
             page: Page::Applications,
             query: String::new(),
             hits: Vec::new(),
+            search_index: None,
             notice: None,
             notice_warning: false,
             app_update: AppUpdate::NotChecked,
@@ -757,6 +776,8 @@ impl App {
             },
             extensions: ExtensionList::NotFetched,
             installed_extensions: Vec::new(),
+            extension_scan: 0,
+            extensions_scanning: false,
             extension_choices: BTreeMap::new(),
             extension_links: BTreeMap::new(),
             save_folder: None,
@@ -922,7 +943,7 @@ impl App {
         label: &str,
         body: impl FnOnce(&JobContext) -> EngineResult<String> + Send + 'static,
     ) -> Task<Message> {
-        self.start_queue_job(label, None, body)
+        self.start_queue_job(label, None, JobKind::Other, body)
     }
 
     fn selection(&self, queue: Queue) -> &BTreeSet<String> {
@@ -952,7 +973,7 @@ impl App {
         let done = Arc::new(std::sync::Mutex::new(Vec::new()));
         let completed = done.clone();
         let busy = self.job.is_some();
-        let task = self.start_queue_job(label, queue, move |context| {
+        let task = self.start_queue_job(label, queue, JobKind::Other, move |context| {
             body(context, &|id| {
                 if let Ok(mut items) = completed.lock() {
                     items.push(id.to_owned());
@@ -972,6 +993,7 @@ impl App {
         &mut self,
         label: &str,
         queue: Option<Queue>,
+        kind: JobKind,
         body: impl FnOnce(&JobContext) -> EngineResult<String> + Send + 'static,
     ) -> Task<Message> {
         if self.job.is_some() {
@@ -992,15 +1014,30 @@ impl App {
             queue,
             sent,
             done: None,
-            kind: JobKind::Other,
+            kind,
         });
         self.update_dock();
         if let Some(window) = self.window {
             platform::taskbar_progress(window, Some(0.0));
         }
+        let log = handle.log.clone();
         let events = handle.into_events();
-        Task::stream(stream::unfold(events, |mut events| async move {
-            events.recv().await.map(|event| (Message::Job(event), events))
+        let label = label.to_owned();
+        Task::stream(stream::unfold((events, log, label), move |(mut events, log, label)| async move {
+            let first = events.recv().await?;
+            let event = latest_job_event(first, &mut events);
+            if kind != JobKind::ExtensionRun && let JobEvent::Finished { outcome } = &event {
+                let lines = log.clone();
+                let name = label.clone();
+                let summary = job_summary(i18n::current(), outcome);
+                // Finish writing before the UI can exit or start the next job.
+                let _ = tokio::task::spawn_blocking(move || {
+                    let mut lines = lines.snapshot();
+                    lines.push(summary);
+                    actions::append_log(&windowcraft_engine::win::local_app_dir().join("windowcraft.log"), &name, &lines);
+                }).await;
+            }
+            Some((Message::Job(event), (events, log, label)))
         }))
     }
 
@@ -1011,12 +1048,7 @@ impl App {
         kind: JobKind,
         body: impl FnOnce(&JobContext) -> EngineResult<String> + Send + 'static,
     ) -> Task<Message> {
-        let busy = self.job.is_some();
-        let task = self.start_queue_job(label, None, body);
-        if !busy && let Some(job) = &mut self.job {
-            job.kind = kind;
-        }
-        task
+        self.start_queue_job(label, None, kind, body)
     }
 
     pub fn available_extension(&self, id: &str) -> Option<&Listing> {
@@ -1167,9 +1199,18 @@ impl App {
         if !changed {
             return Task::none();
         }
-        self.hits = windowcraft_config::search(&self.catalog, &self.query, 60);
+        self.refresh_hits();
         // The results and the page underneath share the same scroll area.
         scroll_page_to_top()
+    }
+
+    fn refresh_hits(&mut self) {
+        if self.query.trim().is_empty() {
+            self.hits.clear();
+            return;
+        }
+        let index = self.search_index.get_or_insert_with(|| windowcraft_config::SearchIndex::new(&self.catalog));
+        self.hits = index.search(&self.query, 60);
     }
 
     /// Width of the sidebar this frame, between the rail and the full width.
@@ -1196,7 +1237,6 @@ impl App {
             Page::Applications => self.animate(TAB, manager_index(self.manager)),
             Page::Tweaks => self.animate(TAB, self.tab.index() as f64),
             Page::Inspector => self.animate(TAB, self.inspector_tab.index() as f64),
-            Page::Extensions => self.installed_extensions = extensions::installed(),
             _ => {}
         }
         self.update_dock();
@@ -1204,6 +1244,7 @@ impl App {
         self.tip = page.area().filter(|area| self.tip_allowed() && self.settings.onboarding.tip_due(*area));
         let load = match page {
             Page::TimeMachine => self.refresh_time_machine(),
+            Page::Extensions => self.refresh_extensions(),
             Page::Inspector => self.load_inspector_tab(),
             _ => Task::none(),
         };
@@ -1424,7 +1465,7 @@ impl App {
         let Inspected::Tweak(id) = &inspected else {
             return Task::none();
         };
-        let tweak = self.find_tweak(id);
+        let tweak = self.find_tweak(id).cloned();
         let option = self.options.get(id).cloned();
         self.blocking(
             move |engine| {
@@ -1444,8 +1485,8 @@ impl App {
     }
 
     /// Looks a tweak up in the catalog and the built-in display toggles.
-    pub fn find_tweak(&self, id: &str) -> Option<Tweak> {
-        self.catalog.tweak(id).or_else(|| self.display_toggles.iter().find(|tweak| tweak.id == id)).cloned()
+    pub fn find_tweak(&self, id: &str) -> Option<&Tweak> {
+        self.catalog.tweak(id).or_else(|| self.display_toggles.iter().find(|tweak| tweak.id == id))
     }
 
     fn run_items(&mut self, label: &str, items: Vec<(Tweak, TweakAction)>) -> Task<Message> {
@@ -1571,7 +1612,7 @@ impl App {
 
     fn resume_job(&mut self, changes: ResumeChanges) -> Task<Message> {
         let (work, catalog, lang) = (work_dir(), self.catalog.clone(), self.language);
-        self.start_job(t(lang, Msg::JobBuildingMedia), move |context| {
+        self.start_job_of_kind(t(lang, Msg::JobBuildingMedia), JobKind::IsoBuild, move |context| {
             let report = builder::resume(&work, changes, &catalog, context).map_err(|error| build_error(lang, error))?;
             Ok(built_notice(lang, &report))
         })
@@ -1719,11 +1760,6 @@ impl App {
                         }
                         Err(error) => self.inspect_error = Some(error),
                     }
-                }
-            }
-            Message::InspectRows(inspected, rows) => {
-                if self.inspected.as_ref() == Some(&inspected) {
-                    self.inspect_rows = rows;
                 }
             }
             Message::CloseInspector => self.close_inspector(),
@@ -1970,7 +2006,7 @@ impl App {
             Confirm::IsoResume(changes) => self.resume_job(changes),
             Confirm::IsoRecover => {
                 let (work, lang) = (work_dir(), self.language);
-                self.start_job(t(lang, Msg::JobCleaningIsoWork), move |_| {
+                self.start_job_of_kind(t(lang, Msg::JobCleaningIsoWork), JobKind::IsoBuild, move |_| {
                     builder::recover(&work).map_err(iso_error)?;
                     Ok(t(lang, Msg::NoticeIsoRecovered).to_owned())
                 })
@@ -2071,6 +2107,26 @@ fn batch_failure(lang: Language, count: usize, first: String) -> EngineError {
 /// What a failed job says. A panic has no message worth showing.
 fn failure_text(lang: Language, failure: &JobFailure) -> String {
     if failure.panicked { t(lang, Msg::ErrJobPanicked).to_owned() } else { failure.message.clone() }
+}
+
+// Coalesce just the updates waiting now, so a busy producer cannot keep
+// the receiver here forever. Finished always ends the batch.
+fn latest_job_event(mut event: JobEvent, pending: &mut tokio::sync::mpsc::Receiver<JobEvent>) -> JobEvent {
+    for _ in 0..pending.len() {
+        if matches!(event, JobEvent::Finished { .. }) {
+            break;
+        }
+        let Ok(next) = pending.try_recv() else { break };
+        event = next;
+    }
+    event
+}
+
+fn job_summary(lang: Language, outcome: &Result<String, JobFailure>) -> String {
+    match outcome {
+        Ok(summary) => summary.clone(),
+        Err(error) => format_1(t(lang, Msg::NoticeFailedPrefix), &failure_text(lang, error)),
+    }
 }
 
 /// TempOnly is the System group: temporary files, CBS and DISM logs and
@@ -2900,9 +2956,9 @@ mod tests {
             undo: String::new(),
             matches: false,
         };
-        send(&mut rig.app, Message::InspectRows(Inspected::Tweak("activity".to_owned()), vec![row.clone()]));
+        send(&mut rig.app, Message::InspectResult(Inspected::Tweak("activity".to_owned()), Ok((vec![row.clone()], false))));
         assert!(rig.app.inspect_rows.is_empty(), "rows of the first tweak must not show under the second");
-        send(&mut rig.app, Message::InspectRows(Inspected::Tweak("telemetry".to_owned()), vec![row]));
+        send(&mut rig.app, Message::InspectResult(Inspected::Tweak("telemetry".to_owned()), Ok((vec![row], false))));
         assert_eq!(rig.app.inspect_rows.len(), 1);
     }
 
@@ -3525,12 +3581,17 @@ mod tests {
         listings.remove(0)
     }
 
+    fn finish_extension_scan(app: &mut App, installed: Vec<Installed>) {
+        let scan = app.extension_scan;
+        send(app, Message::Extension(ExtensionMessage::Scanned(scan, installed)));
+    }
+
     #[test]
     fn an_extension_list_keeps_the_picked_value() {
         let mut rig = rig("extchoices");
         send(&mut rig.app, Message::Navigate(Page::Extensions));
         let converter = Installed { listing: listing_with_choices(), exe: PathBuf::from("file-converter.exe") };
-        rig.app.installed_extensions = vec![converter.clone()];
+        finish_extension_scan(&mut rig.app, vec![converter.clone()]);
         assert_eq!(rig.app.extension_choice(&converter).as_deref(), Some("png"));
         drop(crate::views::view(&rig.app));
         let ui = converter.listing.ui.as_ref().unwrap();
@@ -3561,7 +3622,7 @@ mod tests {
         let mut rig = rig("extlink");
         send(&mut rig.app, Message::Navigate(Page::Extensions));
         let downloader = Installed { listing: listing_with_link(), exe: PathBuf::from("youtube-downloader.exe") };
-        rig.app.installed_extensions = vec![downloader.clone()];
+        finish_extension_scan(&mut rig.app, vec![downloader.clone()]);
         assert_eq!(rig.app.extension_choice(&downloader).as_deref(), Some("mp4"));
         assert_eq!(rig.app.save_folder(), windowcraft_engine::win::downloads_dir());
         drop(crate::views::view(&rig.app));
@@ -3586,11 +3647,68 @@ mod tests {
     }
 
     #[test]
+    fn queued_progress_collapses_without_losing_completion() {
+        let (sender, mut events) = tokio::sync::mpsc::channel(4);
+        let progress = |fraction| JobEvent::Progress { fraction, step: String::new() };
+        sender.try_send(progress(0.25)).unwrap();
+        sender.try_send(progress(0.5)).unwrap();
+        assert!(matches!(latest_job_event(progress(0.0), &mut events), JobEvent::Progress { fraction: 0.5, .. }));
+        sender.try_send(progress(1.0)).unwrap();
+        sender.try_send(JobEvent::Finished { outcome: Ok("done".into()) }).unwrap();
+        let event = latest_job_event(progress(0.75), &mut events);
+        assert!(matches!(event, JobEvent::Finished { outcome: Ok(text) } if text == "done"));
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn only_opening_extensions_starts_a_scan_at_launch() {
+        let rig = rig("extension-start");
+        assert_eq!(rig.app.extension_scan, 0);
+        let app = restart(&rig.app, StartView { page: Page::Extensions, ..StartView::default() });
+        assert_eq!(app.extension_scan, 1);
+        assert!(!app.extension_actions_enabled());
+    }
+
+    #[test]
+    fn a_stale_scan_cannot_enable_extension_actions() {
+        let mut rig = rig("extension-pending");
+        let app = &mut rig.app;
+        send(app, Message::Navigate(Page::Extensions));
+        let item = Installed { listing: listing_with_choices(), exe: "file-converter.exe".into() };
+        finish_extension_scan(app, vec![item.clone()]);
+        let previous = app.extension_scan;
+        drop(app.refresh_extensions());
+        send(app, Message::Extension(ExtensionMessage::Scanned(previous, Vec::new())));
+        assert!(app.installed_extension("file-converter").is_some());
+        assert!(!app.extension_actions_enabled());
+        // The file picker is lazy. Count the task without opening it.
+        let run = || Message::Extension(ExtensionMessage::Run("file-converter".into()));
+        assert_eq!(app.update(run()).units(), 0);
+        finish_extension_scan(app, vec![item]);
+        assert!(app.extension_actions_enabled());
+        assert_eq!(app.update(run()).units(), 1);
+    }
+
+    #[test]
+    fn an_older_extension_scan_cannot_replace_the_latest_list() {
+        let mut rig = rig("extension-scan");
+        let app = &mut rig.app;
+        send(app, Message::Navigate(Page::Extensions));
+        let old = app.extension_scan;
+        drop(app.refresh_extensions());
+        let current = app.extension_scan;
+        let item = Installed { listing: listing_with_link(), exe: "youtube-downloader.exe".into() };
+        send(app, Message::Extension(ExtensionMessage::Scanned(current, vec![item])));
+        send(app, Message::Extension(ExtensionMessage::Scanned(old, Vec::new())));
+        assert!(app.installed_extension("youtube-downloader").is_some());
+    }
+
+    #[test]
     fn installed_extensions_show_their_row_and_offer_an_update() {
         let (stripper, newer, others) = sample_listings();
         let mut rig = rig("extinstalled");
         send(&mut rig.app, Message::Navigate(Page::Extensions));
-        rig.app.installed_extensions = vec![Installed { listing: stripper, exe: PathBuf::from("metadata-stripper.exe") }];
+        finish_extension_scan(&mut rig.app, vec![Installed { listing: stripper, exe: PathBuf::from("metadata-stripper.exe") }]);
         rig.app.extensions = ExtensionList::Fetched([vec![newer.clone()], others].concat());
         assert_eq!(rig.app.available_extension("metadata-stripper"), Some(&newer));
         assert!(rig.app.installed_extension("metadata-stripper").is_some());
@@ -3845,7 +3963,11 @@ mod tests {
 
     /// Every text in the view and where it was laid out, at `size`.
     fn texts(app: &App, size: iced::Size) -> Vec<(String, iced::Rectangle)> {
-        use iced::advanced::widget::{Operation, Tree};
+        texts_with_tree(app, size, &mut iced::advanced::widget::Tree::empty())
+    }
+
+    fn texts_with_tree(app: &App, size: iced::Size, tree: &mut iced::advanced::widget::Tree) -> Vec<(String, iced::Rectangle)> {
+        use iced::advanced::widget::Operation;
         use iced::advanced::{Layout, layout};
         struct Texts(Vec<(String, iced::Rectangle)>);
         impl Operation for Texts {
@@ -3858,11 +3980,47 @@ mod tests {
         }
         let renderer = headless::renderer();
         let mut root = crate::views::view(app);
-        let mut tree = Tree::new(root.as_widget());
-        let node = root.as_widget_mut().layout(&mut tree, &renderer, &layout::Limits::new(iced::Size::ZERO, size));
+        tree.diff(root.as_widget());
+        let node = root.as_widget_mut().layout(tree, &renderer, &layout::Limits::new(iced::Size::ZERO, size));
         let mut found = Texts(Vec::new());
-        root.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, &mut found);
+        root.as_widget_mut().operate(tree, Layout::new(&node), &renderer, &mut found);
         found.0
+    }
+
+    #[test]
+    fn cached_applications_follow_filter_manager_versions_and_window_width() {
+        let mut rig = rig("list-cache");
+        let app = &mut rig.app;
+        app.appearance = Appearance::Dark;
+        let mut tree = iced::advanced::widget::Tree::empty();
+        let size = iced::Size::new(1280.0, 800.0);
+        let original = texts_with_tree(app, size, &mut tree);
+        assert!(original.iter().any(|(s, _)| s == "7zip.7zip"));
+        assert!(original.iter().any(|(s, _)| s == "Firefox"));
+        assert_eq!(original, texts_with_tree(app, size, &mut tree));
+        send(app, Message::Query("firefox".into()));
+        let results = texts_with_tree(app, size, &mut tree);
+        assert!(results.iter().any(|(s, _)| s == "Firefox"));
+        assert!(!results.iter().any(|(s, _)| s == "7zip.7zip"));
+        send(app, Message::Query(String::new()));
+        assert_eq!(original, texts_with_tree(app, size, &mut tree));
+        send(app, Message::Apps(AppsMessage::Category("Utilities".into())));
+        send(app, Message::Apps(AppsMessage::Manager(PackageManager::Chocolatey)));
+        app.installed.insert("7zip".into(), "24.0".into());
+        app.upgrades.insert("7zip.7zip".into(), "25.0".into());
+        let changed = texts_with_tree(app, size, &mut tree);
+        assert!(changed.iter().any(|(s, _)| s == "7zip"));
+        assert!(changed.iter().any(|(s, _)| s == "24.0 -> 25.0"));
+        assert!(!changed.iter().any(|(s, _)| s == "Firefox"));
+        send(app, Message::Apps(AppsMessage::Toggled("7zip".into())));
+        settle(app);
+        assert_eq!(texts_with_tree(app, size, &mut tree), texts(app, size));
+        app.appearance = Appearance::Light;
+        let cached = frame_pixels(app, size, &mut tree, false);
+        let fresh = frame_pixels(app, size, &mut iced::advanced::widget::Tree::empty(), false);
+        assert!(cached == fresh, "cached rows kept the previous colors or selection");
+        let narrow = iced::Size::new(980.0, 600.0);
+        assert_eq!(texts_with_tree(app, narrow, &mut tree), texts(app, narrow));
     }
 
     /// The last text equal to `label`, which is the one on the top layer.
@@ -3951,13 +4109,17 @@ mod tests {
     fn switching_the_language_translates_the_catalog_and_resets_category_filters() {
         let mut rig = rig("langcatalog");
         let english = rig.app.catalog.tweak("telemetry").unwrap().name.clone();
+        send(&mut rig.app, Message::Query("telemetry".into()));
+        assert_eq!(rig.app.hits[0].title, english);
         let category = rig.app.catalog.app_categories()[0].to_owned();
         send(&mut rig.app, Message::Apps(AppsMessage::Category(category)));
         assert_eq!(rig.app.categories.len(), 1);
         send(&mut rig.app, Message::Settings(SettingsMessage::Language(Language::Pl)));
         assert_eq!(rig.app.catalog.tweak("telemetry").unwrap().name, "Ogranicz telemetrię Windows");
         assert!(rig.app.categories.is_empty(), "an English category name would filter out everything");
+        assert_eq!(rig.app.hits[0].title, rig.app.catalog.tweak("telemetry").unwrap().name);
         send(&mut rig.app, Message::Settings(SettingsMessage::Language(Language::En)));
+        assert_eq!(rig.app.hits[0].title, english);
         assert_eq!(rig.app.catalog.tweak("telemetry").unwrap().name, english);
     }
 
@@ -4169,8 +4331,13 @@ mod tests {
     }
 
     fn render_with_focus(app: &App, size: iced::Size, path: &std::path::Path, focus_switch: bool) {
+        let pixels = frame_pixels(app, size, &mut iced::advanced::widget::Tree::empty(), focus_switch);
+        image::save_buffer(path, &pixels, size.width as u32, size.height as u32, image::ColorType::Rgba8).unwrap();
+    }
+
+    fn frame_pixels(app: &App, size: iced::Size, tree: &mut iced::advanced::widget::Tree, focus_switch: bool) -> Vec<u8> {
         use iced::advanced::renderer::{Headless as _, Style};
-        use iced::advanced::widget::{Id, Operation, Tree, operation::Focusable};
+        use iced::advanced::widget::{Id, Operation, operation::Focusable};
         use iced::advanced::{Layout, layout};
         struct FirstSwitch(bool);
         impl Operation for FirstSwitch {
@@ -4187,11 +4354,11 @@ mod tests {
         }
         let mut renderer = headless::renderer();
         let mut root = crate::views::view(app);
-        let mut tree = Tree::new(root.as_widget());
-        let node = root.as_widget_mut().layout(&mut tree, &renderer, &layout::Limits::new(iced::Size::ZERO, size));
+        tree.diff(root.as_widget());
+        let node = root.as_widget_mut().layout(tree, &renderer, &layout::Limits::new(iced::Size::ZERO, size));
         if focus_switch {
             let mut first = FirstSwitch(false);
-            root.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, &mut first);
+            root.as_widget_mut().operate(tree, Layout::new(&node), &renderer, &mut first);
             assert!(first.0, "missing switch");
         }
         // Past the page entrance, so the body is drawn where it rests.
@@ -4199,7 +4366,7 @@ mod tests {
         let palette = app.palette();
         let theme = if palette.dark { iced::Theme::Dark } else { iced::Theme::Light };
         root.as_widget().draw(
-            &tree,
+            tree,
             &mut renderer,
             &theme,
             &Style { text_color: palette.ink },
@@ -4208,8 +4375,7 @@ mod tests {
             &iced::Rectangle::with_size(size),
         );
         let (width, height) = (size.width as u32, size.height as u32);
-        let pixels = renderer.screenshot(iced::Size::new(width, height), 1.0, palette.base);
-        image::save_buffer(path, &pixels, width, height, image::ColorType::Rgba8).unwrap();
+        renderer.screenshot(iced::Size::new(width, height), 1.0, palette.base)
     }
 
     #[test]
@@ -4444,13 +4610,13 @@ mod tests {
                 (ExtensionList::NotFetched, vec![converter.clone(), installed.clone()], "8-choices"),
             ] {
                 rig.app.extensions = state;
-                rig.app.installed_extensions = mine;
+                finish_extension_scan(&mut rig.app, mine);
                 settle(&mut rig.app);
                 rig.app.tip = None;
                 render(&rig.app, size, &out.join(format!("{name}-{suffix}.png")));
             }
             rig.app.extensions = ExtensionList::NotFetched;
-            rig.app.installed_extensions = vec![Installed { listing: listing_with_link(), exe: PathBuf::from("youtube-downloader.exe") }];
+            finish_extension_scan(&mut rig.app, vec![Installed { listing: listing_with_link(), exe: PathBuf::from("youtube-downloader.exe") }]);
             // A made-up folder, so no path of this computer appears.
             rig.app.save_folder = Some(PathBuf::from(r"C:\Users\User\Downloads"));
             for (link, name) in [("", "9-link-empty"), ("https://example.com/watch?v=a", "10-link-refused"), ("https://youtu.be/jNQXAC9IVRw", "11-link")] {
@@ -4515,8 +4681,8 @@ mod tests {
         let telemetry = Inspected::Tweak("telemetry".to_owned());
         send(&mut rig.app, Message::Inspect(telemetry.clone()));
         let tweak = rig.app.find_tweak("telemetry").unwrap();
-        let rows = rig.app.engine.inspect(&tweak, &TweakAction::Apply).unwrap();
-        send(&mut rig.app, Message::InspectRows(telemetry.clone(), rows));
+        let rows = rig.app.engine.inspect(tweak, &TweakAction::Apply).unwrap();
+        send(&mut rig.app, Message::InspectResult(telemetry.clone(), Ok((rows, false))));
         shot(&mut rig.app, "tweaks");
         send(&mut rig.app, Message::Inspect(telemetry));
 
@@ -4562,7 +4728,7 @@ mod tests {
                 let listings = vec![stripper.clone(), listing_with_choices(), listing_with_link()];
                 assert!(listings.iter().all(|entry| entry.download_here().is_some()));
                 rig.app.extensions = ExtensionList::Fetched(listings);
-                rig.app.installed_extensions = vec![Installed { listing: stripper, exe: PathBuf::from("metadata-stripper.exe") }];
+                finish_extension_scan(&mut rig.app, vec![Installed { listing: stripper, exe: PathBuf::from("metadata-stripper.exe") }]);
             }
             shot(&mut rig.app, name);
         }

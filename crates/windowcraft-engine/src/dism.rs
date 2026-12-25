@@ -44,16 +44,6 @@ pub mod state {
     pub const STATE_INSTALL_PENDING: i32 = 5;
     pub const STATE_SUPERSEDED: i32 = 6;
     pub const STATE_PARTIALLY_INSTALLED: i32 = 7;
-
-    pub const NOT_PRESENT: i32 = STATE_NOT_PRESENT;
-    pub const UNINSTALL_PENDING: i32 = STATE_UNINSTALL_PENDING;
-    pub const STAGED: i32 = STATE_STAGED;
-    pub const REMOVED: i32 = STATE_REMOVED;
-    pub const RESOLVED: i32 = STATE_RESOLVED;
-    pub const INSTALLED: i32 = STATE_INSTALLED;
-    pub const INSTALL_PENDING: i32 = STATE_INSTALL_PENDING;
-    pub const SUPERSEDED: i32 = STATE_SUPERSEDED;
-    pub const PARTIALLY_INSTALLED: i32 = STATE_PARTIALLY_INSTALLED;
 }
 
 #[repr(C, packed)]
@@ -744,30 +734,14 @@ unsafe extern "system" fn progress_trampoline(current: u32, total: u32, user_dat
 
 impl MountedImage {
     pub fn mount(image: &Path, index: u32, directory: &Path) -> Result<Self> {
-        Self::mount_inner(image, index, directory, false, None)
+        Self::mount_inner(image, index, directory, false)
     }
 
     pub fn mount_read_only(image: &Path, index: u32, directory: &Path) -> Result<Self> {
-        Self::mount_inner(image, index, directory, true, None)
+        Self::mount_inner(image, index, directory, true)
     }
 
-    pub fn mount_with_progress(
-        image: &Path,
-        index: u32,
-        directory: &Path,
-        read_only: bool,
-        progress: &mut dyn FnMut(u32, u32),
-    ) -> Result<Self> {
-        Self::mount_inner(image, index, directory, read_only, Some(progress))
-    }
-
-    fn mount_inner(
-        image: &Path,
-        index: u32,
-        directory: &Path,
-        read_only: bool,
-        progress: Option<&mut dyn FnMut(u32, u32)>,
-    ) -> Result<Self> {
+    fn mount_inner(image: &Path, index: u32, directory: &Path, read_only: bool) -> Result<Self> {
         type Mount = unsafe extern "system" fn(
             PCWSTR, PCWSTR, u32, PCWSTR, i32, u32, HANDLE, Progress, *mut c_void,
         ) -> HRESULT;
@@ -777,13 +751,7 @@ impl MountedImage {
         let (wide_image, wide_directory) = (wide(image), wide(directory));
         let flags = if read_only { MOUNT_READ_ONLY } else { MOUNT_READ_WRITE };
 
-        let mut context = progress.map(|callback| ProgressContext { callback, panicked: None });
-        let (callback, user_data): (Progress, *mut c_void) = match context.as_mut() {
-            Some(ctx) => (Some(progress_trampoline), (&raw mut *ctx).cast()),
-            None => (None, core::ptr::null_mut()),
-        };
-
-        // SAFETY: Paths and optional `ProgressContext` outlive this synchronous call.
+        // SAFETY: Both paths outlive this synchronous call. No progress callback is registered.
         let status = unsafe {
             mount(
                 pcwstr(&wide_image),
@@ -793,17 +761,12 @@ impl MountedImage {
                 IDENTIFIER_INDEX,
                 flags,
                 HANDLE::default(),
-                callback,
-                user_data,
+                None,
+                core::ptr::null_mut(),
             )
         };
-        let mounted = status.is_ok().then(|| Self { api: api.clone(), path: directory.to_path_buf(), active: true });
-        if let Some(payload) = context.and_then(|ctx| ctx.panicked) {
-            // `mounted` drops here if the mount succeeded, discarding it cleanly.
-            std::panic::resume_unwind(payload);
-        }
         api.check(status, "DismMountImage", &image.display().to_string())?;
-        Ok(mounted.unwrap_or_else(|| Self { api, path: directory.to_path_buf(), active: true }))
+        Ok(Self { api, path: directory.to_path_buf(), active: true })
     }
 
     pub fn path(&self) -> &Path {

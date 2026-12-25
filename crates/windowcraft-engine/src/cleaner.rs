@@ -119,22 +119,25 @@ pub fn scan_dir(root: &Path) -> ScanResult {
     let Ok(entries) = fs::read_dir(root) else {
         return ScanResult::default();
     };
-    let entries: Vec<_> = entries.flatten().collect();
-    entries
-        .par_iter()
-        .map(|entry| {
-            let Ok(metadata) = fs::symlink_metadata(entry.path()) else {
-                return ScanResult::default();
-            };
-            if is_reparse_point(&metadata) {
-                ScanResult::default()
-            } else if metadata.is_dir() {
-                scan_dir(&entry.path())
-            } else {
-                ScanResult { bytes: metadata.len(), files: 1 }
-            }
-        })
-        .reduce(ScanResult::default, |a, b| ScanResult { bytes: a.bytes + b.bytes, files: a.files + b.files })
+    // On Windows directory enumeration already supplies sizes and link flags.
+    // Only directories need another lookup and a fresh check of their ancestors.
+    let mut total = ScanResult::default();
+    let mut directories = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(metadata) = entry.metadata() else { continue };
+        if is_reparse_point(&metadata) {
+            continue;
+        }
+        if metadata.is_dir() {
+            directories.push(entry.path());
+        } else {
+            total.bytes += metadata.len();
+            total.files += 1;
+        }
+    }
+    let nested = directories.par_iter().map(|path| scan_dir(path))
+        .reduce(ScanResult::default, |a, b| ScanResult { bytes: a.bytes + b.bytes, files: a.files + b.files });
+    ScanResult { bytes: total.bytes + nested.bytes, files: total.files + nested.files }
 }
 
 /// Empties a directory, keeping the directory itself. Files held open by

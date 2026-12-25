@@ -23,7 +23,7 @@ To reverse a change, uninstall an app you added or reinstall an app you removed.
 
 ## Check for upgrades
 
-Show Installed matches the catalog against the installed programs Windows lists in the registry. WinGet checks for upgrades separately. An arrow between two versions shows the installed version on the left and the available version on the right. If WinGet fails, read the warning before you rely on the list.
+Show Installed reads the programs Windows lists in the registry and matches them to catalog entries in the background. You can keep browsing the list while WindowCraft checks the versions. WinGet checks for upgrades separately. An arrow between two versions shows the installed version on the left and the available version on the right. If WinGet fails, read the warning before you rely on the list.
 
 Upgrade All asks the current manager to update every eligible package it manages. This includes packages outside your selection and the WindowCraft catalog.
 

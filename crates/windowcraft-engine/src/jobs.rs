@@ -59,7 +59,13 @@ impl LogRing {
     }
 
     pub fn snapshot(&self) -> Vec<String> {
-        self.inner.lock().map_or_else(|_| Vec::new(), |lines| lines.iter().cloned().collect())
+        self.tail(self.capacity)
+    }
+
+    pub fn tail(&self, count: usize) -> Vec<String> {
+        self.inner.lock().map_or_else(|_| Vec::new(), |lines| {
+            lines.range(lines.len().saturating_sub(count)..).cloned().collect()
+        })
     }
 
     pub fn len(&self) -> usize {
@@ -131,7 +137,7 @@ impl JobContext {
     pub fn progress(&self, fraction: f32, step: impl Into<String>) {
         let step = step.into();
         self.log.push(step.clone());
-        // A full channel means the UI already has a newer update queued.
+        // The log retains this step even when the channel is full.
         let _ = self.events.try_send(JobEvent::Progress { fraction: fraction.clamp(0.0, 1.0), step });
     }
 
@@ -182,10 +188,19 @@ where
         };
         // The final event must arrive even if the channel is momentarily full,
         // but a dropped receiver means nobody is listening any more.
-        let _ = sender.blocking_send(JobEvent::Finished { outcome });
+        let _ = context.events.blocking_send(JobEvent::Finished { outcome });
     });
-
-    JobHandle { events, cancel, log, worker: worker.ok() }
+    let worker = match worker {
+        Ok(worker) => Some(worker),
+        Err(error) => {
+            // No worker started, so the queue is empty and the UI would
+            // otherwise wait for completion indefinitely.
+            let failure = JobFailure::from_error(&crate::error::EngineError::io(name.to_owned(), error));
+            let _ = sender.try_send(JobEvent::Finished { outcome: Err(failure) });
+            None
+        }
+    };
+    JobHandle { events, cancel, log, worker }
 }
 
 #[cfg(test)]
@@ -211,6 +226,8 @@ mod tests {
         }
         assert_eq!(ring.len(), 3);
         assert_eq!(ring.snapshot(), ["997", "998", "999"]);
+        assert_eq!(ring.tail(2), ["998", "999"]);
+        assert!(ring.tail(0).is_empty());
     }
 
     #[test]

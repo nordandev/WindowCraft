@@ -6,7 +6,7 @@
 //! pointer down on the switch stretches the knob toward the middle over 120 ms;
 //! releasing inside publishes the next state, while dragging out cancels.
 
-use crate::theme::Palette;
+use crate::theme::{Palette, mix};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad};
 use iced::advanced::widget::{Tree, Widget, tree};
@@ -146,16 +146,6 @@ fn ease_out_quart(t: f32) -> f32 {
     1.0 - inverse * inverse * inverse * inverse
 }
 
-fn mix(a: Color, b: Color, k: f32) -> Color {
-    let k = k.clamp(0.0, 1.0);
-    Color {
-        r: a.r + (b.r - a.r) * k,
-        g: a.g + (b.g - a.g) * k,
-        b: a.b + (b.b - a.b) * k,
-        a: a.a + (b.a - a.a) * k,
-    }
-}
-
 pub fn toggle<'a, Message: Clone + 'a>(
     palette: Palette,
     on: bool,
@@ -286,7 +276,6 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Toggle<'_, Message> {
         _viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_mut::<State>();
-        let now = Instant::now();
         let motion = crate::smooth::motion_enabled();
         let over = cursor.is_over(layout.bounds().expand(2.0));
         if matches!(event, Event::Mouse(mouse::Event::ButtonPressed(_))) && state.focused {
@@ -307,7 +296,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Toggle<'_, Message> {
                 if state.down {
                     state.down = false;
                     if state.pressed {
-                        state.set_pressed(false, now, motion);
+                        state.set_pressed(false, Instant::now(), motion);
                         shell.request_redraw();
                     }
                 }
@@ -330,21 +319,21 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Toggle<'_, Message> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if over && !shell.is_event_captured() {
                     state.down = true;
-                    state.set_pressed(true, now, motion);
+                    state.set_pressed(true, Instant::now(), motion);
                     shell.capture_event();
                     shell.request_redraw();
                 }
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 if state.down && over != state.pressed {
-                    state.set_pressed(over, now, motion);
+                    state.set_pressed(over, Instant::now(), motion);
                     shell.request_redraw();
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.down => {
                 state.down = false;
                 if state.pressed {
-                    state.set_pressed(false, now, motion);
+                    state.set_pressed(false, Instant::now(), motion);
                     shell.request_redraw();
                 }
                 if over {
@@ -527,6 +516,13 @@ mod tests {
         let (messages, _) = send(&mut element, &mut tree, &up, outside);
         assert!(messages.is_empty());
         assert!(!tree.state.downcast_ref::<State>().down);
+
+        // Losing the window drops the press, so a later release does nothing.
+        let _ = send(&mut element, &mut tree, &down, inside);
+        let _ = send(&mut element, &mut tree, &Event::Window(window::Event::Unfocused), inside);
+        assert!(!tree.state.downcast_ref::<State>().pressed);
+        let (messages, _) = send(&mut element, &mut tree, &up, inside);
+        assert!(messages.is_empty());
     }
 
     #[test]

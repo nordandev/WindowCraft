@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.2.5"
+version = "2.2.6"
 edition = "2024"
 license = "MIT"
 authors = ["Nordan"]
@@ -124,12 +124,35 @@ opt-level = 2
 # The rasterizer runs every frame, so it trades size for speed.
 [profile.release.package.tiny-skia]
 opt-level = 3
+# Use the upstream release arithmetic for the rasterizer's 16-lane
+# pixel blends. Per-lane overflow traps prevent vectorization on x64.
+overflow-checks = false
 
 [profile.release.package.tiny-skia-path]
 opt-level = 3
 
 [profile.release.package.iced_tiny_skia]
 opt-level = 3
+
+[profile.release.package.iced_wgpu]
+opt-level = 2
+
+[profile.release.package.iced_renderer]
+opt-level = 2
+
+# Prepare text and submit GPU commands on the UI thread.
+[profile.release.package.cryoglyph]
+opt-level = 3
+
+[profile.release.package.wgpu-core]
+opt-level = 2
+
+# Font discovery runs before the first frame in both renderers.
+[profile.release.package.fontdb]
+opt-level = 2
+
+[profile.release.package.ttf-parser]
+opt-level = 2
 
 # Layout, text shaping and glyph rasterization also run on every animated
 # frame. At opt-level "z" they made scrolling and springs drop frames.

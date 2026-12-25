@@ -329,6 +329,30 @@ fn an_older_row_undo_survives_rolling_back_the_reapplication() {
 }
 
 #[test]
+fn rollback_clears_new_tweaks_and_preserves_a_previous_application() {
+    let rig = rig("mixed-rollback");
+    let activity = tweak(&rig, "activity");
+    let toggle = tweak(&rig, "show-ext");
+    let first = rig.engine.run("First", &[(toggle, TweakAction::Set(false))], &CancelToken::new(), |_, _| {}).unwrap();
+    let batch = [
+        (toggle, TweakAction::Set(true)),
+        (activity, TweakAction::Apply),
+        (tweak(&rig, "hidden-files"), TweakAction::Set(true)),
+    ];
+    let next = rig.engine.run("Mixed", &batch, &CancelToken::new(), |_, _| {}).unwrap();
+    assert_eq!(next.applied.len(), 3);
+    rig.engine.rollback_session(next.session).unwrap();
+    let remaining = rig.engine.store.applied().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].tweak_id, toggle.id);
+    assert_eq!(remaining[0].session, first.session);
+    assert_eq!(rig.engine.detect(toggle).unwrap(), Detection::NotApplied);
+    assert_eq!(dword(&rig, SYSTEM_POLICY, "PublishUserActivities"), None);
+    rig.engine.rollback_session(first.session).unwrap();
+    assert!(rig.engine.store.applied().unwrap().is_empty());
+}
+
+#[test]
 fn rolling_back_a_middle_application_keeps_the_earlier_snapshot() {
     let rig = rig("reapply-middle");
     let toggle = tweak(&rig, "show-ext");
@@ -1093,11 +1117,14 @@ fn failed_native_steps_never_schedule_an_unstarted_reinstall() {
 fn an_interrupted_reinstall_is_not_replayed_by_a_second_rollback() {
     let rig = rig("widget-interrupted");
     let widget = tweak(&rig, "widget");
-    let report = rig.engine.run("Widgets", &[(widget, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
+    let batch = [(widget, TweakAction::Apply), (tweak(&rig, "activity"), TweakAction::Apply)];
+    let report = rig.engine.run("Widgets", &batch, &CancelToken::new(), |_, _| {}).unwrap();
     *rig.native.fail_on.lock().unwrap() = Some(widget.undo[0].clone());
     assert!(rig.engine.rollback_session(report.session).is_err());
+    assert!(rig.engine.store.applied_state("activity").unwrap().is_some());
     *rig.native.fail_on.lock().unwrap() = None;
     rig.engine.rollback_session(report.session).unwrap();
+    assert!(rig.engine.store.applied_state("activity").unwrap().is_none());
     assert_eq!(session_state(&rig, report.session), SessionState::PartlyRolledBack);
     assert!(!rig.native.ran.lock().unwrap().contains(&widget.undo[0]));
 }

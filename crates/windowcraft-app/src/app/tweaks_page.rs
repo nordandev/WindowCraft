@@ -31,7 +31,7 @@ impl App {
         if let Some(tweak) = self.find_tweak(id)
             && tweak.kind == TweakKind::Action && !tweak.is_retired()
         {
-            return self.run_items(&tweak.name.clone(), vec![(tweak, TweakAction::Apply)]);
+            return self.run_items(&tweak.name.clone(), vec![(tweak.clone(), TweakAction::Apply)]);
         }
         Task::none()
     }
@@ -123,12 +123,12 @@ impl App {
                 });
             }
             TweaksMessage::Toggle(id, enabled) => {
-                if let Some(tweak) = self.find_tweak(&id) {
+                if let Some(tweak) = self.find_tweak(&id).cloned() {
                     return self.run_items_for(&tweak.name.clone(), Some(Queue::Tweaks), vec![(tweak, TweakAction::Set(enabled))]);
                 }
             }
             TweaksMessage::Segment(id, option) => {
-                if let Some(tweak) = self.find_tweak(&id) {
+                if let Some(tweak) = self.find_tweak(&id).cloned() {
                     return self.run_items_for(&tweak.name.clone(), Some(Queue::Tweaks), vec![(tweak, TweakAction::Select(option))]);
                 }
             }
@@ -151,7 +151,7 @@ impl App {
                 }
             }
             TweaksMessage::Undo(id) => {
-                if let Some(tweak) = self.find_tweak(&id) {
+                if let Some(tweak) = self.find_tweak(&id).cloned() {
                     let engine = self.engine.clone();
                     let lang = self.language;
                     return self.start_job(t(lang, Msg::JobUndoingChange), move |_| {

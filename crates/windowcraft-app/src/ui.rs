@@ -6,11 +6,15 @@ use crate::icons::Icon;
 use crate::press::{corners, press};
 use crate::smooth::smooth;
 use crate::theme::*;
+use iced::advanced::widget::{Operation, Tree, Widget};
+use iced::advanced::{Layout, layout, renderer};
 use iced::widget::text::{IntoFragment, LineHeight, Wrapping};
 use iced::widget::{
     Column, Space, Text, column, container, pick_list, progress_bar, row, scrollable, space, stack, text, tooltip,
 };
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Vector};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Rectangle, Renderer, Shadow, Size, Theme, Vector, mouse};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use windowcraft_config::NativeOp;
 
 pub type El<'a> = Element<'a, Message>;
@@ -118,6 +122,79 @@ pub fn group_titled_badged<'a>(p: Palette, title: impl IntoFragment<'a>, tag: El
     .into()
 }
 
+// Neither line wraps. Keep the paragraph width stable while the drawer
+// animates and let the enclosing container clip both lines to the row.
+struct RowLabels<'a>(Column<'a, Message>);
+
+impl Widget<Message, Theme, Renderer> for RowLabels<'_> {
+    fn children(&self) -> Vec<Tree> {
+        self.0.children()
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        self.0.diff(tree);
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.0.size()
+    }
+
+    fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
+        let max = limits.max();
+        let natural = layout::Limits::new(Size::ZERO, Size::new(f32::INFINITY, max.height));
+        let node = self.0.layout(tree, renderer, &natural);
+        if node.size().width <= max.width {
+            return node;
+        }
+        let clipped = |size: Size| Size::new(size.width.min(max.width), size.height);
+        let lines = node.children().iter().map(|line| {
+            layout::Node::new(clipped(line.size())).move_to(line.bounds().position())
+        });
+        layout::Node::with_children(clipped(node.size()), lines.collect())
+    }
+
+    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+        self.0.operate(tree, layout, renderer, operation);
+    }
+
+    fn draw(
+        &self, tree: &Tree, renderer: &mut Renderer, theme: &Theme, style: &renderer::Style,
+        layout: Layout<'_>, cursor: mouse::Cursor, viewport: &Rectangle,
+    ) {
+        self.0.draw(tree, renderer, theme, style, layout, cursor, viewport);
+    }
+}
+
+#[test]
+fn unwrapped_labels_match_the_original_layout_while_resizing() {
+    use iced::advanced::renderer::{Headless as _, Renderer as _};
+    let mut renderer = crate::test_renderer();
+    let lines = || column![
+        body("A long application name for a narrow list", Color::WHITE).wrapping(Wrapping::None),
+        mono("Vendor.Package", Color::WHITE).wrapping(Wrapping::None),
+    ];
+    let mut render = |labels: El<'_>| {
+        let mut row: El<'_> = container(labels).width(Length::Fill).clip(true).into();
+        let mut tree = Tree::new(&row);
+        let viewport = Rectangle::with_size(Size::new(360.0, 48.0));
+        let mut frames = Vec::new();
+        for width in [340.0, 124.5, 37.0, 220.0] {
+            let limits = layout::Limits::new(Size::ZERO, Size::new(width, 48.0));
+            let node = row.as_widget_mut().layout(&mut tree, &renderer, &limits);
+            renderer.reset(viewport);
+            row.as_widget().draw(
+                &tree, &mut renderer, &Theme::Dark, &renderer::Style::default(),
+                Layout::new(&node), mouse::Cursor::Unavailable, &viewport,
+            );
+            frames.push((node.size(), renderer.screenshot(Size::new(540, 72), 1.5, Color::BLACK)));
+        }
+        frames
+    };
+    let original = render(lines().into());
+    let resized = render(Element::new(RowLabels(lines())));
+    assert!(original == resized, "the text, clipping or row height changed");
+}
+
 /// Standard row: optional leading control, title, monospace detail, trailing.
 pub fn list_row<'a>(
     p: Palette,
@@ -127,11 +204,8 @@ pub fn list_row<'a>(
     trailing: El<'a>,
     on_press: Option<Message>,
 ) -> El<'a> {
-    let label = container(
-        column![body(title, p.ink).wrapping(Wrapping::None), mono(detail, p.ink_tertiary).wrapping(Wrapping::None)].spacing(0),
-    )
-    .width(Length::Fill)
-    .clip(true);
+    let lines = column![body(title, p.ink).wrapping(Wrapping::None), mono(detail, p.ink_tertiary).wrapping(Wrapping::None)];
+    let label = container(Element::new(RowLabels(lines))).width(Length::Fill).clip(true);
     let mut content = row![].spacing(12).align_y(Alignment::Center);
     if let Some(leading) = leading {
         content = content.push(leading);
@@ -218,7 +292,9 @@ struct ButtonSize {
     gap: f32,
 }
 
-const BUTTON_REGULAR: ButtonSize = ButtonSize { height: CONTROL_HEIGHT, text: 13.0, icon: 15.0, padding: 14.0, gap: 7.0 };
+/// Text size of tabs and regular buttons.
+const LABEL_SIZE: f32 = 13.0;
+const BUTTON_REGULAR: ButtonSize = ButtonSize { height: CONTROL_HEIGHT, text: LABEL_SIZE, icon: 15.0, padding: 14.0, gap: 7.0 };
 const BUTTON_SMALL: ButtonSize = ButtonSize { height: 28.0, text: 12.0, icon: 13.0, padding: 11.0, gap: 6.0 };
 
 pub fn button<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, on_press: Option<Message>) -> El<'a> {
@@ -227,7 +303,7 @@ pub fn button<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, on
 
 /// Shared width for regular text buttons, including room for rounding.
 pub fn button_width(labels: &[&str]) -> f32 {
-    let widest = labels.iter().map(|label| text_width(label, BUTTON_REGULAR.text, SANS)).fold(0.0, f32::max);
+    let widest = labels.iter().map(|label| label_width(label)).fold(0.0, f32::max);
     (widest + 2.0 * BUTTON_REGULAR.padding + 2.0).ceil()
 }
 
@@ -261,6 +337,16 @@ fn tinted_button_labels_keep_their_contrast_on_cards_and_dialogs() {
     }
 }
 
+#[test]
+fn a_remembered_label_width_matches_a_fresh_measurement() {
+    for label in ["OK", "Einstellungen", "Налаштування", "OK"] {
+        assert_eq!(label_width(label), measure_label(label), "{label}");
+        assert_eq!(label_width(label), measure_label(label), "{label} from the table");
+    }
+    assert!(label_width("Einstellungen") > label_width("OK"));
+    assert_eq!(tab_width(&["OK"], 104.0), 104.0, "a short label keeps the minimum");
+}
+
 fn button_sized<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, on_press: Option<Message>, size: ButtonSize, width: Length) -> El<'a> {
     let (fill, ink, border): (Background, Color, Color) = if on_press.is_none() && tone != Tone::Active {
         // A disabled button fades as a whole, so it does not read as a
@@ -291,16 +377,20 @@ fn button_sized<'a>(p: Palette, label: &'a str, icon: Option<Icon>, tone: Tone, 
         content = content.push(icon.view(size.icon, ink));
     }
     content = content.push(text(label).size(size.text).color(ink).font(weight));
-    press(container(content).center_x(width).center_y(size.height).padding([0.0, size.padding]).style(move |_| container::Style {
-        background: Some(fill),
-        border: Border { color: border, width: 1.0, radius: CONTROL_RADIUS.into() },
-        ..container::Style::default()
-    }))
-    .colors(hover_tint(p), press_tint(p))
-    .radius(CONTROL_RADIUS)
-    .answer(match &on_press { Some(Message::Answer(accepted)) => Some(*accepted), _ => None })
-    .on_press_maybe(on_press)
-    .into()
+    let mut button = container(content).center_x(width).center_y(size.height).padding([0.0, size.padding]);
+    if tone != Tone::Quiet {
+        button = button.style(move |_| container::Style {
+            background: Some(fill),
+            border: Border { color: border, width: 1.0, radius: CONTROL_RADIUS.into() },
+            ..container::Style::default()
+        });
+    }
+    press(button)
+        .colors(hover_tint(p), press_tint(p))
+        .radius(CONTROL_RADIUS)
+        .answer(match &on_press { Some(Message::Answer(accepted)) => Some(*accepted), _ => None })
+        .on_press_maybe(on_press)
+        .into()
 }
 
 /// Buttons joined into one control, for a set of alternatives such as presets.
@@ -369,22 +459,38 @@ fn chip_sized<'a>(p: Palette, label: String, active: bool, on_press: Message, he
 /// label on one line. The labels are shaped with the real font, so a long
 /// German or Ukrainian label gets the room it needs.
 pub fn tab_width(labels: &[&str], minimum: f32) -> f32 {
-    labels.iter().map(|label| text_width(label, 13.0, SANS) + TAB_PADDING).fold(minimum, f32::max).ceil()
+    labels.iter().map(|label| label_width(label) + TAB_PADDING).fold(minimum, f32::max).ceil()
 }
 
 /// Space on both sides of a tab label together.
 const TAB_PADDING: f32 = 24.0;
 
-/// Width of one line of text in `font` at `size` pixels.
-pub fn text_width(content: &str, size: f32, font: iced::Font) -> f32 {
+/// Width of a control label on one line. Views ask on every rebuild and
+/// shaping is slow, so each text is measured once. Only fixed interface
+/// texts come through here, so the table stays small.
+fn label_width(label: &str) -> f32 {
+    thread_local! {
+        static WIDTHS: RefCell<HashMap<String, f32>> = RefCell::default();
+    }
+    WIDTHS.with_borrow_mut(|widths| {
+        if let Some(width) = widths.get(label) {
+            return *width;
+        }
+        let width = measure_label(label);
+        widths.insert(label.to_owned(), width);
+        width
+    })
+}
+
+fn measure_label(content: &str) -> f32 {
     use iced::advanced::graphics::text::Paragraph;
     use iced::advanced::text::{self as core_text, Paragraph as _};
     Paragraph::with_text(core_text::Text {
         content,
         bounds: iced::Size::INFINITE,
-        size: size.into(),
+        size: LABEL_SIZE.into(),
         line_height: LineHeight::default(),
-        font,
+        font: SANS,
         align_x: core_text::Alignment::Default,
         align_y: iced::alignment::Vertical::Top,
         shaping: core_text::Shaping::Advanced,

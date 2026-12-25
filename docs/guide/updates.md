@@ -12,7 +12,7 @@ The Active badge is an estimate based on three registry values. WindowCraft chec
 | --- | ---: | --- |
 | Default | 13 | Removes the policy and preference values listed below, restores startup types and enables update tasks where Windows allows it. |
 | Security / Recommended | 13 | Requests a 365-day feature update delay and a four-day quality update delay. Excludes drivers and requests that Windows avoid restarting while a user is signed in. |
-| Stay on this Windows version | 9 | Targets the current Windows 11 release. Keeps driver restrictions and existing quality deferrals. Check that Microsoft still supports the release. |
+| Stay on this Windows version (security updates) | 9 | Targets the current Windows 11 release. Keeps driver restrictions and existing quality deferrals. Check that Microsoft still supports the release. |
 | Disable ALL Updates | 1 | Requests that Windows stop automatic updates, stops and disables the update services, disables available tasks and clears the update cache. This can prevent security fixes from reaching the PC. |
 
 WindowCraft asks for confirmation before disabling updates. Unattended `--run` refuses that mode. Rolling back restores the recorded settings but cannot bring back deleted files from `%SystemRoot%\SoftwareDistribution`. The result includes a count of skipped files.

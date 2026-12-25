@@ -19,8 +19,8 @@ pub(super) fn inspector(app: &App, p: Palette) -> El<'_> {
         Some(Inspected::Tweak(id)) => {
             if let Some(tweak) = app.find_tweak(id) {
                 let (name, detail) = i18n::display_toggle(app.language, id).unwrap_or((tweak.name.as_str(), tweak.description.as_str()));
-                content = content.push(strong(name.to_owned(), p.ink));
-                content = content.push(caption(detail.to_owned(), p.ink_secondary));
+                content = content.push(strong(name, p.ink));
+                content = content.push(caption(detail, p.ink_secondary));
                 if let Some(notice) = tweak.notice.clone() {
                     content = content.push(banner(p, Icon::Alert, p.amber, notice, Vec::new(), None));
                 }

@@ -10,6 +10,7 @@
 
 use iced::futures::channel::mpsc;
 use iced::{Subscription, window};
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{DWM_TIMING_INFO, DwmGetCompositionTimingInfo};
@@ -20,6 +21,12 @@ const FALLBACK_PERIOD: Duration = Duration::from_micros(16_667);
 /// Wake this long after the blank, so timer jitter never lands a wake on the
 /// wrong side of it.
 const PHASE: Duration = Duration::from_micros(1_000);
+
+thread_local! {
+    /// The last question and its answer. Every widget that moves in one frame
+    /// asks with the same instant, and one DWM call serves them all.
+    static LAST: Cell<Option<(Instant, Instant)>> = const { Cell::new(None) };
+}
 
 /// The redraw an animation asks for after drawing the frame at `now`.
 pub fn next_redraw(now: Instant) -> window::RedrawRequest {
@@ -63,10 +70,15 @@ fn timing() -> Option<(Instant, Duration)> {
 
 /// The first wake time after `after` that sits just past a vertical blank.
 pub fn next_frame(after: Instant) -> Instant {
-    let Some((vblank, period)) = timing() else {
-        return after + FALLBACK_PERIOD;
+    if let Some((asked, wake)) = LAST.get() && asked == after {
+        return wake;
+    }
+    let wake = match timing() {
+        Some((vblank, period)) => next_after(vblank + PHASE, period, after),
+        None => after + FALLBACK_PERIOD,
     };
-    next_after(vblank + PHASE, period, after)
+    LAST.set(Some((after, wake)));
+    wake
 }
 
 fn next_after(anchor: Instant, period: Duration, after: Instant) -> Instant {
@@ -122,5 +134,14 @@ mod tests {
         let wake = next_frame(now);
         assert!(wake > now);
         assert!(wake - now <= Duration::from_millis(51), "{:?}", wake - now);
+    }
+
+    #[test]
+    fn widgets_of_one_frame_share_a_wake_and_the_next_frame_gets_its_own() {
+        let now = Instant::now();
+        let wake = next_frame(now);
+        assert_eq!(next_frame(now), wake);
+        let later = now + Duration::from_millis(60);
+        assert!(next_frame(later) > later, "an old answer would lie in the past");
     }
 }

@@ -2,7 +2,7 @@
 //! Headless per-frame CPU cost of the desktop interface.
 //!
 //! Run in release with
-//! `cargo test --release -p windowcraft-app --test frame_bench -- --ignored --nocapture`.
+//! `cargo test --release --locked -p windowcraft-app --test frame_bench -- --ignored --nocapture --test-threads=1`.
 //!
 //! `iced` does not re-export `iced_runtime`, so `Ui` below repeats what
 //! `iced_runtime::UserInterface` does for the base layer: diff the cached
@@ -10,15 +10,16 @@
 //! Overlays are asked for before every event, as the runtime does, but never
 //! laid out or drawn; the bench reports whether any page produced one.
 //!
-//! Rasterization goes through `Headless::screenshot`. It repaints the whole
-//! surface on every call, so the damage tracking of the windowed compositor is
-//! bypassed, and it also allocates a fresh buffer and converts it to RGBA. The
-//! cost of that copy is measured on its own and printed next to the tables.
+//! By default the benchmark uses `Headless::screenshot` for comparison with
+//! older runs. Set WINDOWCRAFT_BENCH_RENDERER to tiny-skia or wgpu to draw
+//! into a persistent surface instead. Both paths repaint the full window.
+//! The GPU timer waits for submission to finish, without a display or vsync.
 //!
 //! Animation time comes from a virtual clock that advances 16 ms per frame, so
 //! the frame counts are deterministic. Only the wall-clock timings vary.
 
 use iced::advanced::clipboard;
+use iced::advanced::graphics::{self, Viewport};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Headless};
 use iced::advanced::widget::Tree;
@@ -110,6 +111,111 @@ impl Clock {
 
 fn send(app: &mut App, message: Message) {
     drop(app.update(message));
+}
+
+/// Time the UI thread separately from the compositor and screenshot copy.
+#[test]
+#[ignore = "benchmark, run in release with --ignored --nocapture"]
+fn interaction_bench() {
+    let mut rig = rig("interactionbench");
+    let app = &mut rig.app;
+    let renderer = software_renderer();
+    let mut tree = Tree::empty();
+    let mut search = Series::default();
+    let mut rebuild = Series::default();
+    let mut typing = Series::default();
+    let mut clear = Series::default();
+    let queries = ["m", "mi", "mic", "micro", "microsoft", "t", "te", "tel", "telemetry", "browser mozilla", ""];
+    for i in 0..WARMUP + ITERATIONS {
+        let start = Instant::now();
+        for query in queries {
+            let key = Instant::now();
+            send(app, Message::Query(query.to_owned()));
+            if i >= WARMUP && !query.is_empty() {
+                search.push(key.elapsed());
+            }
+            black_box(&app.hits);
+            let (ui, _) = Ui::build(views::view(app), WINDOW, tree, &renderer);
+            tree = ui.into_tree();
+            if i >= WARMUP && query.is_empty() {
+                clear.push(key.elapsed());
+            }
+        }
+        if i >= WARMUP {
+            typing.push(start.elapsed());
+        }
+        let start = Instant::now();
+        let (ui, _) = Ui::build(views::view(app), WINDOW, tree, &renderer);
+        tree = ui.into_tree();
+        if i >= WARMUP {
+            rebuild.push(start.elapsed());
+        }
+    }
+    for (name, samples) in [
+        ("Query", search),
+        ("Typing sequence", typing),
+        ("Clear and return", clear),
+        ("Applications rebuild", rebuild),
+    ] {
+        println!("{name}: {:.4} ms median, {:.4} ms p95", samples.median(), samples.p95());
+    }
+}
+
+/// Time pointer routing and hit testing separately from painting a frame.
+#[test]
+#[ignore = "benchmark, run in release with --ignored --nocapture"]
+fn pointer_bench() {
+    let rig = rig("pointerbench");
+    let renderer = software_renderer();
+    let (mut ui, _) = Ui::build(views::view(&rig.app), WINDOW, Tree::empty(), &renderer);
+    let mut messages = Vec::new();
+    let mut samples = Series::default();
+    let viewport = Rectangle::with_size(WINDOW);
+    for pass in 0..WARMUP + ITERATIONS {
+        let start = Instant::now();
+        for step in 0..100 {
+            let y = if pass % 2 == 0 { step } else { 99 - step };
+            let position = Point::new(content_center().x, 208.0 + y as f32 * 5.0);
+            let cursor = mouse::Cursor::Available(position);
+            ui.update(&Event::Mouse(mouse::Event::CursorMoved { position }), cursor, &renderer, &mut messages);
+            black_box(ui.root.as_widget().mouse_interaction(&ui.tree, Layout::new(&ui.base), cursor, &viewport, &renderer));
+        }
+        if pass >= WARMUP {
+            samples.push(start.elapsed());
+        }
+    }
+    assert!(messages.is_empty());
+    println!("100 pointer moves: {:.4} ms median, {:.4} ms p95", samples.median(), samples.p95());
+}
+
+#[test]
+fn cached_rows_follow_scroll_and_forget_clicks_during_search() {
+    use windowcraft_app::app::AppsMessage;
+    let mut rig = rig("cachedclick");
+    let app = &mut rig.app;
+    let renderer = software_renderer();
+    let mut messages = Vec::new();
+    let (mut ui, _) = Ui::build(views::view(app), WINDOW, Tree::empty(), &renderer);
+    let cursor = mouse::Cursor::Available(Point::new(content_center().x, 218.0));
+    let down = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    let up = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+    let wheel = Event::Mouse(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Pixels { x: 0.0, y: -49.0 } });
+    for expected in ["brave", "chrome"] {
+        ui.update(&down, cursor, &renderer, &mut messages);
+        ui.update(&up, cursor, &renderer, &mut messages);
+        assert!(matches!(messages.pop(), Some(Message::Apps(AppsMessage::Toggled(id))) if id == expected));
+        ui.update(&wheel, cursor, &renderer, &mut messages);
+    }
+
+    ui.update(&down, cursor, &renderer, &mut messages);
+    let mut tree = ui.into_tree();
+    for query in ["firefox", ""] {
+        send(app, Message::Query(query.into()));
+        tree = Ui::build(views::view(app), WINDOW, tree, &renderer).0.into_tree();
+    }
+    let (mut ui, _) = Ui::build(views::view(app), WINDOW, tree, &renderer);
+    ui.update(&up, cursor, &renderer, &mut messages);
+    assert!(messages.is_empty(), "a hidden row activated on release");
 }
 
 /// Sends frames until every channel rests and returns how many it took.
@@ -227,22 +333,110 @@ struct Surface {
     renderer: Renderer,
     scale: f32,
     physical: Size<u32>,
+    target: Target,
+}
+
+enum Target {
+    Screenshot,
+    Cpu(tiny_skia::Pixmap, tiny_skia::Mask),
+    Gpu(wgpu::Device, wgpu::TextureView),
+}
+
+const FORMAT: wgpu::TextureFormat = if graphics::color::GAMMA_CORRECTION {
+    wgpu::TextureFormat::Bgra8UnormSrgb
+} else {
+    wgpu::TextureFormat::Bgra8Unorm
+};
+
+async fn gpu_surface(size: Size<u32>) -> (Renderer, Target) {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::DX12,
+        flags: wgpu::InstanceFlags::empty(),
+        ..Default::default()
+    });
+    let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    }).await.unwrap();
+    let info = adapter.get_info();
+    assert_ne!(info.device_type, wgpu::DeviceType::Cpu, "hardware adapter required");
+    println!("Adapter: {} ({:?})", info.name, info.backend);
+    let (device, queue) = adapter.request_device(&wgpu::DeviceDescriptor {
+        required_limits: wgpu::Limits { max_bind_groups: 2, max_non_sampler_bindings: 2048, ..Default::default() },
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
+        ..Default::default()
+    }).await.unwrap();
+    let engine = iced_wgpu::Engine::new(
+        &adapter,
+        device.clone(),
+        queue,
+        FORMAT,
+        Some(graphics::Antialiasing::MSAAx4),
+        graphics::Shell::headless(),
+    );
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("frame benchmark"),
+        size: wgpu::Extent3d { width: size.width, height: size.height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let renderer = iced_wgpu::Renderer::new(engine, SANS, iced::Pixels(TEXT_SIZE));
+    (Renderer::Primary(renderer), Target::Gpu(device, texture.create_view(&Default::default())))
 }
 
 impl Surface {
     fn new(scale: f32) -> Self {
-        let renderer = software_renderer();
         let physical =
             Size::new((WINDOW.width * scale).round() as u32, (WINDOW.height * scale).round() as u32);
-        Self { renderer, scale, physical }
+        let (renderer, target) = match std::env::var("WINDOWCRAFT_BENCH_RENDERER").as_deref() {
+            Ok("tiny-skia") => (
+                software_renderer(),
+                Target::Cpu(
+                    tiny_skia::Pixmap::new(physical.width, physical.height).unwrap(),
+                    tiny_skia::Mask::new(physical.width, physical.height).unwrap(),
+                ),
+            ),
+            Ok("wgpu") => tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(gpu_surface(physical)),
+            Err(std::env::VarError::NotPresent) => (software_renderer(), Target::Screenshot),
+            _ => panic!("WINDOWCRAFT_BENCH_RENDERER must be tiny-skia or wgpu"),
+        };
+        Self { renderer, scale, physical, target }
     }
 
     fn raster(&mut self, background: Color) -> Duration {
         let start = Instant::now();
-        let pixels = self.renderer.screenshot(self.physical, self.scale, background);
-        let elapsed = start.elapsed();
-        black_box(pixels);
-        elapsed
+        let viewport = Viewport::with_physical_size(self.physical, self.scale);
+        match (&mut self.renderer, &mut self.target) {
+            (Renderer::Secondary(renderer), Target::Cpu(pixels, mask)) => {
+                renderer.draw(&mut pixels.as_mut(), mask, &viewport, &[Rectangle::with_size(WINDOW)], background);
+                black_box(pixels);
+            }
+            (Renderer::Primary(renderer), Target::Gpu(device, view)) => {
+                renderer.present(Some(background), FORMAT, view, &viewport);
+                device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            }
+            (renderer, Target::Screenshot) => {
+                let pixels = renderer.screenshot(self.physical, self.scale, background);
+                let elapsed = start.elapsed();
+                black_box(pixels);
+                return elapsed;
+            }
+            _ => unreachable!("renderer and target are created together"),
+        }
+        start.elapsed()
+    }
+
+    fn warm_gpu(&mut self, background: Color) {
+        if matches!(self.target, Target::Gpu(..)) {
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(1) {
+                self.raster(background);
+            }
+        }
     }
 }
 
@@ -288,6 +482,30 @@ fn copy_overhead(physical: Size<u32>) -> Series {
 
 #[derive(Default)]
 struct Series(Vec<f64>);
+
+#[test]
+#[ignore = "benchmark, run in release with --ignored --nocapture"]
+fn installed_bench() {
+    use windowcraft_engine::packages::{self, InstalledProgram};
+    let catalog = Catalog::load().unwrap();
+    let programs: Vec<_> = (0..400)
+        .map(|i| InstalledProgram {
+            name: format!("Vendor {} (x64) {i}", catalog.apps[i % catalog.apps.len()].name),
+            version: i.to_string(),
+        })
+        .collect();
+    let mut samples = Series::default();
+    for i in 0..WARMUP + ITERATIONS {
+        let start = Instant::now();
+        let versions = packages::installed_versions(&catalog.apps, &programs);
+        let elapsed = start.elapsed();
+        assert!(!black_box(versions).is_empty());
+        if i >= WARMUP {
+            samples.push(elapsed);
+        }
+    }
+    println!("Installed versions: {:.4} ms median, {:.4} ms p95", samples.median(), samples.p95());
+}
 
 impl Series {
     fn push(&mut self, duration: Duration) {
@@ -374,6 +592,9 @@ fn bench_page(app: &mut App, page: Page, surface: &mut Surface, clock: &mut Cloc
         let start = Instant::now();
         ui.draw(&mut surface.renderer, &paint.theme, &paint.style, cursor);
         let record = start.elapsed();
+        if page == Page::Applications && i == 0 {
+            surface.warm_gpu(paint.background);
+        }
         let raster = surface.raster(paint.background);
         tree = ui.into_tree();
         if i >= WARMUP {
@@ -519,9 +740,12 @@ fn bench_drawer(app: &mut App, surface: &mut Surface, clock: &mut Clock) -> Draw
     // Warm the tree and the glyph cache with the closed state.
     let paint = paint(app);
     let mut tree = Tree::empty();
-    for _ in 0..WARMUP {
+    for i in 0..WARMUP {
         let (ui, _) = Ui::build(views::view(app), WINDOW, tree, &surface.renderer);
         ui.draw(&mut surface.renderer, &paint.theme, &paint.style, mouse::Cursor::Unavailable);
+        if i == 0 {
+            surface.warm_gpu(paint.background);
+        }
         surface.raster(paint.background);
         tree = ui.into_tree();
     }
@@ -671,15 +895,22 @@ fn frame_bench() {
             surface.physical.height,
             page_rig.app.palette().dark
         );
-        let copy = copy_overhead(surface.physical);
-        println!(
-            "screenshot buffer + RGBA copy alone: {:.2} ms median, {:.2} ms p95 (included in raster)",
-            copy.median(),
-            copy.p95()
-        );
+        if matches!(surface.target, Target::Screenshot) {
+            let copy = copy_overhead(surface.physical);
+            println!(
+                "screenshot buffer + RGBA copy alone: {:.2} ms median, {:.2} ms p95 (included in raster)",
+                copy.median(),
+                copy.p95()
+            );
+        } else {
+            println!("Persistent target: {}", surface.renderer.name());
+        }
         println!();
-        let rows: Vec<(Page, PageRow)> =
-            Page::ALL.iter().map(|page| (*page, bench_page(&mut page_rig.app, *page, &mut surface, &mut clock))).collect();
+        let rows: Vec<(Page, PageRow)> = Page::ALL
+            .into_iter()
+            .chain([Page::Settings])
+            .map(|page| (page, bench_page(&mut page_rig.app, page, &mut surface, &mut clock)))
+            .collect();
         print_pages(&rows);
         println!();
 
@@ -689,5 +920,11 @@ fn frame_bench() {
         let mut drawer_surface = Surface::new(scale);
         let run = bench_drawer(&mut drawer_rig.app, &mut drawer_surface, &mut drawer_clock);
         print_drawer(&run);
+        // Fixed work per renderer and scale. Count every frame of the
+        // animation, including the first response to the Inspect message.
+        let rebuild: f64 = rows.iter().map(|(_, row)| row.full.median()).sum();
+        let scroll: f64 = rows.iter().map(|(_, row)| row.scroll_total.median()).sum();
+        let drawer = run.message_frame.median() + run.total.0.iter().sum::<f64>();
+        println!("Frame totals in ms: rebuild {rebuild:.3}, wheel {scroll:.3}, drawer {drawer:.3}");
     }
 }

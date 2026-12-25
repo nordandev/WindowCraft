@@ -37,7 +37,7 @@ const MAX_STEP_SECONDS: f32 = 1.0 / 24.0;
 const MAX_PENDING_PIXELS: f32 = 2400.0;
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
-static LINE_PIXELS: AtomicU32 = AtomicU32::new(20);
+const LINE_PIXELS: u32 = 20;
 static LINES_PER_NOTCH: AtomicU32 = AtomicU32::new(3);
 
 /// Turns easing on or off, for example when Windows animations are off.
@@ -56,7 +56,7 @@ pub fn set_lines_per_notch(lines: u32) {
 }
 
 fn notch_pixels() -> f32 {
-    (LINE_PIXELS.load(Ordering::Relaxed) * LINES_PER_NOTCH.load(Ordering::Relaxed)) as f32
+    (LINE_PIXELS * LINES_PER_NOTCH.load(Ordering::Relaxed)) as f32
 }
 
 pub struct Smooth<'a, Message> {
@@ -272,7 +272,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Smooth<'_, Message> {
         match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => state.modifiers = *modifiers,
             Event::Mouse(mouse::Event::WheelScrolled { delta: ScrollDelta::Lines { x, y } })
-                if ENABLED.load(Ordering::Relaxed) && !shell.is_event_captured() =>
+                if motion_enabled() && !shell.is_event_captured() =>
             {
                 if let Some(position) = cursor.position_over(layout.bounds()) {
                     // Shift turns a vertical wheel sideways, as the scrollable does for lines.

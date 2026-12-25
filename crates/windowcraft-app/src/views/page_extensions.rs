@@ -23,7 +23,7 @@ pub(super) fn listing_row<'a>(app: &'a App, p: Palette, listing: &'a Listing) ->
     } else if listing.download_here().is_none() {
         lines = lines.push(caption(t(lang, Msg::ExtNotForThisPc), p.amber));
     }
-    let can_install = app.job.is_none() && !too_old && listing.download_here().is_some();
+    let can_install = app.extension_actions_enabled() && !too_old && listing.download_here().is_some();
     let install = small_button(
         p,
         t(lang, Msg::ExtInstall),
@@ -60,10 +60,11 @@ pub(super) fn link_rows<'a>(app: &'a App, p: Palette, installed: &'a Installed, 
     };
     let text = app.extension_link(&listing.id);
     let accepted = link.accepts(text);
+    let can_run = app.extension_actions_enabled() && accepted;
     let id = listing.id.clone();
     let field = text_input(extensions::localized(&link.placeholder, tag), text)
         .on_input(move |value| Message::Extension(ExtensionMessage::Link(id.clone(), value)))
-        .on_submit_maybe((app.job.is_none() && accepted).then(|| Message::Extension(ExtensionMessage::Run(listing.id.clone()))))
+        .on_submit_maybe(can_run.then(|| Message::Extension(ExtensionMessage::Run(listing.id.clone()))))
         .size(12)
         .font(MONO)
         .padding([6.0, 10.0])
@@ -76,7 +77,7 @@ pub(super) fn link_rows<'a>(app: &'a App, p: Palette, installed: &'a Installed, 
             value: p.ink,
             selection: Color { a: 0.35, ..p.accent },
         });
-    let run = (app.job.is_none() && accepted).then(|| Message::Extension(ExtensionMessage::Run(listing.id.clone())));
+    let run = can_run.then(|| Message::Extension(ExtensionMessage::Run(listing.id.clone())));
     let start = button(p, extensions::localized(&ui.button, tag), Some(Icon::Download), Tone::Primary, run);
     let mut entry = column![row![field, start].spacing(8).align_y(Alignment::Center)].spacing(6);
     if !text.trim().is_empty() && !accepted {
@@ -108,28 +109,15 @@ pub(super) fn installed_rows<'a>(app: &'a App, p: Palette, installed: &'a Instal
     let lang = app.language;
     let tag = lang.tag();
     let listing = &installed.listing;
-    let idle = app.job.is_none();
+    let idle = app.extension_actions_enabled();
     let mut rows = Vec::new();
     match &listing.ui {
         Some(ui) if ui.link.is_some() => rows.extend(link_rows(app, p, installed, ui)),
         Some(ui) => {
             let run = idle.then(|| Message::Extension(ExtensionMessage::Run(listing.id.clone())));
             let start = button(p, extensions::localized(&ui.button, tag), Some(Icon::Folder), Tone::Primary, run);
-            let trailing: El<'a> = match &ui.choices {
-                Some(choices) => {
-                    let options: Vec<Choice> = choices
-                        .options
-                        .iter()
-                        .map(|option| Choice { value: option.value.clone(), label: extensions::localized(&option.label, tag).to_owned() })
-                        .collect();
-                    let current = chosen(&options, app.extension_choice(installed).as_deref());
-                    let id = listing.id.clone();
-                    let list = select(p, options, current, move |choice: Choice| Message::Extension(ExtensionMessage::Choice(id.clone(), choice.value)));
-                    row![caption(extensions::localized(&choices.label, tag), p.ink_secondary), list, start]
-                        .spacing(8)
-                        .align_y(Alignment::Center)
-                        .into()
-                }
+            let trailing: El<'a> = match choice_list(app, p, installed, ui) {
+                Some(choices) => row![choices, start].spacing(8).align_y(Alignment::Center).into(),
                 None => start,
             };
             rows.push(setting_row(p, extensions::localized(&ui.title, tag), listing.summary(tag), trailing));

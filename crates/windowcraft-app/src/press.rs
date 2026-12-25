@@ -26,6 +26,7 @@ use iced::border::Radius;
 use iced::mouse::{self, Cursor};
 use iced::keyboard::{self, key};
 use iced::{Border, Color, Element, Event, Length, Rectangle, Renderer, Size, Theme, Transformation, Vector, window};
+use crate::theme::mix;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 use windowcraft_physics::PressTracker;
@@ -67,6 +68,8 @@ pub struct Press<'a, Message> {
 struct State {
     press: PressTracker,
     hovered: bool,
+    /// The left button went down inside, so this surface or something in it may be dragged.
+    held: bool,
     /// Tint level when the hover last changed, and when that was.
     fade_from: f32,
     fade_start: Option<Instant>,
@@ -74,6 +77,17 @@ struct State {
     press_from: f32,
     press_start: Option<Instant>,
     focused: bool,
+}
+
+/// A hidden list keeps its text layout, but must forget focus and any
+/// unfinished click before another view takes over pointer and key events.
+pub(crate) fn reset_interaction(tree: &mut Tree) {
+    if tree.tag == tree::Tag::of::<State>() {
+        *tree.state.downcast_mut::<State>() = State::default();
+    }
+    for child in &mut tree.children {
+        reset_interaction(child);
+    }
 }
 
 impl Focusable for State {
@@ -117,8 +131,7 @@ impl State {
     fn press_level(&self, now: Instant) -> f32 {
         let target = if self.press.is_pressed() { 1.0 } else { 0.0 };
         let Some(start) = self.press_start else { return target };
-        let length = if target > self.press_from { PRESS_IN } else { PRESS_OUT };
-        let t = now.saturating_duration_since(start).as_secs_f32() / length.as_secs_f32();
+        let t = now.saturating_duration_since(start).as_secs_f32() / self.press_length().as_secs_f32();
         if t >= 1.0 {
             return target;
         }
@@ -126,8 +139,12 @@ impl State {
         self.press_from + (target - self.press_from) * eased
     }
 
+    fn press_length(&self) -> Duration {
+        if self.press.is_pressed() && self.press_from < 1.0 { PRESS_IN } else { PRESS_OUT }
+    }
+
     fn pressing(&self, now: Instant) -> bool {
-        self.press_start.is_some_and(|start| now.saturating_duration_since(start) < PRESS_OUT)
+        self.press_start.is_some_and(|start| now.saturating_duration_since(start) < self.press_length())
     }
 
     /// Call after the press changed; `was` is the level drawn before it.
@@ -137,35 +154,15 @@ impl State {
     }
 }
 
-/// Radii for a fill drawn over `bounds`: the slot's own when the fill covers
-/// the whole slot, otherwise `fallback` on every corner.
-fn radius_for(bounds: Rectangle, fallback: f32) -> Radius {
-    match SLOT.with(Cell::get) {
-        Some((slot, radius))
-            if (slot.x - bounds.x).abs() < 0.5
-                && (slot.y - bounds.y).abs() < 0.5
-                && (slot.width - bounds.width).abs() < 0.5
-                && (slot.height - bounds.height).abs() < 0.5 =>
-        {
-            radius
-        }
-        _ => fallback.into(),
-    }
-}
-
-/// True when `bounds` covers the `corners` slot being drawn, that is a row of a grouped list.
-fn in_slot(bounds: Rectangle) -> bool {
-    SLOT.with(Cell::get).is_some_and(|(slot, _)| {
-        (slot.x - bounds.x).abs() < 0.5
-            && (slot.y - bounds.y).abs() < 0.5
-            && (slot.width - bounds.width).abs() < 0.5
-            && (slot.height - bounds.height).abs() < 0.5
-    })
-}
-
-fn mix(a: Color, b: Color, k: f32) -> Color {
-    let k = k.clamp(0.0, 1.0);
-    Color { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k, a: a.a + (b.a - a.a) * k }
+/// Radii of the `corners` slot being drawn when `bounds` covers all of it,
+/// that is when it is a row of a grouped list.
+fn slot_radius(bounds: Rectangle) -> Option<Radius> {
+    let (slot, radius) = SLOT.with(Cell::get)?;
+    let covers = (slot.x - bounds.x).abs() < 0.5
+        && (slot.y - bounds.y).abs() < 0.5
+        && (slot.width - bounds.width).abs() < 0.5
+        && (slot.height - bounds.height).abs() < 0.5;
+    covers.then_some(radius)
 }
 
 pub fn press<'a, Message>(content: impl Into<Element<'a, Message>>) -> Press<'a, Message> {
@@ -266,6 +263,20 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
         if self.inert && !matches!(event, Event::Window(_)) {
             return;
         }
+        let bounds = layout.bounds();
+        let over = cursor.is_over(bounds);
+        let state = tree.state.downcast_mut::<State>();
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if over => state.held = true,
+            // Nothing inside can react to a pointer that stays elsewhere, and
+            // a long list has hundreds of these. Leaving and dragging still arrive.
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::WheelScrolled { .. })
+                if !over && !state.hovered && !state.held =>
+            {
+                return;
+            }
+            _ => {}
+        }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -277,40 +288,44 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
             viewport,
         );
 
-        let bounds = layout.bounds();
         let state = tree.state.downcast_mut::<State>();
-        let now = Instant::now();
-        let was_pressed = state.press.is_pressed();
-        let level_before = state.press_level(now);
         let motion = crate::smooth::motion_enabled();
+        let was_pressed = state.press.is_pressed();
+        // The press only changes while the button is held, so other events never read the clock.
+        let before = state.held.then(|| {
+            let now = Instant::now();
+            (state.press_level(now), now)
+        });
 
         if let Event::Window(window::Event::Unfocused) = event {
-            if state.press.is_down() {
+            state.held = false;
+            if state.press.is_down() && let Some((level, now)) = before {
                 state.press.cancel();
-                state.press_changed(level_before, now, motion);
+                state.press_changed(level, now, motion);
                 shell.request_redraw();
             }
             return;
         }
 
+        // `draw` paints neither the hover nor the press of a surface without an action.
+        let live = self.on_press.is_some();
         if let Event::Window(window::Event::RedrawRequested(frame)) = event {
-            let hover_moving = self.hover.is_some() && state.fading(*frame);
-            let press_moving = state.pressing(*frame);
-            if hover_moving || press_moving {
+            let fading = state.fading(*frame);
+            let pressing = state.pressing(*frame);
+            if live && ((fading && self.hover.is_some()) || pressing) {
                 shell.request_redraw_at(crate::vsync::next_redraw(*frame));
             }
-            if !hover_moving {
+            if !fading {
                 state.fade_start = None;
             }
-            if !press_moving {
+            if !pressing {
                 state.press_start = None;
             }
         }
 
-        let over = cursor.is_over(bounds);
         if over != state.hovered {
-            state.set_hovered(over, Instant::now(), crate::smooth::motion_enabled());
-            if self.hover.is_some() {
+            state.set_hovered(over, Instant::now(), motion);
+            if live && self.hover.is_some() {
                 shell.request_redraw();
             }
         }
@@ -346,18 +361,12 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
                 }
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                if state.press.is_down() {
-                    let before = state.press.is_pressed();
-                    state.press.pointer_move(
-                        f64::from(position.x - bounds.x),
-                        f64::from(position.y - bounds.y),
-                        f64::from(bounds.width),
-                        f64::from(bounds.height),
-                    );
-                    if before != state.press.is_pressed() {
-                        shell.request_redraw();
-                    }
-                }
+                state.press.pointer_move(
+                    f64::from(position.x - bounds.x),
+                    f64::from(position.y - bounds.y),
+                    f64::from(bounds.width),
+                    f64::from(bounds.height),
+                );
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.press.is_down() => {
                 let activated = state.press.pointer_up();
@@ -370,9 +379,12 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
             _ => {}
         }
 
-        if state.press.is_pressed() != was_pressed {
-            state.press_changed(level_before, now, motion);
+        if let Some((level, now)) = before && state.press.is_pressed() != was_pressed {
+            state.press_changed(level, now, motion);
             shell.request_redraw();
+        }
+        if matches!(event, Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))) {
+            state.held = false;
         }
     }
 
@@ -391,7 +403,8 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
         let now = Instant::now();
         let press = if self.on_press.is_some() { state.press_level(now) } else { 0.0 };
         let hover = if self.on_press.is_some() { state.hover_level(now) } else { 0.0 };
-        let in_group = in_slot(bounds);
+        let slot = slot_radius(bounds);
+        let in_group = slot.is_some();
         // A row only deepens its own hover tint; a control blends toward its pressed color.
         let pressed = match (in_group, self.hover) {
             (true, Some(hover_color)) => Some(Color { a: (hover_color.a * ROW_PRESS_DEPTH).min(1.0), ..hover_color }),
@@ -407,13 +420,12 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
             _ => None,
         };
         // A row of a grouped list takes the corners of the group edge it touches.
-        let tint_bounds = bounds;
-        let radius = radius_for(bounds, self.radius);
+        let radius = slot.unwrap_or(self.radius.into());
 
         let paint = |renderer: &mut Renderer| {
             if let Some(color) = fill {
                 renderer.fill_quad(
-                    Quad { bounds: tint_bounds, border: Border { radius, ..Border::default() }, snap: false, ..Quad::default() },
+                    Quad { bounds, border: Border { radius, ..Border::default() }, snap: false, ..Quad::default() },
                     color,
                 );
             }
@@ -450,12 +462,13 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Press<'_, Message> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        if self.inert {
+        let over = cursor.is_over(layout.bounds());
+        if self.inert || (!over && !tree.state.downcast_ref::<State>().held) {
             return mouse::Interaction::None;
         }
         let inner =
             self.content.as_widget().mouse_interaction(&tree.children[0], layout, cursor, viewport, renderer);
-        if inner == mouse::Interaction::None && self.on_press.is_some() && cursor.is_over(layout.bounds()) {
+        if inner == mouse::Interaction::None && self.on_press.is_some() && over {
             mouse::Interaction::Pointer
         } else {
             inner
@@ -613,11 +626,11 @@ mod tests {
     fn a_fill_takes_the_slot_corners_only_when_it_covers_the_slot() {
         let slot = Rectangle { x: 10.0, y: 20.0, width: 300.0, height: 42.0 };
         let top = Radius { top_left: 8.0, top_right: 8.0, bottom_right: 0.0, bottom_left: 0.0 };
-        assert_eq!(radius_for(slot, 0.0), Radius::from(0.0), "no slot, so the fallback applies");
+        assert_eq!(slot_radius(slot), None, "no slot, so the surface keeps its own radius");
         SLOT.with(|cell| cell.set(Some((slot, top))));
-        assert_eq!(radius_for(slot, 0.0), top);
+        assert_eq!(slot_radius(slot), Some(top));
         let button = Rectangle { x: 250.0, y: 28.0, width: 26.0, height: 26.0 };
-        assert_eq!(radius_for(button, 6.0), Radius::from(6.0), "a control inside the row keeps its own radius");
+        assert_eq!(slot_radius(button), None, "a control inside the row keeps its own radius");
         SLOT.with(|cell| cell.set(None));
     }
 
@@ -647,14 +660,18 @@ mod tests {
         state.press_changed(0.0, start, true);
         let early = state.press_level(start + PRESS_IN / 3);
         assert!(early > 0.0 && early < 1.0, "the press goes in over a few frames");
+        assert!(state.pressing(start + PRESS_IN / 3));
         assert_eq!(state.press_level(start + PRESS_IN), 1.0);
+        assert!(!state.pressing(start + PRESS_IN), "a held press at rest asks for no more frames");
 
         let release = start + PRESS_IN;
         assert!(state.press.pointer_up());
         state.press_changed(1.0, release, true);
         let half_out = state.press_level(release + PRESS_IN);
         assert!(half_out > 0.0, "it comes back out slower than it went in");
+        assert!(state.pressing(release + PRESS_IN));
         assert_eq!(state.press_level(release + PRESS_OUT), 0.0);
+        assert!(!state.pressing(release + PRESS_OUT));
 
         // Without motion the level follows the press at once.
         state.press.pointer_down();
@@ -720,6 +737,162 @@ mod tests {
             text: None,
             repeat: false,
         })
+    }
+
+    /// Counts the events that reach the content of a surface.
+    struct Probe(std::rc::Rc<Cell<usize>>);
+
+    impl Widget<&'static str, Theme, Renderer> for Probe {
+        fn size(&self) -> Size<Length> {
+            Size::new(Length::Fixed(100.0), Length::Fixed(40.0))
+        }
+
+        fn layout(&mut self, _: &mut Tree, _: &Renderer, _: &layout::Limits) -> layout::Node {
+            layout::Node::new(Size::new(100.0, 40.0))
+        }
+
+        fn update(
+            &mut self, _: &mut Tree, _: &Event, _: Layout<'_>, _: Cursor, _: &Renderer, _: &mut dyn Clipboard,
+            _: &mut Shell<'_, &'static str>, _: &Rectangle,
+        ) {
+            self.0.set(self.0.get() + 1);
+        }
+
+        fn draw(
+            &self, _: &Tree, _: &mut Renderer, _: &Theme, _: &iced::advanced::renderer::Style, _: Layout<'_>, _: Cursor,
+            _: &Rectangle,
+        ) {
+        }
+    }
+
+    /// One surface in a 200 by 200 window, driven with the pointer 20 px down.
+    struct Surface {
+        element: Element<'static, &'static str>,
+        tree: Tree,
+        node: layout::Node,
+        renderer: Renderer,
+    }
+
+    impl Surface {
+        fn new(surface: Press<'static, &'static str>) -> Self {
+            let mut element: Element<'static, &'static str> = surface.into();
+            let renderer = renderer();
+            let mut tree = Tree::new(element.as_widget());
+            let limits = layout::Limits::new(Size::ZERO, Size::new(200.0, 200.0));
+            let node = element.as_widget_mut().layout(&mut tree, &renderer, &limits);
+            Self { element, tree, node, renderer }
+        }
+
+        fn send(&mut self, event: &Event, x: f32) -> (Vec<&'static str>, window::RedrawRequest) {
+            let mut messages = Vec::new();
+            let mut shell = Shell::new(&mut messages);
+            self.element.as_widget_mut().update(
+                &mut self.tree,
+                event,
+                Layout::new(&self.node),
+                Cursor::Available(iced::Point::new(x, 20.0)),
+                &self.renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut shell,
+                &Rectangle::with_size(Size::new(200.0, 200.0)),
+            );
+            let redraw = shell.redraw_request();
+            (messages, redraw)
+        }
+
+        fn move_to(&mut self, x: f32) -> (Vec<&'static str>, window::RedrawRequest) {
+            self.send(&Event::Mouse(mouse::Event::CursorMoved { position: iced::Point::new(x, 20.0) }), x)
+        }
+    }
+
+    const DOWN: Event = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+    const UP: Event = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+
+    #[test]
+    fn a_pointer_that_stays_elsewhere_never_reaches_the_content() {
+        let seen = std::rc::Rc::new(Cell::new(0));
+        let content: Element<'static, &'static str> = Element::new(Probe(seen.clone()));
+        let mut row = Surface::new(press(content).on_press("hit"));
+        let wheel = Event::Mouse(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 } });
+
+        row.move_to(150.0);
+        row.send(&wheel, 150.0);
+        assert_eq!(seen.take(), 0);
+        row.move_to(50.0);
+        row.send(&wheel, 50.0);
+        assert_eq!(seen.take(), 2);
+        row.move_to(150.0);
+        assert_eq!(seen.take(), 1, "leaving arrives, so hovered content can reset");
+        row.move_to(151.0);
+        assert_eq!(seen.take(), 0);
+
+        row.send(&DOWN, 50.0);
+        row.move_to(150.0);
+        row.move_to(160.0);
+        row.send(&UP, 160.0);
+        assert_eq!(seen.take(), 4, "a drag that started inside is followed until the release");
+        row.move_to(150.0);
+        assert_eq!(seen.take(), 0);
+
+        // Only the left button drags. A right click must not keep the row listening.
+        row.send(&Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)), 50.0);
+        row.send(&Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Right)), 50.0);
+        row.move_to(150.0);
+        assert_eq!(seen.take(), 3);
+        row.move_to(160.0);
+        assert_eq!(seen.take(), 0);
+
+        // Another button released during a drag does not end it.
+        row.send(&DOWN, 50.0);
+        row.send(&Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Right)), 50.0);
+        row.move_to(150.0);
+        row.move_to(160.0);
+        assert_eq!(seen.take(), 4);
+        row.send(&UP, 160.0);
+        assert_eq!(seen.take(), 1);
+
+        row.send(&Event::Window(window::Event::RedrawRequested(Instant::now())), 150.0);
+        row.send(&key_pressed(key::Named::Tab), 150.0);
+        assert_eq!(seen.take(), 2, "frames and keys always arrive");
+    }
+
+    #[test]
+    fn a_button_inside_a_row_follows_a_drag_past_the_row() {
+        let button: Element<'static, &'static str> = press(space().width(30).height(40)).on_press("button").into();
+        let mut row = Surface::new(press(iced::widget::container(button).width(100).height(40)).on_press("row"));
+        row.send(&DOWN, 10.0);
+        row.move_to(150.0);
+        row.move_to(160.0);
+        assert!(row.send(&UP, 160.0).0.is_empty(), "released outside, so it cancels");
+
+        row.send(&DOWN, 10.0);
+        row.move_to(150.0);
+        row.move_to(160.0);
+        row.move_to(10.0);
+        assert_eq!(row.send(&UP, 10.0).0, ["button"], "dragging back engages it again");
+    }
+
+    #[test]
+    fn losing_the_window_cancels_a_press() {
+        let mut row = Surface::new(press(space().width(100).height(40)).on_press("hit"));
+        row.send(&DOWN, 50.0);
+        assert_eq!(row.send(&Event::Window(window::Event::Unfocused), 50.0).1, window::RedrawRequest::NextFrame);
+        assert!(row.send(&UP, 50.0).0.is_empty());
+        assert!(!row.tree.state.downcast_ref::<State>().held);
+    }
+
+    #[test]
+    fn a_row_without_an_action_asks_for_no_hover_frames() {
+        let row = |message: Option<&'static str>| {
+            Surface::new(press(space().width(100).height(40)).colors(Color::WHITE, Color::BLACK).on_press_maybe(message))
+        };
+        assert_eq!(row(Some("open")).move_to(50.0).1, window::RedrawRequest::NextFrame);
+
+        let mut still = row(None);
+        assert_eq!(still.move_to(50.0).1, window::RedrawRequest::Wait);
+        let frame = Event::Window(window::Event::RedrawRequested(Instant::now()));
+        assert_eq!(still.send(&frame, 50.0).1, window::RedrawRequest::Wait);
+        assert!(still.tree.state.downcast_ref::<State>().hovered, "an action added later finds the pointer over it");
     }
 
     struct FocusFirst(usize);

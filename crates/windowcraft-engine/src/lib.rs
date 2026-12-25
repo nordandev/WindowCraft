@@ -78,7 +78,10 @@ fn open_store_with_retry() -> Result<SnapshotStore> {
 impl Engine {
     /// Wires the engine to the live system.
     pub fn system(catalog: Arc<Catalog>) -> Result<Self> {
-        let info = sysinfo::query()?;
+        Self::system_with_info(catalog, &sysinfo::query()?)
+    }
+
+    pub fn system_with_info(catalog: Arc<Catalog>, info: &sysinfo::SystemInfo) -> Result<Self> {
         Ok(Self {
             scope: RegistryScope::System,
             services: Arc::new(services::ScmBackend),

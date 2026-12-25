@@ -1,6 +1,14 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 2.2.6 - 2026-12-25
+
+Search reuses the catalog index as you type. The Applications page keeps its rows between frames and matches installed versions in the background. WindowCraft also reads fewer files when scanning caches and fewer history records when applying or undoing tweaks.
+
+WindowCraft draws lists faster with software rendering. Opening the inspector reuses measurements for single-line labels as the panel changes width. The [performance review](docs/PERFORMANCE-2.2.6.md) compares software rendering and Direct3D 12.
+
+The taskbar shows progress during long jobs and clears when the job ends. WindowCraft reads the list of installed extensions when you open Extensions. A late result from an earlier scan can no longer replace the current list.
+
 ## 2.2.5 - 2026-12-24
 
 If you applied the classic right-click menu in an earlier version, apply it again to set both registry values. Time Machine can restore both original values even if you roll back the older session first. Other tweaks in the newer session stay in place.

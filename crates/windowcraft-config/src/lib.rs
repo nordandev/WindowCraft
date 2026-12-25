@@ -18,4 +18,4 @@ pub use catalog::Catalog;
 pub use onboarding::{Answers, Area, CleanScope, Depth, Goal, Onboarding, OnboardingError, StartPlan};
 pub use profile::{Profile, ProfileError, ResolvedProfile, import_any, parse_json};
 pub use schema::*;
-pub use search::{SearchHit, SearchKind, search};
+pub use search::{SearchHit, SearchIndex, SearchKind, search};

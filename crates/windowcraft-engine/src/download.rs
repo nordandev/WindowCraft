@@ -8,7 +8,7 @@ use std::future::Future;
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
 use std::sync::Once;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const USER_AGENT: &str = concat!("WindowCraft/", env!("CARGO_PKG_VERSION"));
 
@@ -54,6 +54,27 @@ pub fn sha256_file(path: &Path) -> Result<String> {
         hasher.update(&buffer[..read]);
     }
     Ok(hex(&hasher.finalize()))
+}
+
+/// Limit UI work during large transfers without delaying cancellation or completion.
+#[derive(Default)]
+pub struct TransferProgress {
+    last: Option<(Instant, u64)>,
+}
+
+impl TransferProgress {
+    pub fn due(&mut self, now: Instant, done: u64, total: Option<u64>) -> bool {
+        if total == Some(0) {
+            return false;
+        }
+        if let Some((last, bytes)) = self.last
+            && (done == bytes || (total != Some(done) && now.duration_since(last) < Duration::from_millis(50)))
+        {
+            return false;
+        }
+        self.last = Some((now, done));
+        true
+    }
 }
 
 /// Downloads `url` to `destination`, reporting `(received, total)`.
@@ -107,24 +128,33 @@ pub async fn download_accepting(
 
     let (partial, file) = crate::atomicfs::PendingFile::create(destination)?;
     let mut writer = BufWriter::with_capacity(1 << 20, file);
-    let mut hasher = Sha256::new();
+    let mut hasher = expected_sha256.map(|_| Sha256::new());
     let mut received = 0u64;
+    let mut throttle = TransferProgress::default();
     while let Some(chunk) = response.chunk().await.map_err(|e| EngineError::Network(e.to_string()))? {
         cancel.check()?;
-        hasher.update(&chunk);
+        if let Some(hasher) = &mut hasher {
+            hasher.update(&chunk);
+        }
         writer.write_all(&chunk).map_err(|e| EngineError::io(destination.display().to_string(), e))?;
         received += chunk.len() as u64;
-        progress(received, total);
+        if throttle.due(Instant::now(), received, total) {
+            progress(received, total);
+        }
     }
     cancel.check()?;
     if received == 0 {
         return Err(EngineError::Network("The downloaded file was empty.".into()));
     }
+    if total.is_none() && throttle.due(Instant::now(), received, Some(received)) {
+        progress(received, None);
+        cancel.check()?;
+    }
     let file = writer.into_inner().map_err(|e| EngineError::io(destination.display().to_string(), e.into_error()))?;
     file.sync_all().map_err(|e| EngineError::io(destination.display().to_string(), e))?;
     drop(file);
 
-    if let Some(expected) = expected_sha256 {
+    if let (Some(expected), Some(hasher)) = (expected_sha256, hasher) {
         let actual = hex(&hasher.finalize());
         if !actual.eq_ignore_ascii_case(expected) {
             return Err(EngineError::Checksum {
@@ -180,6 +210,20 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    #[test]
+    fn transfer_progress_keeps_first_and_last_even_without_content_length() {
+        let start = Instant::now();
+        for total in [Some(100), None] {
+            let mut throttle = TransferProgress::default();
+            assert!(!throttle.due(start, 0, Some(0)));
+            assert!(throttle.due(start, 1, total));
+            assert!(!throttle.due(start + Duration::from_millis(49), 30, total));
+            assert!(throttle.due(start + Duration::from_millis(50), 80, total));
+            assert!(throttle.due(start + Duration::from_millis(51), 100, Some(100)));
+            assert!(!throttle.due(start + Duration::from_millis(52), 100, Some(100)));
+        }
+    }
 
     async fn serve(body: &'static [u8]) -> String {
         serve_response("200 OK", body).await

@@ -31,6 +31,9 @@ windows.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
+# Exercise both renderers without copying each frame into a screenshot.
+iced_wgpu = { version = "0.14", default-features = false }
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 tempfile.workspace = true
 windowcraft-engine = { workspace = true, features = ["testing"] }
 # Writes the review renders of the onboarding screens, see `render_guide_screens`.

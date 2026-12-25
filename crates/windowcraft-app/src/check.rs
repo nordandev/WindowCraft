@@ -16,7 +16,6 @@ use iced::mouse::{self, Cursor};
 use iced::{
     Border, Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, window,
 };
-use std::marker::PhantomData;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
@@ -33,11 +32,10 @@ static CHECK_SVG: LazyLock<Handle> = LazyLock::new(|| {
     )
 });
 
-pub struct Check<'a, Message> {
+pub struct Check<Message> {
     palette: Palette,
     checked: bool,
     on_toggle: Message,
-    _lifetime: PhantomData<&'a ()>,
 }
 
 #[derive(Debug)]
@@ -98,17 +96,8 @@ fn ease_out_cubic(t: f32) -> f32 {
     1.0 - inverse * inverse * inverse
 }
 
-pub fn check<'a, Message: Clone + 'a>(
-    palette: Palette,
-    checked: bool,
-    on_toggle: Message,
-) -> Check<'a, Message> {
-    Check {
-        palette,
-        checked,
-        on_toggle,
-        _lifetime: PhantomData,
-    }
+pub fn check<Message: Clone>(palette: Palette, checked: bool, on_toggle: Message) -> Check<Message> {
+    Check { palette, checked, on_toggle }
 }
 
 /// Draws the checkbox at a given animation progress `k` in 0..=1.
@@ -183,7 +172,7 @@ pub(crate) fn draw_at(
     }
 }
 
-impl<Message: Clone> Widget<Message, Theme, Renderer> for Check<'_, Message> {
+impl<Message: Clone> Widget<Message, Theme, Renderer> for Check<Message> {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<State>()
     }
@@ -245,7 +234,10 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Check<'_, Message> {
         let over = cursor.is_over(layout.bounds());
         if over != state.hovered {
             state.hovered = over;
-            shell.request_redraw();
+            // The fill of a checked box covers the edge that shows the hover.
+            if !state.checked || state.start.is_some() {
+                shell.request_redraw();
+            }
         }
 
         if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
@@ -293,8 +285,8 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Check<'_, Message> {
     }
 }
 
-impl<'a, Message: Clone + 'a> From<Check<'a, Message>> for Element<'a, Message> {
-    fn from(value: Check<'a, Message>) -> Self {
+impl<'a, Message: Clone + 'a> From<Check<Message>> for Element<'a, Message> {
+    fn from(value: Check<Message>) -> Self {
         Element::new(value)
     }
 }
@@ -399,6 +391,33 @@ mod tests {
         );
         assert_eq!(messages, ["toggled"]);
         assert!(captured);
+    }
+
+    #[test]
+    fn hover_redraws_a_box_only_while_its_edge_shows() {
+        let renderer = renderer();
+        let viewport = Rectangle::with_size(Size::new(100.0, 100.0));
+        let limits = layout::Limits::new(Size::ZERO, viewport.size());
+        let position = Point::new(8.0, 8.0);
+        for (checked, expected) in [(false, window::RedrawRequest::NextFrame), (true, window::RedrawRequest::Wait)] {
+            let mut element: Element<'_, &'static str> = check(Palette::DARK.solid(), checked, "toggled").into();
+            let mut tree = Tree::new(element.as_widget());
+            let node = element.as_widget_mut().layout(&mut tree, &renderer, &limits);
+            let mut messages = Vec::new();
+            let mut shell = Shell::new(&mut messages);
+            element.as_widget_mut().update(
+                &mut tree,
+                &Event::Mouse(mouse::Event::CursorMoved { position }),
+                Layout::new(&node),
+                Cursor::Available(position),
+                &renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut shell,
+                &viewport,
+            );
+            assert_eq!(shell.redraw_request(), expected, "checked: {checked}");
+            assert!(tree.state.downcast_ref::<State>().hovered);
+        }
     }
 
     #[test]

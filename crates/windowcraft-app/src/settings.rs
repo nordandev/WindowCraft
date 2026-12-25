@@ -165,6 +165,10 @@ impl Settings {
 
     pub fn parse(content: &str) -> Self {
         let Ok(value) = windowcraft_config::parse_json(content) else { return Self::default() };
+        Self::from_value(&value)
+    }
+
+    fn from_value(value: &Value) -> Self {
         let check = &value["drift_check"];
         let state = &value["drift_check_state"];
         Self {
@@ -237,6 +241,16 @@ pub fn path() -> PathBuf {
 
 pub fn load() -> Settings {
     std::fs::read_to_string(path()).map(|content| Settings::parse(&content)).unwrap_or_default()
+}
+
+pub(crate) fn read_json() -> Value {
+    std::fs::read_to_string(path()).ok()
+        .and_then(|text| windowcraft_config::parse_json(&text).ok()).unwrap_or_default()
+}
+
+pub(crate) fn load_for_gui() -> (Settings, crate::i18n::Language) {
+    let value = read_json();
+    (Settings::from_value(&value), crate::i18n::language_from_settings(&value))
 }
 
 pub fn save(settings: &Settings) -> Result<(), String> {

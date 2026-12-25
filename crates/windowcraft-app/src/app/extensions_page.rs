@@ -6,6 +6,7 @@ use super::*;
 /// Messages of the Extensions page.
 #[derive(Debug, Clone)]
 pub enum ExtensionMessage {
+    Scanned(u64, Vec<Installed>),
     Fetch,
     Fetched(Result<Vec<Listing>, String>),
     Install(String),
@@ -24,8 +25,32 @@ pub enum ExtensionMessage {
 }
 
 impl App {
+    pub(crate) fn extension_actions_enabled(&self) -> bool {
+        !self.extensions_scanning && self.job.is_none()
+    }
+
+    pub(super) fn refresh_extensions(&mut self) -> Task<Message> {
+        self.extensions_scanning = true;
+        self.extension_scan = self.extension_scan.wrapping_add(1);
+        let scan = self.extension_scan;
+        self.blocking(|_| extensions::installed(), move |items| Message::Extension(ExtensionMessage::Scanned(scan, items)))
+    }
+
     pub(super) fn update_extension(&mut self, message: ExtensionMessage) -> Task<Message> {
+        // Keep the last list visible while checking the disk, but ignore
+        // actions queued from rows that may have changed.
+        if self.extensions_scanning
+            && matches!(message, ExtensionMessage::Install(_) | ExtensionMessage::Uninstall(_) | ExtensionMessage::Run(_))
+        {
+            return Task::none();
+        }
         match message {
+            ExtensionMessage::Scanned(scan, items) => {
+                if self.extension_scan == scan {
+                    self.installed_extensions = items;
+                    self.extensions_scanning = false;
+                }
+            }
             ExtensionMessage::Fetch => {
                 if self.extensions == ExtensionList::Fetching {
                     return Task::none();

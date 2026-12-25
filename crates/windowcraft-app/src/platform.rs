@@ -3,6 +3,7 @@
 //! settings, taskbar progress, file dialogs and the console.
 
 use std::path::PathBuf;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use windows::UI::ViewManagement::UISettings;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
@@ -219,34 +220,96 @@ pub fn apply_backdrop(window: u64, dark: bool, mica: bool) {
     }
 }
 
-/// Mirrors job progress on the taskbar button.
-pub fn taskbar_progress(window: u64, fraction: Option<f32>) {
-    std::thread::spawn(move || {
-        // SAFETY: The apartment is balanced below. `hwnd` is the main window;
-        // the calls fail harmlessly if it has gone.
-        unsafe {
-            if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+/// Hands job progress to one worker thread that updates the taskbar button.
+///
+/// Only the newest value waits, so a slow shell never builds up a backlog,
+/// and an older value can never land after the `None` that ends a job.
+struct TaskbarProgress {
+    state: Mutex<TaskbarState>,
+    changed: Condvar,
+}
+
+struct TaskbarState {
+    /// Window and fraction to show next.
+    next: Option<(u64, Option<f32>)>,
+    /// A worker is running and looks at `next` once more before it ends.
+    working: bool,
+}
+
+static TASKBAR: TaskbarProgress = TaskbarProgress::new();
+
+impl TaskbarProgress {
+    const fn new() -> Self {
+        Self { state: Mutex::new(TaskbarState { next: None, working: false }), changed: Condvar::new() }
+    }
+
+    /// Held for a few assignments only, never during a shell call.
+    fn lock(&self) -> MutexGuard<'_, TaskbarState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Replaces the waiting value. Returns true when the caller has to start a worker.
+    fn post(&self, window: u64, fraction: Option<f32>) -> bool {
+        let mut state = self.lock();
+        state.next = Some((window, fraction));
+        self.changed.notify_one();
+        !std::mem::replace(&mut state.working, true)
+    }
+
+    /// Shows values in order until a `None` with nothing newer behind it.
+    fn run(&self, mut show: impl FnMut(u64, Option<f32>)) {
+        let mut state = self.lock();
+        loop {
+            state = self.changed.wait_while(state, |state| state.next.is_none()).unwrap_or_else(PoisonError::into_inner);
+            let Some((window, fraction)) = state.next.take() else { continue };
+            drop(state);
+            show(window, fraction);
+            state = self.lock();
+            if fraction.is_none() && state.next.is_none() {
+                // Under the same lock as the check, so the next value starts a new worker.
+                state.working = false;
                 return;
             }
-            let hwnd = HWND(window as *mut core::ffi::c_void);
-            if let Ok(taskbar) = CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER) {
-                let _ = taskbar.HrInit();
-                match fraction {
-                    Some(value) if value > 0.0 => {
-                        let _ = taskbar.SetProgressState(hwnd, TBPF_NORMAL);
-                        let _ = taskbar.SetProgressValue(hwnd, (value * 1000.0) as u64, 1000);
-                    }
-                    Some(_) => {
-                        let _ = taskbar.SetProgressState(hwnd, TBPF_INDETERMINATE);
-                    }
-                    None => {
-                        let _ = taskbar.SetProgressState(hwnd, TBPF_NOPROGRESS);
-                    }
-                }
-            }
-            CoUninitialize();
         }
-    });
+    }
+}
+
+/// Mirrors job progress on the taskbar button without waiting for the shell.
+/// The worker lives from the first value of a job to its `None`.
+pub fn taskbar_progress(window: u64, fraction: Option<f32>) {
+    if TASKBAR.post(window, fraction) {
+        let worker = std::thread::Builder::new().name("taskbar".to_owned()).spawn(|| TASKBAR.run(show_progress));
+        if worker.is_err() {
+            // The next value tries again.
+            TASKBAR.lock().working = false;
+        }
+    }
+}
+
+/// Enters COM for this one update. The worker then waits outside of an
+/// apartment, which would have to pump messages for the whole job, and a
+/// restarted Explorer gets a fresh `TaskbarList`.
+fn show_progress(window: u64, fraction: Option<f32>) {
+    let Some(_apartment) = Apartment::enter() else { return };
+    let hwnd = HWND(window as *mut core::ffi::c_void);
+    // SAFETY: `taskbar` stays on this thread and is released before the
+    // apartment. `hwnd` is the main window; the calls fail harmlessly if it has gone.
+    unsafe {
+        let Ok(taskbar) = CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER) else { return };
+        let _ = taskbar.HrInit();
+        match fraction {
+            Some(value) if value > 0.0 => {
+                let _ = taskbar.SetProgressState(hwnd, TBPF_NORMAL);
+                let _ = taskbar.SetProgressValue(hwnd, (value * 1000.0) as u64, 1000);
+            }
+            Some(_) => {
+                let _ = taskbar.SetProgressState(hwnd, TBPF_INDETERMINATE);
+            }
+            None => {
+                let _ = taskbar.SetProgressState(hwnd, TBPF_NOPROGRESS);
+            }
+        }
+    }
 }
 
 fn dialog_path(item: windows::Win32::UI::Shell::IShellItem) -> Option<PathBuf> {
@@ -259,9 +322,10 @@ fn dialog_path(item: windows::Win32::UI::Shell::IShellItem) -> Option<PathBuf> {
     }
 }
 
-struct DialogApartment;
+/// COM on a worker thread, left again on drop.
+struct Apartment;
 
-impl DialogApartment {
+impl Apartment {
     fn enter() -> Option<Self> {
         // SAFETY: Each successful initialization is balanced on this worker thread.
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()? };
@@ -269,7 +333,7 @@ impl DialogApartment {
     }
 }
 
-impl Drop for DialogApartment {
+impl Drop for Apartment {
     fn drop(&mut self) {
         // SAFETY: The guard stays on the thread that initialized COM.
         unsafe { CoUninitialize() };
@@ -286,7 +350,7 @@ fn open_paths(title: &str, mode: OpenMode<'_>) -> Option<Vec<PathBuf>> {
     use windows::Win32::UI::Shell::{
         FOS_ALLOWMULTISELECT, FOS_DONTADDTORECENT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
     };
-    let _apartment = DialogApartment::enter()?;
+    let _apartment = Apartment::enter()?;
     // SAFETY: All COM objects stay on this thread. The filter strings live through Show.
     unsafe {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -333,7 +397,7 @@ pub async fn pick_folder(title: &'static str) -> Option<PathBuf> {
 /// Shows the system save dialog on a dedicated STA thread.
 pub async fn pick_save_file(title: &'static str, default_name: &'static str) -> Option<PathBuf> {
     let task = tokio::task::spawn_blocking(move || {
-        let _apartment = DialogApartment::enter()?;
+        let _apartment = Apartment::enter()?;
         // SAFETY: The dialog lives in this apartment and its arguments outlive each call.
         unsafe {
             let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -371,8 +435,63 @@ mod tests {
     fn backdrop_and_taskbar_progress_tolerate_null_window_handle() {
         apply_backdrop(0, true, true);
         apply_backdrop(0, false, false);
-        taskbar_progress(0, Some(0.5));
-        taskbar_progress(0, Some(0.0));
-        taskbar_progress(0, None);
+        // Direct calls, because the worker may skip values.
+        show_progress(0, Some(0.5));
+        show_progress(0, Some(0.0));
+        show_progress(0, None);
+    }
+
+    #[test]
+    fn the_taskbar_worker_skips_to_the_newest_value_and_ends_with_the_job() {
+        let taskbar = TaskbarProgress::new();
+        assert!(taskbar.post(1, Some(0.0)), "the first value needs a worker");
+        assert!(!taskbar.post(1, Some(0.4)), "later values use the same one");
+        let mut shown = Vec::new();
+        taskbar.run(|window, fraction| {
+            shown.push((window, fraction));
+            // What the job reports while the shell is busy with this value.
+            if fraction == Some(0.4) {
+                assert!(!taskbar.post(1, Some(0.5)));
+                assert!(!taskbar.post(1, Some(0.9)));
+            } else if fraction == Some(0.9) {
+                assert!(!taskbar.post(1, None));
+            }
+        });
+        assert_eq!(shown, [(1, Some(0.4)), (1, Some(0.9)), (1, None)]);
+        assert!(taskbar.post(1, Some(0.0)), "the next job starts a new worker");
+    }
+
+    #[test]
+    fn a_job_that_starts_while_the_last_one_clears_keeps_the_worker() {
+        let taskbar = TaskbarProgress::new();
+        taskbar.post(1, None);
+        let mut shown = Vec::new();
+        taskbar.run(|_, fraction| {
+            shown.push(fraction);
+            if shown.len() < 3 {
+                assert!(!taskbar.post(1, if shown.len() == 1 { Some(0.2) } else { None }));
+            }
+        });
+        assert_eq!(shown, [None, Some(0.2), None]);
+    }
+
+    #[test]
+    fn a_waiting_taskbar_worker_never_goes_back_and_always_clears() {
+        let taskbar = TaskbarProgress::new();
+        let shown = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let mut shown = Vec::new();
+                taskbar.run(|_, fraction| shown.push(fraction));
+                shown
+            });
+            for step in 1..=1000_u16 {
+                taskbar.post(1, Some(f32::from(step) / 1000.0));
+            }
+            taskbar.post(1, None);
+            worker.join().unwrap()
+        });
+        assert_eq!(shown.last(), Some(&None));
+        assert!(shown.iter().flatten().is_sorted());
+        assert!(!taskbar.lock().working);
     }
 }

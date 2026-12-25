@@ -2,7 +2,9 @@
 
 # Extensions
 
-Extensions lets you install and run optional standalone tools from the WindowCraftExtensions GitHub repository. Installed tools live under `extensions` in `%LocalAppData%\WindowCraft`, and nothing is downloaded until you ask for it.
+Use Extensions to install and run optional tools from the WindowCraftExtensions GitHub repository. Opening the page checks `%LocalAppData%\WindowCraft\extensions` for installed tools. WindowCraft checks the folder again after an installation, update or removal.
+
+You can keep typing or choosing a folder during the check. Buttons that install, update, uninstall or run a tool stay disabled until the list is current. To download the catalog, click Get list.
 
 ## Page controls
 
@@ -26,7 +28,7 @@ Note: When WindowCraft runs elevated, an extension only runs if `extensions`, it
 
 WindowCraft checks that the newer version matches your app version and processor architecture. It downloads the executable to `<id>.download` and verifies its SHA-256 hash before moving the installed version to `<id>.previous`. The extension's `data` folder moves to the new version.
 
-WindowCraft checks for an interrupted update when it reads the list of installed extensions. If the replacement failed, it can restore the previous folder. If both versions have data, it keeps both and reports the conflict. Keep both folders until you have checked their contents.
+WindowCraft checks for an interrupted update when it reads the list of installed extensions. If the replacement failed, it can restore the previous folder. If both versions have data, WindowCraft keeps both folders and hides the extension from the installed list. Choosing Install again reports the conflict. Check the contents of both folders before removing either one.
 
 Uninstall removes the extension and its data. It does not roll back an update.
 

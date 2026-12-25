@@ -33,7 +33,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub const REPOSITORY: &str = "https://github.com/nordandev/WindowCraftExtensions";
 /// The REST API first: the raw and release hosts of github.com answered 504
 /// for hours from some edges, while the API kept working.
 const INDEX_API: &str = "https://api.github.com/repos/nordandev/WindowCraftExtensions/contents/index.json?ref=main";

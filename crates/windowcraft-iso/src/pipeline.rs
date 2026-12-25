@@ -5,7 +5,7 @@
 
 use crate::error::{IsoError, Result};
 use crate::mount::MountedIso;
-use crate::usb::{DiskIdentity, SWM_PART_BYTES, prepare_disk_cancellable};
+use crate::usb::{DiskIdentity, SWM_PART_BYTES, prepare_disk};
 use crate::wim::{ImageInfo, WimFile};
 use rayon::prelude::*;
 use std::fs;
@@ -147,6 +147,9 @@ pub fn copy_tree(source: &Path, destination: &Path, context: Option<&JobContext>
 fn clear_read_only(path: &Path) -> Result<()> {
     let metadata = fs::metadata(path).map_err(|e| IsoError::io(path.display().to_string(), e))?;
     let mut permissions = metadata.permissions();
+    if !permissions.readonly() {
+        return Ok(());
+    }
     #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
     fs::set_permissions(path, permissions).map_err(|e| IsoError::io(path.display().to_string(), e))
@@ -289,7 +292,7 @@ pub fn write_built_media_to_usb(work: &Path, disk: u32, identity: &DiskIdentity,
     }
     copy_to_prepared_usb(&media, || {
         step(context, 0.74, IsoStep::Partitioning);
-        prepare_disk_cancellable(disk, identity, "WIN11", &context.cancel)
+        prepare_disk(disk, identity, "WIN11", &context.cancel)
     }, context)?;
     remove_media(&media)
 }

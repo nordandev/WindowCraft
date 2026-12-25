@@ -10,7 +10,7 @@ pub enum AppsMessage {
     Manager(PackageManager),
     Clear,
     ShowInstalled,
-    InstalledLoaded(Vec<InstalledProgram>),
+    InstalledLoaded(BTreeMap<String, String>),
     UpgradesLoaded(Vec<(String, String)>),
     UpgradesFailed(String),
     Install,
@@ -48,7 +48,10 @@ impl App {
                 self.checking_upgrades = true;
                 let lang = self.language;
                 return Task::batch([
-                    self.blocking(|_| packages::installed_programs(), |value| Message::Apps(AppsMessage::InstalledLoaded(value))),
+                    self.blocking(
+                        |engine| packages::installed_versions(&engine.catalog.apps, &packages::installed_programs()),
+                        |versions| Message::Apps(AppsMessage::InstalledLoaded(versions)),
+                    ),
                     self.blocking(
                         |_| packages::available_upgrades(&CancelToken::new()),
                         move |value| Message::Apps(match value {
@@ -58,16 +61,7 @@ impl App {
                     ),
                 ]);
             }
-            AppsMessage::InstalledLoaded(programs) => {
-                self.installed = self
-                    .catalog
-                    .apps
-                    .iter()
-                    .filter_map(|app| {
-                        packages::match_installed(app, &programs).map(|found| (app.id.clone(), found.version.clone()))
-                    })
-                    .collect();
-            }
+            AppsMessage::InstalledLoaded(versions) => self.installed = versions,
             AppsMessage::UpgradesFailed(error) => {
                 self.checking_upgrades = false;
                 self.show_warning(format_1(t(self.language, Msg::NoticeFailedPrefix), &error));

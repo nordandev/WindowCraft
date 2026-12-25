@@ -177,14 +177,13 @@ impl App {
             SettingsMessage::Language(lang) => {
                 self.language = lang;
                 i18n::set_current(lang);
-                match Catalog::load_in(lang.tag()) {
+                match super::localized_catalog(&self.engine.catalog, lang) {
                     Ok(catalog) => {
-                        self.catalog = Arc::new(catalog);
+                        self.catalog = catalog;
                         // Category filters hold the shown names.
                         self.categories.clear();
-                        if !self.query.trim().is_empty() {
-                            self.hits = windowcraft_config::search(&self.catalog, &self.query, 60);
-                        }
+                        self.search_index = None;
+                        self.refresh_hits();
                     }
                     Err(error) => self.show_warning(error),
                 }

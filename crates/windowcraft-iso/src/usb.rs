@@ -408,14 +408,6 @@ fn clear_old_signatures(number: u32) -> Result<()> {
     raw.write_all(&zeroes).map_err(|error| IsoError::io("physical drive", error))
 }
 
-/// Erases a USB disk and leaves a single GPT/FAT32 partition. Returns the
-/// mounted root. Facts are re-read here, so a device swapped after selection
-/// still has to pass the guard, and its serial number and partition table id
-/// must match the confirmed ones.
-pub fn prepare_disk(number: u32, confirmed: &DiskIdentity, label: &str) -> Result<PathBuf> {
-    prepare_disk_cancellable(number, confirmed, label, &CancelToken::new())
-}
-
 fn lock_before_erase<T>(cancel: &CancelToken, lock: impl FnOnce() -> Result<T>) -> Result<T> {
     cancel.check().map_err(IsoError::Engine)?;
     let locks = lock()?;
@@ -423,7 +415,11 @@ fn lock_before_erase<T>(cancel: &CancelToken, lock: impl FnOnce() -> Result<T>) 
     Ok(locks)
 }
 
-pub(crate) fn prepare_disk_cancellable(
+/// Erases a USB disk and leaves a single GPT/FAT32 partition. Returns the
+/// mounted root. Facts are re-read here, so a device swapped after selection
+/// still has to pass the guard, and its serial number and partition table id
+/// must match the confirmed ones.
+pub(crate) fn prepare_disk(
     number: u32,
     confirmed: &DiskIdentity,
     label: &str,

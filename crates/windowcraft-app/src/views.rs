@@ -48,7 +48,6 @@ use sidebar::sidebar;
 
 /// Wider than the visible hairline, so the edge is easy to grab.
 const DRAWER_GRIP: f32 = 14.0;
-const LOG_LINES_SHOWN: usize = 40;
 /// The running version, compared with what an extension asks for.
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -141,8 +140,8 @@ fn center(app: &App, p: Palette) -> El<'_> {
         container(page_toolbar(app, p)).padding(Padding { top: 12.0, right: 22.0, bottom: 8.0, left: 22.0 }),
     ];
 
-    let body: El<'_> = if !app.query.trim().is_empty() {
-        search_results(app, p)
+    let body: El<'_> = if app.page != Page::Applications && !app.query.trim().is_empty() {
+        scroll_area(p, search_results(app, p))
     } else {
         match app.page {
             Page::Applications => applications(app, p),
@@ -497,12 +496,11 @@ fn search_results(app: &App, p: Palette) -> El<'_> {
             )
         })
         .collect();
-    let content: El<'_> = if rows.is_empty() {
+    if rows.is_empty() {
         empty_state(p, Icon::Search, t(app.language, Msg::NoMatches), None)
     } else {
         group(p, rows)
-    };
-    scroll_area(p, content)
+    }
 }
 
 /// A choice in a pick list, shown by its label and sent as its value.

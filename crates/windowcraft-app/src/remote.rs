@@ -11,7 +11,7 @@ use iced::futures::stream::{self, Stream};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{self, Receiver, Sender};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
@@ -145,12 +145,12 @@ pub fn send(request: &Request) -> bool {
 }
 
 /// The window procedure sends; the subscription takes the receiver once.
-type Channel = (UnboundedSender<Request>, Mutex<Option<UnboundedReceiver<Request>>>);
+type Channel = (Sender<Request>, Mutex<Option<Receiver<Request>>>);
 
 fn channel() -> &'static Channel {
     static CHANNEL: OnceLock<Channel> = OnceLock::new();
     CHANNEL.get_or_init(|| {
-        let (sender, receiver) = unbounded_channel();
+        let (sender, receiver) = mpsc::channel(64);
         (sender, Mutex::new(Some(receiver)))
     })
 }
@@ -171,8 +171,7 @@ unsafe extern "system" fn window_proc(
             // SAFETY: The sender owns `size` bytes at `bytes` for the call.
             let bytes = unsafe { std::slice::from_raw_parts(data.bytes.cast::<u8>(), data.size as usize) };
             if let Some(request) = Request::decode(bytes) {
-                let _ = channel().0.send(request);
-                return LRESULT(1);
+                return LRESULT(isize::from(channel().0.try_send(request).is_ok()));
             }
             return LRESULT(0);
         }

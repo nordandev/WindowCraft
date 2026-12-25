@@ -1718,23 +1718,15 @@ pub fn service_startup(lang: Language, startup: StartupType) -> &'static str {
 }
 
 pub fn detect_language() -> Language {
-    if let Some(lang) = read_settings_language() {
-        return lang;
-    }
-    if let Some(lang) = read_registry_language() {
-        return lang;
-    }
-    system_language()
+    language_from_settings(&crate::settings::read_json())
 }
 
-pub fn read_settings_language() -> Option<Language> {
-    let content = std::fs::read_to_string(crate::settings::path()).ok()?;
-    parse_settings_language(&content)
+pub(crate) fn language_from_settings(settings: &serde_json::Value) -> Language {
+    saved_language(settings).or_else(read_registry_language).unwrap_or_else(system_language)
 }
 
-fn parse_settings_language(content: &str) -> Option<Language> {
-    let settings = windowcraft_config::parse_json(content).ok()?;
-    Language::from_tag(settings.get("language")?.as_str()?)
+fn saved_language(settings: &serde_json::Value) -> Option<Language> {
+    settings["language"].as_str().and_then(Language::from_tag)
 }
 
 pub fn read_registry_language() -> Option<Language> {
@@ -6946,6 +6938,7 @@ mod tests {
 
     #[test]
     fn parse_settings_json() {
+        let parse_settings_language = |text| saved_language(&windowcraft_config::parse_json(text).unwrap());
         assert_eq!(parse_settings_language(r#"{"language":"pl"}"#), Some(Language::Pl));
         assert_eq!(parse_settings_language("\u{FEFF}{\"language\":\"de\"}"), Some(Language::De));
         assert_eq!(parse_settings_language(r#"{"language": "pt-BR"}"#), Some(Language::PtBr));

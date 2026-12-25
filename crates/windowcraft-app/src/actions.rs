@@ -23,7 +23,8 @@ pub fn append_log(path: &std::path::Path, label: &str, lines: &[String]) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let mut file = std::io::BufWriter::new(file);
         let time = windowcraft_engine::snapshot::unix_now();
         let _ = writeln!(file, "[{time}] {label}");
         for line in lines {
@@ -69,10 +70,6 @@ pub(crate) fn cleanup_summary(lang: Language, result: &windowcraft_engine::clean
 }
 
 /// Applies the DNS selection. `Fastest` benchmarks first.
-pub fn apply_dns(catalog: &Catalog, selection: &str, lang: Language) -> Result<String> {
-    apply_dns_with_cancel(catalog, selection, lang, &CancelToken::new())
-}
-
 pub(crate) fn apply_dns_with_cancel(catalog: &Catalog, selection: &str, lang: Language, cancel: &CancelToken) -> Result<String> {
     cancel.check()?;
     use windowcraft_engine::dns_bench::{Target, benchmark, fastest};

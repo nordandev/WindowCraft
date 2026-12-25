@@ -391,14 +391,15 @@ impl Engine {
                 Some(live) if !matches!(action, TweakAction::Set(false)) && Self::keeps_disabled(&tweak.id, rule, live) => live,
                 _ => Self::service_target(rule, action),
             };
+            let target = format!("Service {}", rule.name);
+            let undo = snapshot.as_ref().and_then(|values| values.iter().find(|(key, _)| *key == target))
+                .map_or_else(|| format!("Default: {}", rule.original.label()), |(_, value)| value.clone());
             rows.push(InspectRow {
-                target: format!("Service {}", rule.name),
+                target,
                 kind: "StartupType".to_owned(),
                 current: startup_text(live),
                 desired: desired.label().to_owned(),
-                undo: snapshot.as_ref().and_then(|values| values.iter()
-                    .find(|(target, _)| *target == format!("Service {}", rule.name)))
-                    .map_or_else(|| format!("Default: {}", rule.original.label()), |(_, value)| value.clone()),
+                undo,
                 matches: live == Some(desired),
             });
         }
@@ -488,7 +489,7 @@ impl Engine {
         }
         let native_ops = Self::native_ops(tweak, action);
         let prepare = Self::prepare_count(tweak, action);
-        let before = self.store.changes(session)?.len();
+        let before = self.store.next_change_index(session)?;
         let outcome = (|| {
             for op in &native_ops[..prepare] {
                 self.recorded_op(session, &tweak.id, op, false, cancel)?;
@@ -500,8 +501,8 @@ impl Engine {
             Ok(())
         })();
         if let Err(error) = outcome {
-            let records = self.store.changes(session)?;
-            self.revert_records(session, &records[before..])?;
+            let records = self.store.changes_from(session, before)?;
+            self.revert_records(session, &records)?;
             return Err(error);
         }
 
@@ -859,10 +860,12 @@ impl Engine {
             affected.push(state);
         }
         self.revert_applications(records)?;
-        for mut state in affected {
-            if state.undo_session() == session {
-                self.store.clear_applied(&state.tweak_id)?;
-            } else if let Some(mut previous) = self.store.previous_applied(session, &state.tweak_id)? {
+        // The journal is already durable. Remove the tracking rows for
+        // fully reverted tweaks in one transaction, even for large presets.
+        let cleared: Vec<_> = affected.iter().filter(|s| s.undo_session() == session).map(|s| s.tweak_id.as_str()).collect();
+        self.store.clear_applied_batch(&cleared)?;
+        for mut state in affected.into_iter().filter(|s| s.undo_session() != session) {
+            if let Some(mut previous) = self.store.previous_applied(session, &state.tweak_id)? {
                 // An older row may have been undone after this snapshot was saved.
                 for row in self.store.changes(previous.session)? {
                     if row.owner == state.tweak_id && row.rolled_back {
@@ -925,7 +928,7 @@ impl Engine {
 
     /// Reverts a single key or service from a session.
     pub fn rollback_change(&self, session: u64, index: u32) -> Result<()> {
-        let entry = self.store.changes(session)?.into_iter().find(|r| r.index == index)
+        let entry = self.store.change(session, index)?
             .ok_or_else(|| EngineError::NotFound(format!("change {index} in session {session}")))?;
         if entry.rolled_back {
             return Ok(());

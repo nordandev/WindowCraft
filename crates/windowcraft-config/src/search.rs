@@ -25,8 +25,7 @@ pub struct SearchHit {
 }
 
 /// Case-insensitive, all-terms match. Multiple words narrow the result.
-fn score(haystack: &str, terms: &[String]) -> Option<u32> {
-    let lower = haystack.to_lowercase();
+fn score(lower: &str, terms: &[String]) -> Option<u32> {
     let mut total = 0;
     for term in terms {
         let position = lower.find(term.as_str())?;
@@ -39,62 +38,71 @@ fn score(haystack: &str, terms: &[String]) -> Option<u32> {
     Some(total)
 }
 
-/// Returns up to `limit` hits, best first.
+/// Built on first use and replaced when the displayed catalog changes.
+pub struct SearchIndex {
+    entries: Vec<(SearchHit, String)>,
+}
+
+impl SearchIndex {
+    pub fn new(catalog: &Catalog) -> Self {
+        let mut entries = Vec::new();
+        let mut push = |kind, id: &str, title: &str, detail: &str, score, text: &str| {
+            let hit = SearchHit { kind, id: id.into(), title: title.into(), detail: detail.into(), score };
+            entries.push((hit, text.to_lowercase()));
+        };
+
+        for app in &catalog.apps {
+            let source = app.winget.as_deref().or(app.choco.as_deref()).unwrap_or_default();
+            let english = catalog.english_text("app", &app.id).unwrap_or_default();
+            let text = format!("{} {} {} {english}", app.name, app.description, source);
+            push(SearchKind::App, &app.id, &app.name, source, 10, &text);
+        }
+        for tweak in catalog.tweaks.iter().filter(|tweak| !tweak.is_retired()) {
+            let english = catalog.english_text("tweak", &tweak.id).unwrap_or_default();
+            let text = format!("{} {} {english}", tweak.name, tweak.description);
+            push(SearchKind::Tweak, &tweak.id, &tweak.name, tweak.group.label(), 20, &text);
+            for entry in &tweak.registry {
+                let key = format!("{}\\{}", entry.path, entry.name);
+                push(SearchKind::RegistryKey, &tweak.id, &key, &tweak.name, 5, &key);
+            }
+            for rule in &tweak.services {
+                push(SearchKind::Service, &tweak.id, &rule.name, &tweak.name, 8, &rule.name);
+            }
+        }
+        for feature in &catalog.features {
+            if !feature.has_work() {
+                continue;
+            }
+            if feature.kind != FeatureKind::Panel {
+                let english = catalog.english_text("feature", &feature.id).unwrap_or_default();
+                let text = format!("{} {} {english}", feature.name, feature.description);
+                push(SearchKind::Fix, &feature.id, &feature.name, "System Config", 15, &text);
+            }
+        }
+        for package in catalog.appx.iter().filter(|package| !package.is_protected()) {
+            let english = catalog.english_text("appx", &package.id).unwrap_or_default();
+            let text = format!("{} {} {english}", package.name, package.package_id);
+            push(SearchKind::Appx, &package.id, &package.name, &package.package_id, 6, &text);
+        }
+        Self { entries }
+    }
+
+    /// Rank references first so only the visible hits need owned strings.
+    pub fn search(&self, query: &str, limit: usize) -> Vec<SearchHit> {
+        let terms: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
+        if terms.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let mut matches: Vec<_> = self.entries.iter().filter_map(|(hit, text)| {
+            score(text, &terms).map(|found| (hit.score + found, hit))
+        }).collect();
+        matches.sort_by(|(a, left), (b, right)| b.cmp(a).then_with(|| left.title.cmp(&right.title)));
+        matches.into_iter().take(limit).map(|(score, hit)| SearchHit { score, ..hit.clone() }).collect()
+    }
+}
+
 pub fn search(catalog: &Catalog, query: &str, limit: usize) -> Vec<SearchHit> {
-    let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    if terms.is_empty() {
-        return Vec::new();
-    }
-    let mut hits = Vec::new();
-    let mut push = |kind, id: &str, title: &str, detail: &str, base: u32, text: &str| {
-        if let Some(found) = score(text, &terms) {
-            hits.push(SearchHit {
-                kind,
-                id: id.to_owned(),
-                title: title.to_owned(),
-                detail: detail.to_owned(),
-                score: base + found,
-            });
-        }
-    };
-
-    for app in &catalog.apps {
-        let source = app.winget.as_deref().or(app.choco.as_deref()).unwrap_or_default();
-        let english = catalog.english_text("app", &app.id).unwrap_or_default();
-        let text = format!("{} {} {} {english}", app.name, app.description, source);
-        push(SearchKind::App, &app.id, &app.name, source, 10, &text);
-    }
-    for tweak in catalog.tweaks.iter().filter(|tweak| !tweak.is_retired()) {
-        let english = catalog.english_text("tweak", &tweak.id).unwrap_or_default();
-        let text = format!("{} {} {english}", tweak.name, tweak.description);
-        push(SearchKind::Tweak, &tweak.id, &tweak.name, tweak.group.label(), 20, &text);
-        for entry in &tweak.registry {
-            let key = format!("{}\\{}", entry.path, entry.name);
-            push(SearchKind::RegistryKey, &tweak.id, &key, &tweak.name, 5, &key);
-        }
-        for rule in &tweak.services {
-            push(SearchKind::Service, &tweak.id, &rule.name, &tweak.name, 8, &rule.name);
-        }
-    }
-    for feature in &catalog.features {
-        if !feature.has_work() {
-            continue;
-        }
-        if feature.kind != FeatureKind::Panel {
-            let english = catalog.english_text("feature", &feature.id).unwrap_or_default();
-            let text = format!("{} {} {english}", feature.name, feature.description);
-            push(SearchKind::Fix, &feature.id, &feature.name, "System Config", 15, &text);
-        }
-    }
-    for package in catalog.appx.iter().filter(|package| !package.is_protected()) {
-        let english = catalog.english_text("appx", &package.id).unwrap_or_default();
-        let text = format!("{} {} {english}", package.name, package.package_id);
-        push(SearchKind::Appx, &package.id, &package.name, &package.package_id, 6, &text);
-    }
-
-    hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.title.cmp(&b.title)));
-    hits.truncate(limit);
-    hits
+    SearchIndex::new(catalog).search(query, limit)
 }
 
 #[cfg(test)]

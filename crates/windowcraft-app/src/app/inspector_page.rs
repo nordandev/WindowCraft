@@ -91,8 +91,13 @@ impl App {
                     .collect();
                 let orphans: Vec<PathBuf> = self.selected_orphans.iter().cloned().collect();
                 let iso_open = !self.iso.images.is_empty();
+                let kind = if !iso_open && targets.iter().any(|target| target.id == cleaner::ISO_TARGET) {
+                    JobKind::IsoBuild
+                } else {
+                    JobKind::Other
+                };
                 let lang = self.language;
-                return self.start_job(t(lang, Msg::JobCleaningCaches), move |context| {
+                return self.start_job_of_kind(t(lang, Msg::JobCleaningCaches), kind, move |context| {
                     let total = (targets.len() + orphans.len()).max(1) as f32;
                     let mut result = cleaner::CleanResult::default();
                     for (index, target) in targets.iter().enumerate() {

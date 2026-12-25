@@ -98,7 +98,7 @@ fn choose_renderer() -> bool {
     if platform::hardware_gpu() {
         return true;
     }
-    // SAFETY: Runs first in `run_gui`, before this process starts any thread
+    // SAFETY: Runs before this process starts any thread
     // that could read the environment at the same time.
     unsafe { std::env::set_var("ICED_BACKEND", "tiny-skia") };
     false
@@ -112,29 +112,27 @@ fn gpu_renderer() -> bool {
 }
 
 fn run_gui(cli: cli::Cli) -> ExitCode {
-    let gpu = *GPU_RENDERER.get_or_init(choose_renderer);
-    let lang = i18n::detect_language();
-    i18n::set_current(lang);
-    i18n::install_job_texts();
-
     // First, so a second launch never waits on the database lock.
     let Some(_instance) = platform::claim_single_instance() else {
         return ExitCode::SUCCESS;
     };
+    let gpu = *GPU_RENDERER.get_or_init(choose_renderer);
+    // Let iced discover system fonts while we open the catalog and history.
+    // Its OnceLock also handles a first layout that beats this thread.
+    let _ = std::thread::Builder::new().name("fonts".into()).spawn(iced::advanced::graphics::text::font_system);
+    let (saved, lang) = settings::load_for_gui();
+    i18n::set_current(lang);
+    i18n::install_job_texts();
 
     // The app shows the catalog in its language; the engine keeps the English
     // one, so the log and the snapshot records read the same everywhere.
-    let catalog = match Catalog::load_in(lang.tag()) {
+    let english = match Catalog::load() {
         Ok(catalog) => Arc::new(catalog),
         Err(error) => return report_fatal(lang, &error),
     };
-    let english = if lang == i18n::Language::En {
-        Arc::clone(&catalog)
-    } else {
-        match Catalog::load() {
-            Ok(catalog) => Arc::new(catalog),
-            Err(error) => return report_fatal(lang, &error),
-        }
+    let catalog = match app::localized_catalog(&english, lang) {
+        Ok(catalog) => catalog,
+        Err(error) => return report_fatal(lang, &error),
     };
     let profile = match cli::load_selection(&cli, &catalog) {
         Ok(selection) => selection,
@@ -155,14 +153,14 @@ fn run_gui(cli: cli::Cli) -> ExitCode {
         Ok(info) => info,
         Err(error) => return report_fatal(lang, &error.to_string()),
     };
-    let engine = match Engine::system(english) {
+    let engine = match Engine::system_with_info(english, &info) {
         Ok(engine) => Arc::new(engine),
         Err(error) => return report_fatal(lang, &error.to_string()),
     };
-    // Tools of the extensions built into 1.2 to 1.4 are useless now.
-    std::thread::spawn(windowcraft_engine::extensions::remove_legacy_tools);
-    // The setup an earlier update ran is no longer needed.
-    std::thread::spawn(windowcraft_engine::app_update::clear_downloads);
+    std::thread::spawn(|| {
+        windowcraft_engine::app_update::clear_downloads();
+        windowcraft_engine::extensions::remove_legacy_tools();
+    });
     let translucent = mica;
 
     let (size, min_size, position) = window_layout(platform::work_area());
@@ -178,7 +176,7 @@ fn run_gui(cli: cli::Cli) -> ExitCode {
     };
 
     let result = iced::application(
-        move || App::new(catalog.clone(), engine.clone(), info.clone(), start.clone()),
+        move || App::with_settings(catalog.clone(), engine.clone(), info.clone(), start.clone(), accessibility, saved.clone()),
         App::update,
         views::view,
     )

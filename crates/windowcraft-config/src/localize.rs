@@ -100,18 +100,19 @@ impl Catalog {
     /// English name and description of an item this catalog shows in another
     /// language, for search. `kind` is `tweak`, `feature`, `appx` or `app`.
     pub fn english_text(&self, kind: &str, id: &str) -> Option<&str> {
+        if self.english.is_empty() {
+            return None;
+        }
         self.english.get(&format!("{kind}:{id}")).map(String::as_str)
     }
 
-    fn remember(&mut self, kind: &str, id: &str, name: &str, description: &str) {
-        self.english.insert(format!("{kind}:{id}"), format!("{name} {description}"));
-    }
-
     pub fn apply(&mut self, text: &CatalogText) {
-        let mut english = Vec::new();
+        let mut remember = |kind: &str, id: &str, name: &str, description: &str| {
+            self.english.insert(format!("{kind}:{id}"), format!("{name} {description}"));
+        };
         for tweak in &mut self.tweaks {
             if let Some(item) = text.tweaks.get(&tweak.id) {
-                english.push(("tweak", tweak.id.clone(), tweak.name.clone(), tweak.description.clone()));
+                remember("tweak", &tweak.id, &tweak.name, &tweak.description);
                 set(&mut tweak.name, item.name.as_ref());
                 set(&mut tweak.description, item.description.as_ref());
                 if let (Some(notice), Some(translated)) = (tweak.notice.as_mut(), item.notice.as_ref()) {
@@ -122,7 +123,7 @@ impl Catalog {
         }
         for feature in &mut self.features {
             if let Some(item) = text.features.get(&feature.id) {
-                english.push(("feature", feature.id.clone(), feature.name.clone(), feature.description.clone()));
+                remember("feature", &feature.id, &feature.name, &feature.description);
                 set(&mut feature.name, item.name.as_ref());
                 set(&mut feature.description, item.description.as_ref());
                 set_options(&mut feature.options, &item.options);
@@ -130,7 +131,7 @@ impl Catalog {
         }
         for package in &mut self.appx {
             if let Some(item) = text.appx.get(&package.id) {
-                english.push(("appx", package.id.clone(), package.name.clone(), package.description.clone()));
+                remember("appx", &package.id, &package.name, &package.description);
                 set(&mut package.name, item.name.as_ref());
                 set(&mut package.description, item.description.as_ref());
                 if let (Some(warning), Some(translated)) = (package.warning.as_mut(), item.warning.as_ref()) {
@@ -149,15 +150,12 @@ impl Catalog {
         }
         for app in &mut self.apps {
             if let Some(description) = text.apps.get(&app.id) {
-                english.push(("app", app.id.clone(), app.name.clone(), app.description.clone()));
+                remember("app", &app.id, &app.name, &app.description);
                 set(&mut app.description, Some(description));
             }
             if let Some(category) = text.categories.get(&app.category) {
                 set(&mut app.category, Some(category));
             }
-        }
-        for (kind, id, name, description) in english {
-            self.remember(kind, &id, &name, &description);
         }
     }
 }
