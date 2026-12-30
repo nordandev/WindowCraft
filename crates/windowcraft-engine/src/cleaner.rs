@@ -111,8 +111,19 @@ pub(crate) fn plain_root(path: &Path) -> bool {
         && path.ancestors().all(is_plain_dir)
 }
 
+// Windows PowerShell compatibility modules stay in use between commands,
+// even when their files are unlocked.
+fn powershell_proxy(name: &std::ffi::OsStr) -> bool {
+    const PREFIX: &[u8] = b"remoteIpMoProxy_";
+    name.as_encoded_bytes().get(..PREFIX.len()).is_some_and(|start| start.eq_ignore_ascii_case(PREFIX))
+}
+
 /// Sizes a directory without following links.
 pub fn scan_dir(root: &Path) -> ScanResult {
+    scan_root(root, false)
+}
+
+fn scan_root(root: &Path, temporary: bool) -> ScanResult {
     if !plain_root(root) {
         return ScanResult::default();
     }
@@ -129,6 +140,9 @@ pub fn scan_dir(root: &Path) -> ScanResult {
             continue;
         }
         if metadata.is_dir() {
+            if temporary && powershell_proxy(&entry.file_name()) {
+                continue;
+            }
             directories.push(entry.path());
         } else {
             total.bytes += metadata.len();
@@ -143,6 +157,10 @@ pub fn scan_dir(root: &Path) -> ScanResult {
 /// Empties a directory, keeping the directory itself. Files held open by
 /// other processes are counted and skipped.
 pub fn clean_dir(root: &Path) -> CleanResult {
+    clean_root(root, false)
+}
+
+fn clean_root(root: &Path, temporary: bool) -> CleanResult {
     let skipped = || CleanResult { skipped: 1, ..CleanResult::default() };
     match fs::symlink_metadata(root) {
         Ok(_) if plain_root(root) => {}
@@ -155,11 +173,11 @@ pub fn clean_dir(root: &Path) -> CleanResult {
     let entries: Vec<_> = entries.collect();
     entries
         .par_iter()
-        .map(|entry| entry.as_ref().map_or_else(|_| skipped(), |entry| clean_entry(&entry.path())))
+        .map(|entry| entry.as_ref().map_or_else(|_| skipped(), |entry| clean_entry(&entry.path(), temporary)))
         .reduce(CleanResult::default, CleanResult::merge)
 }
 
-fn clean_entry(path: &Path) -> CleanResult {
+fn clean_entry(path: &Path, temporary: bool) -> CleanResult {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return CleanResult { skipped: 1, ..CleanResult::default() };
     };
@@ -170,6 +188,9 @@ fn clean_entry(path: &Path) -> CleanResult {
         return CleanResult { skipped: u64::from(removed.is_err()), ..CleanResult::default() };
     }
     if metadata.is_dir() {
+        if temporary && path.file_name().is_some_and(powershell_proxy) {
+            return CleanResult::default();
+        }
         let result = clean_dir(path);
         // Fails while something is still inside, which is the wanted outcome.
         let _ = fs::remove_dir(path);
@@ -195,7 +216,8 @@ pub fn expanded_paths(target: &CleanTarget) -> Vec<PathBuf> {
 
 pub fn scan(target: &CleanTarget) -> ScanResult {
     let paths = expanded_paths(target);
-    paths.par_iter().map(|path| scan_dir(path)).reduce(ScanResult::default, |a, b| ScanResult {
+    let temporary = target.id.starts_with("temp-");
+    paths.par_iter().map(|path| scan_root(path, temporary)).reduce(ScanResult::default, |a, b| ScanResult {
         bytes: a.bytes + b.bytes,
         files: a.files + b.files,
     })
@@ -217,7 +239,8 @@ pub fn clean(target: &CleanTarget) -> CleanResult {
         return CleanResult { skipped: 1, ..CleanResult::default() };
     }
     let rejected = (target.paths.len() - paths.len()) as u64;
-    let mut result = paths.par_iter().map(|path| clean_dir(path)).reduce(CleanResult::default, CleanResult::merge);
+    let temporary = target.id.starts_with("temp-");
+    let mut result = paths.par_iter().map(|path| clean_root(path, temporary)).reduce(CleanResult::default, CleanResult::merge);
     result.skipped += rejected;
     result
 }
@@ -311,6 +334,23 @@ mod tests {
         fs::write(root.join("one.txt"), [0u8; 100]).unwrap();
         fs::write(root.join("a/two.txt"), [0u8; 200]).unwrap();
         fs::write(root.join("a/b/three.txt"), [0u8; 300]).unwrap();
+    }
+
+    #[test]
+    fn temp_scan_and_cleanup_preserve_powershell_compatibility_modules() {
+        for id in ["temp-user", "temp-system"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path();
+            let proxy = path.join("remoteIpMoProxy_Appx_123");
+            fs::create_dir(&proxy).unwrap();
+            fs::write(proxy.join("Appx.psm1"), b"keep").unwrap();
+            fs::write(path.join("old.tmp"), b"old").unwrap();
+            let temp = target(id, "Temp", "System", &[path.to_str().unwrap()]);
+            assert_eq!(scan(&temp), ScanResult { bytes: 3, files: 1 });
+            assert_eq!(clean(&temp), CleanResult { removed_bytes: 3, removed_files: 1, skipped: 0 });
+            assert_eq!(fs::read(proxy.join("Appx.psm1")).unwrap(), b"keep");
+            assert_eq!(scan_dir(path).bytes, 4);
+        }
     }
 
     #[test]

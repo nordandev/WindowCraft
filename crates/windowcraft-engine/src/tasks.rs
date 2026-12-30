@@ -158,18 +158,6 @@ pub fn set_enabled(path: &str, enabled: bool) -> Result<()> {
     unsafe { task.SetEnabled(flag) }.map_err(|error| EngineError::windows("IRegisteredTask::put_Enabled", path, &error))
 }
 
-/// Enables or disables every task in a folder, skipping locked system tasks.
-/// Returns the paths that changed along with their previous state.
-pub fn set_folder_enabled(path: &str, enabled: bool) -> Result<Vec<(String, bool)>> {
-    let mut changed = Vec::new();
-    for task in list_folder(path)? {
-        if task.enabled != enabled && set_enabled(&task.path, enabled).is_ok() {
-            changed.push((task.path, task.enabled));
-        }
-    }
-    Ok(changed)
-}
-
 /// Deletes a task. Returns false when it does not exist.
 pub fn delete(path: &str) -> Result<bool> {
     let _apartment = ComApartment::enter()?;
@@ -378,10 +366,5 @@ mod tests {
     fn deleting_a_missing_task_or_folder_reports_nothing_removed() {
         assert!(!delete(r"\WindowCraft_NoSuchTask_98765").unwrap());
         assert!(!delete(r"\WindowCraft_NoSuchFolder\NoSuchTask").unwrap());
-    }
-
-    #[test]
-    fn set_folder_enabled_on_missing_folder_returns_no_changes() {
-        assert!(set_folder_enabled(r"\WindowCraft\NoSuchFolder", false).unwrap().is_empty());
     }
 }

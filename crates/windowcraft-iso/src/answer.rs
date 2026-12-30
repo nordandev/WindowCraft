@@ -2,6 +2,7 @@
 //! `autounattend.xml`, `ei.cfg` and first-boot provisioning generation.
 
 use serde::{Deserialize, Serialize};
+use windowcraft_engine::updates::{AU_POLICY, OOBE_PAUSE_MARKER, SETUP_KEY};
 
 fn default_true() -> bool {
     true
@@ -16,8 +17,7 @@ pub struct AnswerOptions {
     pub architecture: String,
     pub local_account: bool,
     pub dark_mode: bool,
-    /// Setup downloads no updates. SetupComplete lifts the pause again,
-    /// unless the build turns Windows Update off for good.
+    /// Pause updates temporarily. SetupComplete or first logon lifts the pause.
     pub pause_updates_during_oobe: bool,
     /// Writes `<Compact>true</Compact>` into `ImageInstall/OSImage`.
     #[serde(default = "default_true")]
@@ -71,8 +71,49 @@ fn component(name: &str, architecture: &str, body: &str) -> String {
     )
 }
 
-/// The policy key that pauses Windows Update while Setup runs.
-const PAUSE_KEY: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU";
+fn pause_updates() -> [String; 2] {
+    // Each RunSynchronousCommand path is limited to 259 characters.
+    // Mark the pause only if the image has no existing update policy.
+    [
+        format!(r#"cmd.exe /d /c reg.exe query "{AU_POLICY}" /v NoAutoUpdate >nul 2>&1 || reg.exe add {SETUP_KEY} /v {OOBE_PAUSE_MARKER} /t REG_DWORD /d 1 /f"#),
+        format!(r#"cmd.exe /d /c reg.exe query {SETUP_KEY} /v {OOBE_PAUSE_MARKER} >nul 2>&1 & if errorlevel 1 (ver >nul) else reg.exe add "{AU_POLICY}" /v NoAutoUpdate /t REG_DWORD /d 1 /f"#),
+    ]
+}
+
+fn resume_updates() -> String {
+    // A later policy can replace the temporary DWORD before the first logon.
+    let marker = format!(r#"{SETUP_KEY} /v {OOBE_PAUSE_MARKER}"#);
+    let policy = format!(r#""{AU_POLICY}" /v NoAutoUpdate"#);
+    let check = format!(r#"reg.exe query {policy} 2>nul | findstr.exe /r /c:"REG_DWORD *0x1$" >nul"#);
+    let clear = format!(r#"(if errorlevel 1 (ver >nul) else (reg.exe delete {policy} /f))"#);
+    format!(
+        "(reg.exe query {marker} >nul 2>&1 & if errorlevel 1 (ver >nul) else ({check} & {clear} && reg.exe delete {marker} /f))"
+    )
+}
+
+fn first_logon_command(options: &AnswerOptions) -> Option<String> {
+    // Setup can start all FirstLogonCommands at once. Wait for the app before
+    // removing its two files, without touching an existing user's snapshots.
+    let mut logon = Vec::new();
+    if options.pause_updates_during_oobe {
+        // Windows can skip SetupComplete when it detects an OEM product key.
+        logon.push(resume_updates());
+    }
+    if options.dark_mode {
+        // The first account may already exist when SetupComplete edits Default.
+        for name in ["AppsUseLightTheme", "SystemUsesLightTheme"] {
+            logon.push(format!(
+                r#"reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v {name} /t REG_DWORD /d 0 /f"#
+            ));
+        }
+    }
+    if options.run_profile_at_logon {
+        logon.push(format!(
+            r#"pushd "{BUNDLE_DIRECTORY}" && (start "" /wait ".\windowcraft.exe" --config ".\profile.json" --run & set "wcResult=!errorlevel!" & del /q "windowcraft.exe" "profile.json" & popd & rd "{BUNDLE_DIRECTORY}" & exit /b !wcResult!)"#
+        ));
+    }
+    (!logon.is_empty()).then(|| format!("cmd.exe /d /v:on /c {}", logon.join(" & ")))
+}
 
 /// Generates `autounattend.xml` for a single-edition install image.
 ///
@@ -100,7 +141,7 @@ pub fn autounattend(options: &AnswerOptions) -> String {
         );
     }
     if options.pause_updates_during_oobe {
-        commands.push(format!(r#"reg add "{PAUSE_KEY}" /v NoAutoUpdate /t REG_DWORD /d 1 /f"#));
+        commands.extend(pause_updates());
     }
     let specialize = if !commands.is_empty() {
         format!(
@@ -121,29 +162,13 @@ pub fn autounattend(options: &AnswerOptions) -> String {
     } else {
         ""
     };
-    // Setup can start all FirstLogonCommands at once. Wait for the app before
-    // removing its two files, without touching an existing user's snapshots.
-    let mut logon = Vec::new();
-    if options.dark_mode {
-        // The first account may already exist when SetupComplete edits Default.
-        for name in ["AppsUseLightTheme", "SystemUsesLightTheme"] {
-            logon.push(format!(
-                r#"reg.exe add "HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" /v {name} /t REG_DWORD /d 0 /f"#
-            ));
-        }
-    }
-    if options.run_profile_at_logon {
-        logon.push(format!(
-            r#"pushd "{BUNDLE_DIRECTORY}" && (start "" /wait ".\windowcraft.exe" --config ".\profile.json" --run & set "wcResult=!errorlevel!" & del /q "windowcraft.exe" "profile.json" & popd & rd "{BUNDLE_DIRECTORY}" & exit /b !wcResult!)"#
-        ));
-    }
-    let first_logon = if logon.is_empty() {
-        String::new()
-    } else {
-        let line = escape_xml(&format!("cmd.exe /d /v:on /c {}", logon.join(" & ")));
+    let first_logon = if let Some(command) = first_logon_command(options) {
+        let line = escape_xml(&command);
         format!(
             "      <FirstLogonCommands>\n        <SynchronousCommand wcm:action=\"add\">\n          <Order>1</Order>\n          <CommandLine>{line}</CommandLine>\n          <Description>Apply WindowCraft setup choices</Description>\n        </SynchronousCommand>\n      </FirstLogonCommands>\n"
         )
+    } else {
+        String::new()
     };
     let oobe = component(
         "Microsoft-Windows-Shell-Setup",
@@ -161,7 +186,14 @@ pub fn autounattend(options: &AnswerOptions) -> String {
 /// `sources\ei.cfg`. Removing `PID.txt` as well stops an OEM key in firmware
 /// from forcing the Home edition.
 pub fn ei_cfg(edition_id: &str) -> String {
-    format!("[EditionID]\r\n{edition_id}\r\n[Channel]\r\nRetail\r\n[VL]\r\n0\r\n")
+    let id = edition_id.trim();
+    let mut cfg = String::new();
+    // A single-edition export still has an image index when the WIM lacks EDITIONID.
+    if !id.is_empty() && !id.contains(['\r', '\n', '[', ']', '\0']) {
+        cfg.push_str(&format!("[EditionID]\r\n{id}\r\n"));
+    }
+    cfg.push_str("[Channel]\r\nRetail\r\n[VL]\r\n0\r\n");
+    cfg
 }
 
 /// Builds a batch fragment that removes deferred CBS packages on first boot.
@@ -183,12 +215,12 @@ pub fn deferred_removal_fragment(packages: &[String]) -> String {
 }
 
 /// First-boot script staged at `sources\$OEM$\$$\Setup\Scripts\SetupComplete.cmd`
-/// for offline-serviced images. `updates_stay_off` is set when the build turns
-/// Windows Update off, so the pause from Setup is not lifted.
-pub fn setup_complete_for_build(options: &AnswerOptions, deferred_fragment: &str, updates_stay_off: bool) -> String {
+/// for offline-serviced images.
+pub fn setup_complete_for_build(options: &AnswerOptions, deferred_fragment: &str) -> String {
     let mut script = String::from("@echo off\r\nrem Generated by WindowCraft ISO Studio.\r\n");
-    if options.pause_updates_during_oobe && !updates_stay_off {
-        script.push_str(&format!("reg delete \"{PAUSE_KEY}\" /v NoAutoUpdate /f\r\n"));
+    if options.pause_updates_during_oobe {
+        script.push_str(&resume_updates());
+        script.push_str("\r\n");
     }
     if !deferred_fragment.trim().is_empty() {
         for line in deferred_fragment.lines() {
@@ -258,25 +290,34 @@ mod tests {
     }
 
     #[test]
-    fn the_setup_pause_of_updates_is_lifted_unless_updates_stay_off() {
+    fn setup_and_first_logon_can_both_lift_the_temporary_pause() {
         let xml = autounattend(&AnswerOptions::default());
         assert!(xml.contains("/v NoAutoUpdate /t REG_DWORD /d 1"));
-        let lifted = setup_complete_for_build(&AnswerOptions::default(), "", false);
-        assert!(lifted.contains("/v NoAutoUpdate /f"));
-        let kept = setup_complete_for_build(&AnswerOptions::default(), "", true);
-        assert!(!kept.contains("NoAutoUpdate"));
+        let [mark, pause] = pause_updates();
+        assert!(mark.contains("/v NoAutoUpdate >nul 2>&1 || reg.exe add"));
+        assert!(pause.find(OOBE_PAUSE_MARKER).unwrap() < pause.find("NoAutoUpdate").unwrap());
+        assert!(xml.find(&escape_xml(&mark)).unwrap() < xml.find(&escape_xml(&pause)).unwrap());
+        for path in xml.split("<Path>").skip(1) {
+            let (command, _) = path.split_once("</Path>").unwrap();
+            assert!(command.len() <= 259, "RunSynchronousCommand is too long: {command}");
+        }
+        let lifted = setup_complete_for_build(&AnswerOptions::default(), "");
+        assert!(lifted.contains(&resume_updates()));
+        assert!(lifted.find(OOBE_PAUSE_MARKER).unwrap() < lifted.find("NoAutoUpdate /f").unwrap());
+        assert!(lifted.find("NoAutoUpdate /f").unwrap() < lifted.rfind(OOBE_PAUSE_MARKER).unwrap());
+        assert!(xml.split_once("<FirstLogonCommands>").unwrap().1.contains(&escape_xml(&resume_updates())));
         let unpaused = AnswerOptions { pause_updates_during_oobe: false, ..AnswerOptions::default() };
         assert!(!autounattend(&unpaused).contains("NoAutoUpdate"));
-        assert!(!setup_complete_for_build(&unpaused, "", false).contains("NoAutoUpdate"));
+        assert!(!setup_complete_for_build(&unpaused, "").contains("NoAutoUpdate"));
     }
 
     #[test]
     fn dark_mode_reaches_the_default_profile() {
-        let dark = setup_complete_for_build(&AnswerOptions::default(), "", false);
+        let dark = setup_complete_for_build(&AnswerOptions::default(), "");
         let theme = dark.find("AppsUseLightTheme").expect("dark mode in the Default hive");
         assert!(dark.find("reg load").unwrap() < theme && theme < dark.find("reg unload").unwrap());
         let light = AnswerOptions { dark_mode: false, ..AnswerOptions::default() };
-        assert!(!setup_complete_for_build(&light, "", false).contains("AppsUseLightTheme"));
+        assert!(!setup_complete_for_build(&light, "").contains("AppsUseLightTheme"));
     }
 
     #[test]
@@ -324,6 +365,14 @@ mod tests {
     }
 
     #[test]
+    fn edition_config_does_not_write_a_blank_or_multiline_id() {
+        for id in ["", "  ", "\t\r\n", "Core\r\n[Channel]\r\nOEM"] {
+            assert_eq!(ei_cfg(id), "[Channel]\r\nRetail\r\n[VL]\r\n0\r\n");
+        }
+        assert_eq!(ei_cfg(" Professional "), ei_cfg("Professional"));
+    }
+
+    #[test]
     fn edition_config_is_retail() {
         let cfg = ei_cfg("Professional");
         assert!(cfg.starts_with("[EditionID]\r\nProfessional\r\n"));
@@ -339,7 +388,7 @@ mod tests {
         assert!(fragment.contains("/Online /Remove-Package /PackageName:Microsoft-Windows-Test-Package"));
         assert!(!fragment.contains("injection"));
 
-        let script = setup_complete_for_build(&AnswerOptions::default(), &fragment, false);
+        let script = setup_complete_for_build(&AnswerOptions::default(), &fragment);
         assert!(script.contains("/Online /Remove-Package"));
         assert!(script.contains("AppsUseLightTheme"));
         assert!(script.contains("reg unload \"HKLM\\WC_DEFAULT\""));
@@ -347,9 +396,14 @@ mod tests {
 
     #[test]
     fn first_logon_waits_for_the_bundle_and_preserves_unrelated_data() {
-        let xml = autounattend(&AnswerOptions { run_profile_at_logon: true, ..AnswerOptions::default() });
+        let options = AnswerOptions { run_profile_at_logon: true, ..AnswerOptions::default() };
+        let xml = autounattend(&options);
         assert_eq!(xml.matches("<CommandLine>").count(), 1);
+        let command = first_logon_command(&options).unwrap();
+        assert!(command.encode_utf16().count() <= 1024, "FirstLogonCommands is too long");
+        assert!(command.contains("REG_DWORD *0x1$"));
         let apply = xml.find(r#"start &quot;&quot; /wait &quot;.\windowcraft.exe&quot; --config"#).unwrap();
+        assert!(xml.find(&escape_xml(&resume_updates())).unwrap() < apply);
         let remove = xml.find("del /q &quot;windowcraft.exe&quot; &quot;profile.json&quot;").unwrap();
         assert!(apply < remove);
         assert!(xml.contains("&amp;&amp; (start"));
@@ -367,7 +421,7 @@ mod tests {
             assert!(xml.contains(&format!("/v {name} /t REG_DWORD /d 0 /f")));
         }
         assert!(!xml.contains("windowcraft.exe"));
-        let light = AnswerOptions { dark_mode: false, ..AnswerOptions::default() };
+        let light = AnswerOptions { dark_mode: false, pause_updates_during_oobe: false, ..AnswerOptions::default() };
         assert!(!autounattend(&light).contains("FirstLogonCommands"));
         let apps = autounattend(&AnswerOptions { run_profile_at_logon: true, ..light });
         assert!(apps.contains("--config"));

@@ -74,6 +74,8 @@ Open reads the editions in `sources\install.wim` or `sources\install.esd`. Pick 
 
 Changes: Exports only the chosen edition into the new install image, pins `/IMAGE/INDEX` to `1` in `autounattend.xml`, writes `sources\ei.cfg` with the `Retail` channel and `VL = 0`, and deletes `sources\PID.txt`.
 
+If the image has no valid edition ID, WindowCraft omits the `[EditionID]` section in `sources\ei.cfg`. Setup still selects image index `1`.
+
 Undo: Select another edition before building or writing.
 
 Note: Defaults to Windows 11 Pro (`Professional`) when present, or the first listed edition otherwise. Windows Server editions are rejected during preflight.
@@ -108,7 +110,7 @@ The page shows the number selected across 56 groups in 6 categories.
 
 Review the list in the confirmation dialog before building or resuming. Groups that prevent updates or repair carry the `no updates` tag. The dialog also lists any request to skip hardware checks or turn off automatic device encryption.
 
-Four groups have a `Disable only` chip when ticked: Recall, Turn off Windows Update, Turn off Microsoft Defender, and Printing. With `Disable only` on, WindowCraft disables the group's services, features, and registry policies instead of deleting packages, files, or payloads.
+Recall, Turn off Windows Update, Turn off Microsoft Defender and Printing have a `Disable only` button when selected. This option keeps the files and packages while applying the service, feature and policy settings. New Lite recipes turn it on for Recall. Loaded recipes keep the choices saved in the file.
 
 Hardware-check bypass writes its `LabConfig` values into the offline `SYSTEM` hive of `boot.wim` index 2 and of the Windows image. When any selected group trims `Windows\WinSxS` or removes System files (Custom only) payloads, WindowCraft also writes `Windows\System32\Winpeshl.ini` and `wc-setup.cmd` into `boot.wim` index 2 so Windows Setup launches the classic `sources\setup.exe`.
 
@@ -122,7 +124,7 @@ Lite and Core each select 28 of these groups. Windows Terminal, Paint and Camera
 | --- | --- | --- |
 | Copilot | Lite, Core | Removes the Copilot app and turns Copilot and the Edge sidebar off by policy. |
 | New Outlook | Lite, Core | Removes the new Outlook app and stops Windows Update from installing it again. Requires Block app reinstalls. |
-| Microsoft Teams | Lite, Core | Removes Teams, blocks its silent install, and hides the Chat icon. |
+| Microsoft Teams | Lite, Core | Removes Teams and blocks silent installation. On builds before Windows 11 23H2, it also hides the Chat button. |
 | Cortana | Lite, Core | Removes the Cortana app. |
 | Clipchamp | Lite, Core | Removes the Clipchamp video editor. |
 | Bing News, Weather and Search | Lite, Core | Removes the News, Weather, and Bing Search apps. |
@@ -170,7 +172,7 @@ Lite and Core include 3 of the 4 groups and leave out Edge WebView2.
 | Telemetry | Lite, Core | Sets diagnostic data to the minimum and turns off the advertising ID and typing data. |
 | Telemetry tasks | Lite, Core | Deletes scheduled tasks that collect compatibility and usage data. |
 | Ads and suggestions | Lite, Core | Stops suggested apps, tips, and silent app installs in Start and Settings. |
-| Empty Start menu | Lite, Core | Starts the Start menu with no pinned apps. |
+| Empty Start menu | Lite, Core | Requests an empty initial layout. Windows 11 24H2 with KB5062660 and later supports [applying it once](https://learn.microsoft.com/en-us/windows/configuration/start/layout) so later sign-ins keep your pins. |
 | Block app reinstalls | Lite, Core | Requests that Windows Update leave New Outlook uninstalled. |
 
 ### Setup (4 groups)
@@ -270,13 +272,15 @@ Undo: Turn off the switch before building.
 
 ### Pause updates during OOBE
 
-Sets `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoUpdate = 1` in the `specialize` pass of `autounattend.xml` so Setup does not download updates during OOBE. `SetupComplete.cmd` deletes that value at first boot unless the Turn off Windows Update group is selected. On by default.
+This option is on by default. During `specialize`, Setup sets `HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU\NoAutoUpdate = 1` only if that value is absent. A marker called `WindowCraftOobePause` under `HKLM\SYSTEM\Setup` identifies the temporary value. Selecting Turn off Windows Update skips the temporary pause and keeps the group's policy. The Default mode in WindowCraft cannot reverse all changes made by this group.
+
+`SetupComplete.cmd` removes the temporary value. [Windows Setup can skip this script with an OEM product key](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/add-a-custom-script-to-windows-setup?view=windows-11). The first logon command tries to remove the value again before installing any bundled apps. This step [requires administrator rights](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/unattend/microsoft-windows-shell-setup-firstlogoncommands). If neither command runs, updates can stay paused. Deferred package removals still depend on `SetupComplete.cmd`.
 
 Undo: Turn off the switch before building.
 
 ### Inject system drivers
 
-Exports third-party drivers from this PC into `%LocalAppData%\WindowCraft\iso\drivers`. Separate driver packages can have the same INF name. WindowCraft keeps their folder paths and records the INF hashes and destinations in `report.json`. Storage drivers from the `SCSIAdapter` and `HDC` classes go into both Windows Setup and the installed system. The other drivers go into the selected Windows image. Check the architecture and any warnings about missing storage drivers before using the media on other hardware.
+Exports third-party drivers from this PC into `%LocalAppData%\WindowCraft\iso\drivers`. Separate driver packages can have the same INF name. WindowCraft keeps their folder paths and records the INF hashes and destinations in `report.json`. Storage drivers from the `SCSIAdapter` and `HDC` classes go into both Windows Setup and the installed system. The other drivers go into the selected Windows image. Check the architecture and any warnings about missing storage drivers before using the media on other hardware. A full disk or a cancellation stops the export. An unreadable driver produces a warning in the report.
 
 Undo: Turn off the switch before building.
 
@@ -284,7 +288,11 @@ Note: Requires administrator rights.
 
 ### Bundle selected applications
 
-When apps are selected, the media includes `windowcraft.exe` and an apps-only `profile.json` under `sources\$OEM$\$$\Setup\Scripts\WindowCraft`. The first logon command waits for installation before removing those two files. It leaves existing WindowCraft data alone. WinGet needs an internet connection to download the apps.
+When apps are selected, the media includes `windowcraft.exe` and an apps-only `profile.json` under `sources\$OEM$\$$\Setup\Scripts\WindowCraft`. The first logon command waits for installation before removing those two files. It leaves existing WindowCraft data alone. WinGet needs an internet connection to download the apps. ISO Studio checks that each selected app has a WinGet ID before building the media.
+
+ISO Studio copies the running WindowCraft executable into the image. Use WindowCraft for x64 when bundling apps for an x64 image. [Windows 11 on Arm](https://learn.microsoft.com/en-us/windows/arm/apps-on-arm-x86-emulation) can also run the x64 build. The check applies to new and resumed builds that still need to copy the profile.
+
+If you plan to enter audit mode with Ctrl+Shift+F3, leave the app selection empty and apply the profile after setup. Windows can run [first logon commands](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/add-a-custom-script-to-windows-setup) under the temporary administrator account. That can consume the bundled profile before the intended user signs in.
 
 Undo: Turn off the switch before building.
 
@@ -336,11 +344,13 @@ Preflight checks the following conditions before starting.
 
 1. WindowCraft is running as administrator.
 2. The work folder `%LocalAppData%\WindowCraft\iso` is on an NTFS volume.
-3. Free space on the work volume is at least 2 times the source ISO size plus 3 times the total update size.
+3. The work volume needs twice the source ISO size plus three times the total update size. Allow one more copy of the source ISO if the output shares that volume or you set a size limit. USB builds that only prepare the media files skip this extra allowance.
 4. A verified `dism.exe` is present and new enough for the image build (DISM build `26100` or newer is required for image build `26100` or newer).
 5. The source ISO exists, has `sources\install.wim` or `sources\install.esd`, has no split `sources\install.swm`, holds the chosen edition index, and is not a Windows Server edition.
 6. The recipe is valid and every update matches its recorded hash.
-7. The chosen output cannot overwrite the source or a staged build file, even through a path alias. WindowCraft checks free space on the output volume when it differs from the work volume.
+7. The output cannot overwrite the source or a staged build file, even through a path alias. WindowCraft checks free space on the output volume and checks again with the exact image size before writing or copying the ISO.
+
+ISO Studio mounts images with `dismapi.dll` from System32, even when it uses a newer `dism.exe` from the Windows ADK. For image builds starting at 26100, the build log and report warn if that library is older than 26100 or its version cannot be read. If a mount fails, keep the Windows error code and the version details with your report.
 
 The build has 13 stages.
 

@@ -1,6 +1,14 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 2.3.0 - 2026-12-30
+
+WindowCraft opens without the first-run questionnaire. Page tips remain available in Settings. Colored dots show tweak status. Point to a dot to see the details.
+
+The file converter shows formats that work with all selected files. File converter 1.1.0 adds PDF support, SVG tracing and more image, audio and data formats. The catalog no longer offers the YouTube downloader.
+
+Disk Cleanup and the Windows component base reset are separate actions. WindowCraft marks file deletion as permanent and handles DISM requests for a restart. New Lite images keep the files needed to enable Recall again. ISO Studio also checks the architecture of the bundled app before setup. See the [release notes](docs/RELEASE-NOTES-2.3.0.md).
+
 ## 2.2.6 - 2026-12-25
 
 Search reuses the catalog index as you type. The Applications page keeps its rows between frames and matches installed versions in the background. WindowCraft also reads fewer files when scanning caches and fewer history records when applying or undoing tweaks.

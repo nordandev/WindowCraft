@@ -5,7 +5,7 @@ use crate::error::{EngineError, Result};
 use crate::win::{HandleGuard, from_wide, pcwstr, wide, wildcard_match};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{ERROR_CANCELLED, HANDLE, LPARAM, WPARAM};
+use windows::Win32::Foundation::{ERROR_CANCELLED, HANDLE, LPARAM, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -15,7 +15,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_SHOWNORMAL, SendMessageTimeoutW, WM_SETTINGCHANGE,
+    GetShellWindow, GetWindowThreadProcessId, HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_SHOWNORMAL, SendMessageTimeoutW,
+    WM_SETTINGCHANGE,
 };
 use windows::core::{PCWSTR, PWSTR, w};
 
@@ -129,21 +130,61 @@ pub fn close_processes_in(folder: &Path, timeout: Duration) -> Result<usize> {
     Ok(ended.len())
 }
 
-/// Restarts the shell. Winlogon respawns Explorer after a non-zero exit, and
-/// this starts one explicitly if it does not appear.
-pub fn restart_explorer() -> Result<()> {
-    kill_matching("explorer")?;
-    for _ in 0..20 {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        if processes()?.iter().any(|process| process.name.eq_ignore_ascii_case("explorer.exe")) {
-            return Ok(());
+fn desktop_pid() -> Option<u32> {
+    // SAFETY: The shell owns the window. It can disappear between these calls.
+    let window = unsafe { GetShellWindow() };
+    if window.is_invalid() {
+        return None;
+    }
+    let mut pid = 0;
+    // SAFETY: pid is writable and initialized even if the window has closed.
+    unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+    (pid != 0).then_some(pid)
+}
+
+fn wait_for_desktop(previous: Option<u32>, mut owner: impl FnMut() -> Option<u32>, delay: Duration) -> bool {
+    for _ in 0..100 {
+        std::thread::sleep(delay);
+        if owner().is_some_and(|pid| Some(pid) != previous) {
+            return true;
         }
     }
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
-    std::process::Command::new(format!(r"{root}\explorer.exe"))
-        .spawn()
-        .map(drop)
-        .map_err(|error| EngineError::io("explorer.exe", error))
+    false
+}
+
+/// Restart only this desktop's shell. Folder windows and other sessions can
+/// have their own explorer.exe processes, even when the desktop is gone.
+pub fn restart_explorer() -> Result<()> {
+    let explorer = crate::win::system32("").with_file_name("explorer.exe");
+    let previous = desktop_pid();
+    if let Some(pid) = previous {
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE;
+        // SAFETY: The PID came from the shell window. Check its image before terminating it.
+        let handle = unsafe { OpenProcess(access, false, pid) }
+            .map(HandleGuard)
+            .map_err(|error| EngineError::windows("OpenProcess", "Explorer", &error))?;
+        if !image_path(handle.raw()).is_some_and(|path| path.as_os_str().eq_ignore_ascii_case(explorer.as_os_str())) {
+            return Err(EngineError::Unsupported("The desktop shell is not Windows Explorer".into()));
+        }
+        if desktop_pid() == previous {
+            // SAFETY: The handle refers to the verified shell and has PROCESS_TERMINATE.
+            unsafe { TerminateProcess(handle.raw(), u32::MAX) }
+                .map_err(|error| EngineError::windows("TerminateProcess", "Explorer", &error))?;
+            // SAFETY: The handle stays open for this bounded wait and has SYNCHRONIZE.
+            if unsafe { WaitForSingleObject(handle.raw(), 5_000) } != WAIT_OBJECT_0 {
+                return Err(EngineError::Message("Windows Explorer did not exit in time.".into()));
+            }
+        }
+    }
+    // Give Winlogon up to ten seconds before starting a fallback shell.
+    let interval = Duration::from_millis(100);
+    if !wait_for_desktop(previous, desktop_pid, interval) {
+        std::process::Command::new(explorer).spawn().map(drop).map_err(|error| EngineError::io("explorer.exe", error))?;
+        if !wait_for_desktop(previous, desktop_pid, interval) {
+            return Err(EngineError::Message("The Windows desktop did not restart in time.".into()));
+        }
+    }
+    Ok(())
 }
 
 fn broadcast(area: PCWSTR) {
@@ -218,6 +259,16 @@ pub fn launch(target: &str, parameters: Option<&str>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_restart_waits_for_a_new_owner() {
+        let mut sequence = [Some(18), None, Some(31)].into_iter();
+        assert!(wait_for_desktop(Some(18), || sequence.next().unwrap(), Duration::ZERO));
+        assert!(sequence.next().is_none());
+        assert!(!wait_for_desktop(Some(18), || Some(18), Duration::ZERO));
+        assert!(!wait_for_desktop(None, || None, Duration::ZERO));
+        assert!(wait_for_desktop(None, || Some(31), Duration::ZERO));
+    }
 
     #[test]
     fn lists_this_process() {

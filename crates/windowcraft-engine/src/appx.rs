@@ -18,25 +18,31 @@ pub struct InstalledPackage {
     pub name: String,
     pub full_name: String,
     pub family_name: String,
-    pub version: String,
 }
 
 fn fail(operation: &'static str, target: &str, error: &windows::core::Error) -> EngineError {
     EngineError::windows(operation, target, error)
 }
 
-fn collect(iterable: impl IntoIterator<Item = windows::ApplicationModel::Package>) -> Result<Vec<InstalledPackage>> {
+fn collect(
+    iterable: impl IntoIterator<Item = windows::ApplicationModel::Package>,
+    include: impl Fn(&str) -> bool,
+) -> Result<Vec<InstalledPackage>> {
     let identity = |e: windows::core::Error| fail("Package.Id", "AppX", &e);
-    iterable.into_iter().map(|package| {
+    let mut found = Vec::new();
+    for package in iterable {
         let id = package.Id().map_err(identity)?;
-        let version = id.Version().map_err(identity)?;
-        Ok(InstalledPackage {
-            name: id.Name().map_err(identity)?.to_string(),
+        let name = id.Name().map_err(identity)?.to_string();
+        if !include(&name) {
+            continue;
+        }
+        found.push(InstalledPackage {
+            name,
             full_name: id.FullName().map_err(identity)?.to_string(),
             family_name: id.FamilyName().map_err(identity)?.to_string(),
-            version: format!("{}.{}.{}.{}", version.Major, version.Minor, version.Build, version.Revision),
-        })
-    }).collect()
+        });
+    }
+    Ok(found)
 }
 
 fn registered(manager: &PackageManager, package: &InstalledPackage) -> Result<bool> {
@@ -60,25 +66,29 @@ fn check_deployment(
 
 /// Packages for the current user. Works without elevation.
 pub fn installed() -> Result<Vec<InstalledPackage>> {
+    installed_matching(|_| true)
+}
+
+fn installed_matching(include: impl Fn(&str) -> bool) -> Result<Vec<InstalledPackage>> {
     let _apartment = ComApartment::enter()?;
     let manager = PackageManager::new().map_err(|e| fail("PackageManager", "AppX", &e))?;
     let packages = manager
         .FindPackagesByUserSecurityId(&HSTRING::new())
         .map_err(|e| fail("FindPackagesByUserSecurityId", "AppX", &e))?;
-    collect(packages)
+    collect(packages, include)
 }
 
 /// A successful removal request can leave a protected package registered.
 /// Staged files alone do not count as an installed app.
 pub(crate) fn still_installed(patterns: &[&str]) -> Result<Option<String>> {
-    let matches = |package: &InstalledPackage| patterns.iter().any(|pattern| wildcard_match(pattern, &package.name));
+    let matches = |name: &str| patterns.iter().any(|pattern| wildcard_match(pattern, name));
     if !crate::sysinfo::is_elevated() {
-        return Ok(installed()?.into_iter().find(matches).map(|p| p.name));
+        return Ok(installed_matching(matches)?.into_iter().next().map(|p| p.name));
     }
     let _apartment = ComApartment::enter()?;
     let manager = PackageManager::new().map_err(|e| fail("PackageManager", "AppX", &e))?;
     let packages = manager.FindPackages().map_err(|e| fail("FindPackages", "AppX", &e))?;
-    for package in collect(packages)?.into_iter().filter(matches) {
+    for package in collect(packages, matches)? {
         if registered(&manager, &package)? {
             return Ok(Some(package.name));
         }
@@ -94,8 +104,7 @@ pub struct RemovalReport {
 
 fn provisioned(manager: &PackageManager, pattern: &str) -> Result<std::collections::BTreeSet<String>> {
     let packages = manager.FindProvisionedPackages().map_err(|e| fail("FindProvisionedPackages", pattern, &e))?;
-    Ok(collect(packages)?.into_iter()
-        .filter(|p| wildcard_match(pattern, &p.name))
+    Ok(collect(packages, |name| wildcard_match(pattern, name))?.into_iter()
         .map(|p| p.family_name)
         .collect())
 }
@@ -111,7 +120,7 @@ pub fn remove_checked(pattern: &str, cancel: &CancelToken) -> Result<RemovalRepo
     let families = provisioned(&manager, pattern)?;
     let packages = manager.FindPackages().map_err(|e| fail("FindPackages", pattern, &e))?;
     let mut matching = Vec::new();
-    for package in collect(packages)?.into_iter().filter(|p| wildcard_match(pattern, &p.name)) {
+    for package in collect(packages, |name| wildcard_match(pattern, name))? {
         cancel.check()?;
         if registered(&manager, &package)? {
             matching.push(package);
@@ -192,7 +201,7 @@ pub fn current_user_sid() -> Result<String> {
 /// Registers a package under `EndOfLife`, which stops Windows reinstalling it.
 pub fn mark_end_of_life(pattern: &str) -> Result<()> {
     let sid = current_user_sid()?;
-    for package in installed()?.into_iter().filter(|package| wildcard_match(pattern, &package.name)) {
+    for package in installed_matching(|name| wildcard_match(pattern, name))? {
         let path = RegPath::parse(&format!(
             r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\EndOfLife\{sid}\{}",
             package.full_name
@@ -214,10 +223,9 @@ mod tests {
         assert!(packages.iter().all(|package| !package.full_name.is_empty()));
         assert!(packages.iter().all(|package| !package.family_name.is_empty()));
         assert!(packages.iter().all(|package| package.full_name.starts_with(&package.name)));
-        assert!(packages.iter().all(|package| {
-            let parts: Vec<&str> = package.version.split('.').collect();
-            parts.len() == 4 && parts.iter().all(|part| part.parse::<u16>().is_ok())
-        }));
+        let name = &packages[0].name;
+        let matching = installed_matching(|candidate| candidate == name).unwrap();
+        assert!(!matching.is_empty() && matching.iter().all(|package| package.name == *name));
     }
 
     #[test]
@@ -227,7 +235,7 @@ mod tests {
 
     #[test]
     fn collect_returns_empty_list_when_given_no_packages() {
-        assert!(collect(std::iter::empty()).unwrap().is_empty());
+        assert!(collect(std::iter::empty(), |_| true).unwrap().is_empty());
     }
 
     #[test]

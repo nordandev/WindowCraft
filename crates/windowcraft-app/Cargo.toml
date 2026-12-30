@@ -36,7 +36,7 @@ iced_wgpu = { version = "0.14", default-features = false }
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 tempfile.workspace = true
 windowcraft-engine = { workspace = true, features = ["testing"] }
-# Writes the review renders of the onboarding screens, see `render_guide_screens`.
+# Writes the page and tip screenshots in the rendering tests.
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 
 [lints]

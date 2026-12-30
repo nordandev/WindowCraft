@@ -10,6 +10,7 @@
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "DeferQualityUpdates", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "DeferQualityUpdatesPeriodInDays", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoUpdate", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "AUOptions", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoRebootWithLoggedOnUsers", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DriverSearching", "name": "DontSearchWindowsUpdate", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings", "name": "DeferFeatureUpdatesPeriodInDays", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
@@ -35,7 +36,7 @@
   {
     "id": "security",
     "name": "Security / Recommended",
-    "description": "Excludes drivers from Windows Update, defers feature updates by 365 days and quality updates by 4 days, blocks restarts while a user is signed in, and turns automatic updates, the update services and the update tasks back on.",
+    "description": "Excludes drivers and defers feature updates by 365 days and quality updates by 4 days. Restores update services and tasks. Asks Windows to download updates and notify you before installation. Windows Home may ignore these policies.",
     "registry": [
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "ExcludeWUDriversInQualityUpdate", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DriverSearching", "name": "DontSearchWindowsUpdate", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
@@ -45,7 +46,8 @@
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "DeferQualityUpdatesPeriodInDays", "kind": "DWord", "value": "4", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings", "name": "DeferFeatureUpdatesPeriodInDays", "kind": "DWord", "value": "365", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Microsoft\\WindowsUpdate\\UX\\Settings", "name": "DeferQualityUpdatesPeriodInDays", "kind": "DWord", "value": "4", "original": "<RemoveEntry>" },
-      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoRebootWithLoggedOnUsers", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "AUOptions", "kind": "DWord", "value": "3", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoRebootWithLoggedOnUsers", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoUpdate", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "ProductVersion", "kind": "String", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "TargetReleaseVersion", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
@@ -68,7 +70,7 @@
   {
     "id": "pin-version",
     "name": "Stay on this Windows version (security updates)",
-    "description": "Pins Windows Update to the Windows 11 version installed now through TargetReleaseVersion. Driver updates stay out, Windows does not restart while you are signed in, and monthly security updates keep coming.",
+    "description": "Uses TargetReleaseVersion to keep the current Windows 11 release. Excludes drivers and asks Windows to notify you when downloaded updates are ready to install. Windows Home may ignore these policies.",
     "registry": [
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "ProductVersion", "kind": "String", "value": "Windows 11", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "TargetReleaseVersion", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
@@ -77,7 +79,8 @@
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DriverSearching", "name": "DontSearchWindowsUpdate", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "DeferFeatureUpdates", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate", "name": "DeferFeatureUpdatesPeriodInDays", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
-      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoRebootWithLoggedOnUsers", "kind": "DWord", "value": "1", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "AUOptions", "kind": "DWord", "value": "3", "original": "<RemoveEntry>" },
+      { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoRebootWithLoggedOnUsers", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" },
       { "path": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU", "name": "NoAutoUpdate", "kind": "DWord", "value": "<RemoveEntry>", "original": "<RemoveEntry>" }
     ],
     "services": [

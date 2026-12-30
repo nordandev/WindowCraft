@@ -13,6 +13,7 @@ mod support;
 
 /// Description prefix of a feature step in the timeline.
 const FEATURE_STEP: &str = "Enable Windows feature ";
+use std::path::PathBuf;
 use std::sync::Arc;
 #[cfg(any(test, feature = "testing"))]
 use std::sync::Mutex;
@@ -22,6 +23,10 @@ use windowcraft_config::{Catalog, Feature, NativeOp, RegistryEntry, ServiceRule,
 /// tests substitute a recorder that can inject failures.
 pub trait NativeRunner: Send + Sync {
     fn remaining_appx(&self, patterns: &[&str]) -> Result<Option<String>>;
+    /// `OneDrive.exe` that is still present after its uninstaller finished.
+    fn remaining_onedrive(&self) -> Result<Option<PathBuf>>;
+    /// True when a Run command starts a OneDrive that is no longer there.
+    fn orphaned_onedrive_startup(&self, command: &RegValue) -> Result<bool>;
     fn clean_temp(&self, cancel: &CancelToken) -> Result<crate::cleaner::CleanResult> {
         self.run(&NativeOp::TempCleanup, cancel)?;
         Ok(crate::cleaner::CleanResult::default())
@@ -45,6 +50,8 @@ pub trait NativeRunner: Send + Sync {
 #[derive(Debug, Default)]
 pub struct RecordingRunner {
     pub installed_appx: Mutex<Vec<String>>,
+    /// Stands in for the account's OneDrive folder. None means nothing to find.
+    pub onedrive_folder: Mutex<Option<PathBuf>>,
     pub ran: Mutex<Vec<NativeOp>>,
     pub features: Mutex<Vec<String>>,
     pub disabled_features: Mutex<Vec<String>>,
@@ -61,6 +68,15 @@ impl NativeRunner for RecordingRunner {
     fn remaining_appx(&self, patterns: &[&str]) -> Result<Option<String>> {
         let packages = self.installed_appx.lock().unwrap();
         Ok(packages.iter().find(|name| patterns.iter().any(|p| crate::win::wildcard_match(p, name))).cloned())
+    }
+
+    fn remaining_onedrive(&self) -> Result<Option<PathBuf>> {
+        crate::native::onedrive::remaining_in(self.onedrive_folder.lock().unwrap().clone())
+    }
+
+    fn orphaned_onedrive_startup(&self, command: &RegValue) -> Result<bool> {
+        self.onedrive_folder.lock().unwrap().as_deref()
+            .map_or(Ok(false), |folder| crate::native::onedrive::orphaned_startup_in(command, folder))
     }
 
     fn run(&self, op: &NativeOp, _cancel: &CancelToken) -> Result<()> {
@@ -678,13 +694,10 @@ impl Engine {
                     // Keep the applied policies and their undo records even if
                     // Windows accepted a removal request but kept the package.
                     committed = true;
-                    let remaining = if *action == TweakAction::Apply { self.remaining_appx(tweak) } else { Ok(None) };
-                    match remaining {
-                        Ok(None) => report.applied.push(tweak.id.clone()),
-                        Ok(Some(name)) => report.failed.push((tweak.id.clone(), format!(
-                            "Windows still lists {name} as installed. Other changes were applied."
-                        ))),
-                        Err(error) => report.failed.push((tweak.id.clone(), format!("Could not verify package removal. {error}"))),
+                    let problem = if *action == TweakAction::Apply { self.removal_problem(tweak) } else { None };
+                    match problem {
+                        None => report.applied.push(tweak.id.clone()),
+                        Some(message) => report.failed.push((tweak.id.clone(), message)),
                     }
                 }
                 Err(EngineError::Cancelled) => {

@@ -1,6 +1,6 @@
 {
  "tweaks": {
-  "reset-component-base": {"name": "Zresetuj bazę składników Windows", "description": "DISM usuwa starsze wersje składników. Nie będzie można odinstalować dotychczasowych aktualizacji."},
+  "reset-component-base": {"name": "Zresetuj bazę składników Windows", "description": "DISM usuwa starsze wersje składników. Nie będzie można odinstalować dotychczasowych aktualizacji. Zakończenie operacji może wymagać ponownego uruchomienia systemu."},
   "reset-folder-views": {"name": "Zresetuj zapisane widoki folderów", "description": "Usuwa układy i kolejność sortowania zapisane przez Eksplorator plików. Tej zmiany nie można cofnąć."},
   "disable-recall": {"name": "Wyłącz migawki funkcji Recall", "description": "Blokuje zapisywanie migawek Recall na obsługiwanych komputerach."},
   "activity": {"name": "Zablokuj udostępnianie historii aktywności", "description": "Blokuje publikowanie i przesyłanie aktywności. Zachowuje bieżącą zasadę kanału aktywności."},
@@ -17,10 +17,10 @@
   "telemetry": {"name": "Ogranicz telemetrię Windows", "description": "Ogranicza zbieranie danych. Wersje Pro i Home nadal wysyłają wymagane dane. Ustawienia próbek Defendera i raportowania błędów pozostają bez zmian."},
   "delivery-optimization": {"name": "Wyłącz udostępnianie w Optymalizacji dostarczania", "description": "Wyłącza wymianę plików między komputerami. Pobieranie przez HTTP może nadal korzystać z pamięci podręcznej w sieci."},
   "remove-edge": {"name": "Usuń Microsoft Edge", "description": "Uruchamia deinstalator Microsoft Edge, jeśli Windows zezwala na usunięcie przeglądarki. Potem sprawdza wynik.", "notice": "Zmiana dotyczy wszystkich użytkowników. Jeśli Windows blokuje usunięcie Edge, nadal możesz wyłączyć uruchamianie przeglądarki w tle."},
-  "disable-bit-locker": {"name": "Wyłącz funkcję BitLocker", "description": "Rozpoczyna odszyfrowywanie dysku systemowego w tle. W tym czasie z dysku można normalnie korzystać.", "notice": "Rozpocznie się odszyfrowywanie dysku systemowego. Dane na dysku stracą ochronę funkcji BitLocker."},
+  "disable-bit-locker": {"name": "Wyłącz funkcję BitLocker", "description": "Rozpoczyna odszyfrowywanie dysku systemowego w tle. W tym czasie z dysku można normalnie korzystać.", "notice": "Dysk straci ochronę funkcji BitLocker. Time Machine nie może go ponownie zaszyfrować."},
   "utc": {"name": "Używaj czasu UTC dla zegara sprzętowego", "description": "Windows odczyta zegar sprzętowy jako czas UTC. Włącz tę opcję tylko wtedy, gdy wszystkie zainstalowane systemy używają UTC.", "notice": "Jeśli zegar sprzętowy pokazuje czas lokalny, po restarcie Windows może wyświetlić błędną godzinę. Po zalogowaniu sprawdź i zsynchronizuj zegar."},
-  "remove-one-drive": {"name": "Usuń OneDrive", "description": "Uruchamia deinstalator OneDrive. Tymczasowo ogranicza usuwanie plików w wykrytym folderze OneDrive.", "notice": "Najpierw dokończ synchronizację. Po ponownej instalacji OneDrive może być potrzebne zalogowanie."},
-  "remove-home-and-gallery": {"name": "Ukryj Narzędzia główne i Galerię w Eksploratorze plików", "description": "Odpina pozycje Narzędzia główne i Galeria z okienka nawigacji Eksploratora plików i ustawia Ten komputer jako widok startowy."},
+  "remove-one-drive": {"name": "Usuń OneDrive", "description": "Uruchamia deinstalator OneDrive. Tymczasowo ogranicza usuwanie plików w wykrytym folderze OneDrive.", "notice": "Pobierz pliki potrzebne offline i poczekaj na zakończenie synchronizacji. Po ponownej instalacji OneDrive może być potrzebne zalogowanie."},
+  "remove-home-and-gallery": {"name": "Ukryj Narzędzia główne i Galerię w Eksploratorze plików", "description": "Odpina pozycje Narzędzia główne i Galeria z okienka nawigacji Eksploratora plików i ustawia Ten komputer jako widok startowy. Uruchamia ponownie Eksplorator Windows."},
   "display": {"name": "Ustaw efekty wizualne pod kątem wydajności", "description": "Wyłącza animacje okien i paska zadań, Aero Peek, podgląd zawartości przeciąganych okien i cienie ikon. Ustawia opóźnienie menu na 200 ms."},
   "reserved-storage": {"name": "Wyłącz zarezerwowane miejsce", "description": "Przez DISM wyłącza miejsce na dysku, które Windows rezerwuje na aktualizacje i tymczasowe pliki systemowe."},
   "restore-point": {"name": "Utwórz punkt przywracania", "description": "Tworzy punkt przywracania dysku systemowego przed pozostałymi zmianami. Przywraca poprzedni odstęp między punktami także po błędzie."},
@@ -88,7 +88,7 @@
   "remove-ult-perf": {"name": "Usuń plan zasilania WindowCraft", "description": "Usuwa tylko kopię utworzoną przez WindowCraft. Jeśli jest aktywna, najpierw przywraca poprzedni plan."},
   "disable-windows-ads": {"name": "Wyłącz porady, reklamy i sugestie Windows", "description": "Ogranicza sugestie Windows w menu Start, Ustawieniach i Eksploratorze plików. Część zasad wymaga edycji Enterprise lub Education."},
   "disable-search-highlights": {"name": "Wyłącz Najważniejsze momenty wyszukiwania", "description": "Wyłącza codzienne ilustracje i promowane treści w polu wyszukiwania na pasku zadań Windows."},
-  "disable-game-dvr": {"name": "Wyłącz nagrywanie w tle Game DVR", "description": "Wyłącza Game DVR i nagrywanie aplikacji dla bieżącego użytkownika Windows."},
+  "disable-game-dvr": {"name": "Wyłącz nagrywanie w tle Game DVR", "description": "Wyłącza Game DVR dla bieżącego użytkownika. Nagrywanie i zrzuty ekranu w Game Bar mogą przestać działać."},
   "disable-fast-startup": {"name": "Wyłącz Szybkie uruchamianie", "description": "Ustawia HiberbootEnabled na 0, więc Windows przy zamykaniu w pełni wyłącza jądro zamiast rozruchu hybrydowego. Hibernacja z menu zasilania nadal działa."},
   "disable-vbs": {"name": "Wyłącz zabezpieczenia oparte na wirtualizacji (VBS) i Integralność pamięci", "description": "Wyłącza VBS i integralność pamięci w ustawieniach Windows. Blokada UEFI lub zasady organizacji mogą utrzymać te funkcje włączone.", "notice": "Ta zmiana osłabia ochronę jądra. Uruchom ponownie Windows i sprawdź wynik."},
   "taskbar-clock-seconds": {"name": "Sekundy w zegarze na pasku zadań", "description": "Wyświetla sekundy na zegarze paska zadań. Może zwiększyć zużycie energii."},
@@ -171,7 +171,7 @@
   "microsoft-bing-news": {"name": "Wiadomości", "description": "Czytnik, który pobiera wiadomości, kanały tematyczne i artykuły wydawców z sieci Microsoft Start."},
   "microsoft-bing-weather": {"name": "Pogoda", "description": "Aplikacja z prognozą: bieżąca temperatura, wykresy opadów godzina po godzinie, ostrzeżenia przed groźną pogodą i mapy radarowe."},
   "microsoft-gaming-app": {"name": "Aplikacja Xbox", "description": "Sklep i program uruchamiający do instalowania gier z PC Game Pass, przeglądania katalogu Xbox i rozmów ze znajomymi z Xbox."},
-  "microsoft-xbox-gaming-overlay": {"name": "Xbox Game Bar", "description": "Nakładka w grach otwierana przez Win+G do nagrywania klipów z rozgrywki, ustawiania głośności aplikacji i podglądu danych sprzętu."},
+  "microsoft-xbox-gaming-overlay": {"name": "Xbox Game Bar", "description": "Win+G otwiera nakładkę w grze. Po jej usunięciu Windows może pytać o aplikację do otwierania ms-gamebar. Jeśli nie nagrywasz gier, najpierw wyłącz Game DVR."},
   "microsoft-xbox-identity-provider": {"name": "Xbox Identity Provider", "description": "Usługa logowania działająca w tle, która łączy gry na PC i tytuły z Microsoft Store z kontem Xbox Live.", "warning": "usunięcie może zepsuć logowanie kontem Microsoft w grach i aplikacjach spoza Xbox, które korzystają z tego mechanizmu uwierzytelniania."},
   "microsoft-xbox-speech-to-text-overlay": {"name": "Xbox Speech To Text Overlay", "description": "Składnik ułatwień dostępu, który zamienia głosowy czat drużyny w grze na tekst na ekranie i czyta na głos wpisane wiadomości."},
   "microsoft-xbox-tcui": {"name": "Xbox TCUI", "description": "Biblioteka interfejsu, która pokazuje w grach okna logowania Xbox Live, wybór znajomych i karty profili.", "warning": "usunięcie może zepsuć uwierzytelnianie kontem Microsoft w grach i aplikacjach, które poza tym nie potrzebują aplikacji Xbox."},
@@ -181,9 +181,9 @@
  },
  "updates": {
   "default": {"name": "Domyślne", "description": "Usuwa zasady aktualizacji ustawione przez WindowCraft, przywraca usługi aktualizacji i ponownie włącza zaplanowane zadania aktualizacji."},
-  "security": {"name": "Zabezpieczenia / zalecane", "description": "Wyłącza sterowniki z Windows Update, odracza aktualizacje funkcji o 365 dni, a jakościowe o 4 dni, blokuje ponowne uruchomienie, gdy ktoś jest zalogowany, i z powrotem włącza automatyczne aktualizacje, usługi aktualizacji oraz ich zadania."},
+  "security": {"name": "Zabezpieczenia / zalecane", "description": "Pomija sterowniki i odracza aktualizacje funkcji o 365 dni, a jakościowe o 4 dni. Przywraca usługi i zadania aktualizacji. Ustawia automatyczne pobieranie z powiadomieniem przed instalacją. Windows Home może zignorować te zasady."},
   "disabled": {"name": "Wyłącz WSZYSTKIE aktualizacje", "description": "Ustawia NoAutoUpdate=1, zatrzymuje i wyłącza BITS, wuauserv i UsoSvc, czyści SoftwareDistribution i wyłącza wszystkie zaplanowane zadania aktualizacji. System przestaje otrzymywać poprawki zabezpieczeń."},
-  "pin-version": {"name": "Zostań przy tej wersji Windows (poprawki zabezpieczeń)", "description": "Przypina Windows Update przez TargetReleaseVersion do wersji Windows 11 zainstalowanej teraz. Aktualizacje sterowników nie przychodzą, Windows nie uruchamia się ponownie, gdy jesteś zalogowany, a comiesięczne poprawki zabezpieczeń przychodzą dalej."}
+  "pin-version": {"name": "Zostań przy tej wersji Windows (poprawki zabezpieczeń)", "description": "Używa TargetReleaseVersion, żeby zachować obecną wersję Windows 11. Pomija sterowniki i ustawia powiadomienia, gdy pobrane aktualizacje są gotowe do instalacji. Windows Home może zignorować te zasady."}
  },
  "apps": {
   "1password": "Menedżer haseł, który trzyma loginy, karty i notatki w zaszyfrowanym sejfie.",

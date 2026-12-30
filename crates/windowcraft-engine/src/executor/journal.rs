@@ -7,6 +7,8 @@ use crate::security::{apply_sddl, dacl_sddl};
 use crate::snapshot::{AclSnapshot, NativeStep, StepState};
 use std::path::{Path, PathBuf};
 
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+
 fn classify(op: &NativeOp, has_undo: bool) -> (bool, bool) {
     use NativeOp::*;
     match op {
@@ -59,11 +61,12 @@ impl Engine {
                 *created_directory = Some(path.display().to_string());
             }
         }
+        let mut startup = None;
         if matches!(op, NativeOp::RemoveOnedrive) {
-            let path = RegPath::parse(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run")?;
-            let before = self.scope.read(&path, "OneDrive")?;
+            let path = RegPath::parse(RUN_KEY)?;
+            startup = self.scope.read(&path, "OneDrive")?;
             self.store.record(session, owner, &[Change::Registry {
-                path: path.display(), name: "OneDrive".into(), before, after: None, key: None,
+                path: path.display(), name: "OneDrive".into(), before: startup.clone(), after: None, key: None,
             }])?;
         }
         let created = matches!(change, Change::Native { created_directory: Some(_), .. });
@@ -115,11 +118,57 @@ impl Engine {
             }
             return Err(error);
         }
+        if let Some(command) = &startup {
+            // An error here would roll back a finished removal and put the dead
+            // command back. `onedrive_leftover` reports an entry that stayed.
+            let _ = self.remove_orphaned_startup(command);
+        }
         if let (Some(acl), Some(path)) = (&mut step.acl, &folder) {
             acl.after = Some(dacl_sddl(path)?);
         }
         step.state = StepState::Completed;
         self.store.update_step(session, index, step)
+    }
+
+    /// Deletes the startup command from the snapshot if it is unchanged and
+    /// its program is gone.
+    fn remove_orphaned_startup(&self, before: &RegValue) -> Result<()> {
+        let path = RegPath::parse(RUN_KEY)?;
+        if self.native.orphaned_onedrive_startup(before)? && self.scope.read(&path, "OneDrive")?.as_ref() == Some(before) {
+            self.scope.write_opt(&path, "OneDrive", None)?;
+        }
+        Ok(())
+    }
+
+    /// Explains what a finished OneDrive removal left behind. The removal stays
+    /// recorded, so its undo keeps working.
+    fn onedrive_leftover(&self, tweak: &Tweak) -> Result<Option<String>> {
+        if !tweak.apply.contains(&NativeOp::RemoveOnedrive) {
+            return Ok(None);
+        }
+        if let Some(path) = self.native.remaining_onedrive()? {
+            return Ok(Some(format!(
+                "The uninstaller finished, but OneDrive is still at {}. Check Installed apps in Windows Settings.",
+                path.display()
+            )));
+        }
+        if let Some(command) = self.scope.read(&RegPath::parse(RUN_KEY)?, "OneDrive")?
+            && self.native.orphaned_onedrive_startup(&command)?
+        {
+            return Ok(Some("OneDrive was removed, but its startup entry is still in the registry.".into()));
+        }
+        Ok(None)
+    }
+
+    /// Checks a finished removal, because an uninstaller can report success and
+    /// leave its app in place.
+    pub(super) fn removal_problem(&self, tweak: &Tweak) -> Option<String> {
+        match self.remaining_appx(tweak) {
+            Ok(None) => self.onedrive_leftover(tweak)
+                .unwrap_or_else(|error| Some(format!("Could not verify OneDrive removal. {error}"))),
+            Ok(Some(name)) => Some(format!("Windows still lists {name} as installed. Other changes were applied.")),
+            Err(error) => Some(format!("Could not verify package removal. {error}")),
+        }
     }
 
     pub(super) fn recorded_feature(&self, session: u64, owner: &str, name: &str, cancel: &CancelToken) -> Result<()> {
@@ -209,5 +258,73 @@ impl Engine {
             owners.insert(owner.clone(), true);
         }
         Ok(step.is_some_and(|step| !step.permanent) || undo)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::MemoryServices;
+    use crate::testing::Sandbox;
+
+    /// Runs the OneDrive removal with `command` in the Run key. Returns the
+    /// failures, the value after the run and the value after undo.
+    fn removal(
+        name: &str, folder: &Path, command: &RegValue,
+    ) -> (Vec<(String, String)>, Option<RegValue>, Option<RegValue>) {
+        let sandbox = Sandbox::new(name);
+        let dir = tempfile::tempdir().unwrap();
+        let native = Arc::new(RecordingRunner::default());
+        *native.onedrive_folder.lock().unwrap() = Some(folder.to_path_buf());
+        let engine = Engine {
+            scope: sandbox.scope.clone(),
+            services: Arc::new(MemoryServices::default()),
+            native: native.clone(),
+            store: Arc::new(SnapshotStore::open(&dir.path().join("o.redb")).unwrap()),
+            catalog: Arc::new(Catalog::load().unwrap()),
+            ram_kb: 0,
+            os_build: "26300.1000".to_owned(),
+        };
+        let run = RegPath::parse(RUN_KEY).unwrap();
+        engine.scope.write(&run, "OneDrive", command).unwrap();
+        engine.scope.write(&run, "Other", &RegValue::DWord(1)).unwrap();
+        let tweak = engine.catalog.tweak("remove-one-drive").unwrap();
+        let report = engine.run("OneDrive", &[(tweak, TweakAction::Apply)], &CancelToken::new(), |_, _| {}).unwrap();
+        let applied = engine.scope.read(&run, "OneDrive").unwrap();
+        assert_eq!(engine.store.session(report.session).unwrap().unwrap().state, SessionState::Committed);
+        engine.undo_tweak(tweak).unwrap();
+        assert!(native.ran.lock().unwrap().contains(&tweak.undo[0]), "undo must reinstall OneDrive");
+        assert_eq!(engine.scope.read(&run, "Other").unwrap(), Some(RegValue::DWord(1)));
+        (report.failed, applied, engine.scope.read(&run, "OneDrive").unwrap())
+    }
+
+    #[test]
+    fn a_removed_onedrive_loses_only_its_standard_startup_command() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("OneDrive");
+        let path = folder.join("OneDrive.exe");
+        let standard = RegValue::String(format!(r#""{}" /background"#, path.display()));
+        let (failed, applied, undone) = removal("onedrivegone", &folder, &standard);
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!((applied, undone), (None, Some(standard)));
+
+        let custom = RegValue::String(format!(r#""{}" /background /custom"#, path.display()));
+        let (failed, applied, undone) = removal("onedrivecustom", &folder, &custom);
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!((applied, undone), (Some(custom.clone()), Some(custom)));
+    }
+
+    #[test]
+    fn a_onedrive_that_stays_is_reported_and_can_still_be_undone() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("OneDrive");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("OneDrive.exe");
+        std::fs::write(&path, b"fixture").unwrap();
+        let standard = RegValue::String(format!(r#""{}" /background"#, path.display()));
+        let (failed, applied, undone) = removal("onedrivestays", &folder, &standard);
+        assert_eq!(failed.len(), 1);
+        assert!(failed[0].1.contains(&path.display().to_string()), "{failed:?}");
+        assert_eq!((applied, undone), (Some(standard.clone()), Some(standard)));
     }
 }

@@ -679,7 +679,7 @@
         "path": "Microsoft\\PolicyManager\\current\\device\\Start",
         "name": "ConfigureStartPins",
         "kind": "string",
-        "value": "{\"pinnedList\": [{}]}"
+        "value": "{\"applyOnce\": true, \"pinnedList\": [{}]}"
       }
     ]
   },

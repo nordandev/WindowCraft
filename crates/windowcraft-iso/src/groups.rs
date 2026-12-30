@@ -156,6 +156,16 @@ pub struct RemovalGroup {
     pub notes: String,
 }
 
+impl RemovalGroup {
+    pub(crate) fn registry_for_build(&self, build: &str) -> impl Iterator<Item = &RegOp> {
+        // Windows 11 23H2 replaced the taskbar Chat button with a pinned Teams app.
+        let skip_chat_icon = self.id == "teams" && build.parse::<u32>().is_ok_and(|n| n >= 22_631);
+        self.registry.iter().filter(move |op| {
+            !(skip_chat_icon && matches!(op, RegOp::Set { name, .. } if name == "ChatIcon"))
+        })
+    }
+}
+
 /// Returns every removal group in catalog order.
 pub fn all() -> &'static [RemovalGroup] {
     CATALOG.get_or_init(|| {
@@ -514,6 +524,18 @@ mod tests {
         validate_catalog().expect("embedded catalog must pass validation");
         assert_eq!(all().len(), 56);
         assert!(all().iter().flat_map(|g| &g.appx).all(|p| !p.eq_ignore_ascii_case("Microsoft.Windows.DevHome")));
+    }
+
+    #[test]
+    fn chat_icon_policy_only_applies_to_images_with_the_old_button() {
+        let teams = group("teams").unwrap();
+        for build in ["22000", "22621", ""] {
+            assert_eq!(teams.registry_for_build(build).count(), teams.registry.len());
+        }
+        for build in ["22631", "26100", "26300"] {
+            let ops: Vec<_> = teams.registry_for_build(build).collect();
+            assert!(matches!(ops.as_slice(), [RegOp::Set { name, .. }] if name == "DisableInstallation"));
+        }
     }
 
     #[test]

@@ -13,14 +13,14 @@
     "uk": "Конвертер файлів"
   },
   "summary": {
-    "en": "Converts pictures, sound, video and data files on this computer. The original stays as it is; the new file is saved next to it.",
-    "pl": "Konwertuje obrazy, dźwięk, wideo i pliki danych na tym komputerze. Oryginał zostaje bez zmian, a nowy plik jest zapisywany obok niego.",
-    "de": "Konvertiert Bilder, Ton, Videos und Datendateien auf diesem Computer. Das Original bleibt unverändert, die neue Datei wird daneben gespeichert.",
-    "fr": "Convertit les images, le son, la vidéo et les fichiers de données sur cet ordinateur. L'original reste intact ; le nouveau fichier est enregistré à côté.",
-    "es": "Convierte imágenes, sonido, vídeo y archivos de datos en este equipo. El original no cambia; el archivo nuevo se guarda al lado.",
-    "it": "Converte immagini, audio, video e file di dati su questo computer. L'originale resta com'è; il nuovo file viene salvato accanto.",
-    "pt-BR": "Converte imagens, som, vídeo e arquivos de dados neste computador. O original fica como está; o novo arquivo é salvo ao lado dele.",
-    "uk": "Конвертує зображення, звук, відео й файли даних на цьому комп'ютері. Оригінал лишається без змін, а новий файл зберігається поруч."
+    "en": "Choose files, then select an output format. Each copy is saved next to its original.",
+    "pl": "Wybierz pliki, a potem format wyjściowy. Kopie zostaną zapisane obok oryginałów.",
+    "de": "Wähle Dateien und dann ein Ausgabeformat. Jede Kopie wird neben dem Original gespeichert.",
+    "fr": "Choisissez les fichiers puis le format de sortie. Chaque copie est enregistrée à côté de l’original.",
+    "es": "Elige los archivos y el formato de salida. Cada copia se guarda junto al original.",
+    "it": "Scegli i file e il formato di uscita. Ogni copia viene salvata accanto all’originale.",
+    "pt-BR": "Escolha os arquivos e o formato de saída. Cada cópia é salva ao lado do original.",
+    "uk": "Виберіть файли й вихідний формат. Копії зберігаються поруч з оригіналами."
   },
   "author": "Nordan",
   "license": "MIT AND LGPL-2.0-or-later",
@@ -49,14 +49,14 @@
       "uk": "Вибрати файли"
     },
     "note": {
-      "en": "Video, M4A and Opus only change the container, so nothing is re-encoded. MP3, FLAC, WAV and AIFF are made from any audio track. Everything runs on this computer.",
-      "pl": "Wideo, M4A i Opus zmieniają tylko kontener, bez ponownego kodowania. MP3, FLAC, WAV i AIFF powstają z dowolnej ścieżki audio. Wszystko działa na tym komputerze.",
-      "de": "Bei Video, M4A und Opus wird nur der Container gewechselt, nichts wird neu codiert. MP3, FLAC, WAV und AIFF werden aus jeder Audiospur erstellt. Alles läuft auf diesem Computer.",
-      "fr": "La vidéo, le M4A et l'Opus ne changent que le conteneur, sans réencodage. MP3, FLAC, WAV et AIFF sont créés à partir de toute piste audio. Tout se fait sur cet ordinateur.",
-      "es": "En vídeo, M4A y Opus solo cambia el contenedor, sin recodificar nada. MP3, FLAC, WAV y AIFF se crean a partir de cualquier pista de audio. Todo se hace en este equipo.",
-      "it": "Video, M4A e Opus cambiano solo il contenitore, senza ricodifica. MP3, FLAC, WAV e AIFF sono creati da qualsiasi traccia audio. Tutto avviene su questo computer.",
-      "pt-BR": "Vídeo, M4A e Opus mudam apenas o contêiner, sem recodificar nada. MP3, FLAC, WAV e AIFF são criados de qualquer faixa de áudio. Tudo roda neste computador.",
-      "uk": "Для відео, M4A і Opus змінюється лише контейнер, без перекодування. MP3, FLAC, WAV і AIFF створюються з будь-якої аудіодоріжки. Усе виконується на цьому комп'ютері."
+      "en": "PDF pages are saved as separate images. TXT extracts existing text without OCR. Video, M4A and Opus need compatible tracks. All conversion runs on this computer.",
+      "pl": "Każda strona PDF trafia do osobnego obrazu. TXT wyodrębnia tekst bez OCR. Wideo, M4A i Opus wymagają zgodnych ścieżek. Konwersja odbywa się na tym komputerze.",
+      "de": "Jede PDF-Seite wird als eigenes Bild gespeichert. TXT übernimmt Text ohne OCR. Video, M4A und Opus brauchen passende Spuren. Die Konvertierung läuft auf diesem Computer.",
+      "fr": "Chaque page PDF donne une image. TXT extrait le texte sans OCR. La vidéo, M4A et Opus exigent des pistes compatibles. La conversion se fait sur cet ordinateur.",
+      "es": "Cada página PDF se guarda como una imagen. TXT extrae texto sin OCR. Vídeo, M4A y Opus requieren pistas compatibles. La conversión se realiza en este equipo.",
+      "it": "Ogni pagina PDF diventa un’immagine. TXT estrae il testo senza OCR. Video, M4A e Opus richiedono tracce compatibili. La conversione avviene su questo computer.",
+      "pt-BR": "Cada página do PDF vira uma imagem. TXT extrai texto sem OCR. Vídeo, M4A e Opus exigem faixas compatíveis. A conversão é feita neste computador.",
+      "uk": "Кожна сторінка PDF зберігається окремим зображенням. TXT видобуває текст без OCR. Відео, M4A й Opus потребують сумісних доріжок. Файли обробляються на цьому комп’ютері."
     },
     "dialog": {
       "en": "Choose files to convert",
@@ -69,16 +69,16 @@
       "uk": "Виберіть файли для конвертації"
     },
     "files": {
-      "en": "Pictures, audio, video and data",
-      "pl": "Obrazy, audio, wideo i dane",
-      "de": "Bilder, Audio, Video und Daten",
-      "fr": "Images, audio, vidéo et données",
-      "es": "Imágenes, audio, vídeo y datos",
-      "it": "Immagini, audio, video e dati",
-      "pt-BR": "Imagens, áudio, vídeo e dados",
-      "uk": "Зображення, аудіо, відео й дані"
+      "en": "Supported files",
+      "pl": "Obsługiwane pliki",
+      "de": "Unterstützte Dateien",
+      "fr": "Fichiers pris en charge",
+      "es": "Archivos compatibles",
+      "it": "File supportati",
+      "pt-BR": "Arquivos compatíveis",
+      "uk": "Підтримувані файли"
     },
-    "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.hdr;*.exr;*.dds;*.ff;*.mp3;*.flac;*.wav;*.aif;*.aiff;*.m4a;*.aac;*.ogg;*.oga;*.caf;*.mka;*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.3gp;*.json;*.yaml;*.yml;*.toml;*.csv;*.md;*.markdown",
+    "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf;*.md;*.markdown;*.txt;*.mp3;*.flac;*.wav;*.aif;*.aiff;*.m4a;*.aac;*.ogg;*.oga;*.caf;*.mka;*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.3gp;*.json;*.jsonl;*.ndjson;*.yaml;*.yml;*.toml;*.csv;*.tsv",
     "choices": {
       "label": {
         "en": "Convert to",
@@ -103,7 +103,7 @@
             "pt-BR": "Imagem PNG",
             "uk": "Зображення PNG"
           },
-          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.hdr;*.exr;*.dds;*.ff"
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
         },
         {
           "value": "jpg",
@@ -117,7 +117,21 @@
             "pt-BR": "Imagem JPG",
             "uk": "Зображення JPG"
           },
-          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.hdr;*.exr;*.dds;*.ff"
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
+        },
+        {
+          "value": "svg",
+          "label": {
+            "en": "SVG image",
+            "pl": "Obraz SVG",
+            "de": "SVG-Bild",
+            "fr": "Image SVG",
+            "es": "Imagen SVG",
+            "it": "Immagine SVG",
+            "pt-BR": "Imagem SVG",
+            "uk": "Зображення SVG"
+          },
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff"
         },
         {
           "value": "webp",
@@ -131,7 +145,7 @@
             "pt-BR": "Imagem WebP (sem perdas)",
             "uk": "Зображення WebP (без втрат)"
           },
-          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.hdr;*.exr;*.dds;*.ff"
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
         },
         {
           "value": "avif",
@@ -145,7 +159,7 @@
             "pt-BR": "Imagem AVIF",
             "uk": "Зображення AVIF"
           },
-          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.hdr;*.exr;*.dds;*.ff"
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
         },
         {
           "value": "bmp",
@@ -159,7 +173,7 @@
             "pt-BR": "Imagem BMP",
             "uk": "Зображення BMP"
           },
-          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.hdr;*.exr;*.dds;*.ff"
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
         },
         {
           "value": "tiff",
@@ -173,7 +187,7 @@
             "pt-BR": "Imagem TIFF",
             "uk": "Зображення TIFF"
           },
-          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.hdr;*.exr;*.dds;*.ff"
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
         },
         {
           "value": "gif",
@@ -187,7 +201,7 @@
             "pt-BR": "Imagem GIF",
             "uk": "Зображення GIF"
           },
-          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.hdr;*.exr;*.dds;*.ff"
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
         },
         {
           "value": "ico",
@@ -201,7 +215,21 @@
             "pt-BR": "Ícone ICO",
             "uk": "Значок ICO"
           },
-          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.hdr;*.exr;*.dds;*.ff"
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
+        },
+        {
+          "value": "cur",
+          "label": {
+            "en": "CUR image",
+            "pl": "Obraz CUR",
+            "de": "CUR-Bild",
+            "fr": "Image CUR",
+            "es": "Imagen CUR",
+            "it": "Immagine CUR",
+            "pt-BR": "Imagem CUR",
+            "uk": "Зображення CUR"
+          },
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
         },
         {
           "value": "qoi",
@@ -215,7 +243,161 @@
             "pt-BR": "Imagem QOI",
             "uk": "Зображення QOI"
           },
-          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.hdr;*.exr;*.dds;*.ff"
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
+        },
+        {
+          "value": "tga",
+          "label": {
+            "en": "TGA image",
+            "pl": "Obraz TGA",
+            "de": "TGA-Bild",
+            "fr": "Image TGA",
+            "es": "Imagen TGA",
+            "it": "Immagine TGA",
+            "pt-BR": "Imagem TGA",
+            "uk": "Зображення TGA"
+          },
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
+        },
+        {
+          "value": "dds",
+          "label": {
+            "en": "DDS image",
+            "pl": "Obraz DDS",
+            "de": "DDS-Bild",
+            "fr": "Image DDS",
+            "es": "Imagen DDS",
+            "it": "Immagine DDS",
+            "pt-BR": "Imagem DDS",
+            "uk": "Зображення DDS"
+          },
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
+        },
+        {
+          "value": "ppm",
+          "label": {
+            "en": "PPM image",
+            "pl": "Obraz PPM",
+            "de": "PPM-Bild",
+            "fr": "Image PPM",
+            "es": "Imagen PPM",
+            "it": "Immagine PPM",
+            "pt-BR": "Imagem PPM",
+            "uk": "Зображення PPM"
+          },
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
+        },
+        {
+          "value": "pgm",
+          "label": {
+            "en": "PGM image",
+            "pl": "Obraz PGM",
+            "de": "PGM-Bild",
+            "fr": "Image PGM",
+            "es": "Imagen PGM",
+            "it": "Immagine PGM",
+            "pt-BR": "Imagem PGM",
+            "uk": "Зображення PGM"
+          },
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
+        },
+        {
+          "value": "pbm",
+          "label": {
+            "en": "PBM image",
+            "pl": "Obraz PBM",
+            "de": "PBM-Bild",
+            "fr": "Image PBM",
+            "es": "Imagen PBM",
+            "it": "Immagine PBM",
+            "pt-BR": "Imagem PBM",
+            "uk": "Зображення PBM"
+          },
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
+        },
+        {
+          "value": "pam",
+          "label": {
+            "en": "PAM image",
+            "pl": "Obraz PAM",
+            "de": "PAM-Bild",
+            "fr": "Image PAM",
+            "es": "Imagen PAM",
+            "it": "Immagine PAM",
+            "pt-BR": "Imagem PAM",
+            "uk": "Зображення PAM"
+          },
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
+        },
+        {
+          "value": "hdr",
+          "label": {
+            "en": "HDR image",
+            "pl": "Obraz HDR",
+            "de": "HDR-Bild",
+            "fr": "Image HDR",
+            "es": "Imagen HDR",
+            "it": "Immagine HDR",
+            "pt-BR": "Imagem HDR",
+            "uk": "Зображення HDR"
+          },
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
+        },
+        {
+          "value": "exr",
+          "label": {
+            "en": "EXR image",
+            "pl": "Obraz EXR",
+            "de": "EXR-Bild",
+            "fr": "Image EXR",
+            "es": "Imagen EXR",
+            "it": "Immagine EXR",
+            "pt-BR": "Imagem EXR",
+            "uk": "Зображення EXR"
+          },
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
+        },
+        {
+          "value": "pdf",
+          "label": {
+            "en": "PDF",
+            "pl": "PDF",
+            "de": "PDF",
+            "fr": "PDF",
+            "es": "PDF",
+            "it": "PDF",
+            "pt-BR": "PDF",
+            "uk": "PDF"
+          },
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg"
+        },
+        {
+          "value": "txt",
+          "label": {
+            "en": "TXT",
+            "pl": "TXT",
+            "de": "TXT",
+            "fr": "TXT",
+            "es": "TXT",
+            "it": "TXT",
+            "pt-BR": "TXT",
+            "uk": "TXT"
+          },
+          "patterns": "*.pdf;*.md;*.markdown"
+        },
+        {
+          "value": "html",
+          "label": {
+            "en": "HTML page from Markdown",
+            "pl": "Strona HTML z Markdown",
+            "de": "HTML-Seite aus Markdown",
+            "fr": "Page HTML depuis Markdown",
+            "es": "Página HTML desde Markdown",
+            "it": "Pagina HTML da Markdown",
+            "pt-BR": "Página HTML de Markdown",
+            "uk": "Сторінка HTML із Markdown"
+          },
+          "patterns": "*.md;*.markdown;*.txt"
         },
         {
           "value": "mp3",
@@ -228,20 +410,6 @@
             "it": "Audio MP3",
             "pt-BR": "Áudio MP3",
             "uk": "Аудіо MP3"
-          },
-          "patterns": "*.mp3;*.flac;*.wav;*.aif;*.aiff;*.m4a;*.aac;*.ogg;*.oga;*.caf;*.mka;*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.3gp"
-        },
-        {
-          "value": "flac",
-          "label": {
-            "en": "FLAC audio",
-            "pl": "Audio FLAC",
-            "de": "FLAC-Audio",
-            "fr": "Audio FLAC",
-            "es": "Audio FLAC",
-            "it": "Audio FLAC",
-            "pt-BR": "Áudio FLAC",
-            "uk": "Аудіо FLAC"
           },
           "patterns": "*.mp3;*.flac;*.wav;*.aif;*.aiff;*.m4a;*.aac;*.ogg;*.oga;*.caf;*.mka;*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.3gp"
         },
@@ -260,6 +428,20 @@
           "patterns": "*.mp3;*.flac;*.wav;*.aif;*.aiff;*.m4a;*.aac;*.ogg;*.oga;*.caf;*.mka;*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.3gp"
         },
         {
+          "value": "flac",
+          "label": {
+            "en": "FLAC audio",
+            "pl": "Audio FLAC",
+            "de": "FLAC-Audio",
+            "fr": "Audio FLAC",
+            "es": "Audio FLAC",
+            "it": "Audio FLAC",
+            "pt-BR": "Áudio FLAC",
+            "uk": "Аудіо FLAC"
+          },
+          "patterns": "*.mp3;*.flac;*.wav;*.aif;*.aiff;*.m4a;*.aac;*.ogg;*.oga;*.caf;*.mka;*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.3gp"
+        },
+        {
           "value": "aiff",
           "label": {
             "en": "AIFF audio",
@@ -270,6 +452,34 @@
             "it": "Audio AIFF",
             "pt-BR": "Áudio AIFF",
             "uk": "Аудіо AIFF"
+          },
+          "patterns": "*.mp3;*.flac;*.wav;*.aif;*.aiff;*.m4a;*.aac;*.ogg;*.oga;*.caf;*.mka;*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.3gp"
+        },
+        {
+          "value": "au",
+          "label": {
+            "en": "AU audio",
+            "pl": "Audio AU",
+            "de": "AU-Audio",
+            "fr": "Audio AU",
+            "es": "Audio AU",
+            "it": "Audio AU",
+            "pt-BR": "Áudio AU",
+            "uk": "Аудіо AU"
+          },
+          "patterns": "*.mp3;*.flac;*.wav;*.aif;*.aiff;*.m4a;*.aac;*.ogg;*.oga;*.caf;*.mka;*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.3gp"
+        },
+        {
+          "value": "caf",
+          "label": {
+            "en": "CAF audio",
+            "pl": "Audio CAF",
+            "de": "CAF-Audio",
+            "fr": "Audio CAF",
+            "es": "Audio CAF",
+            "it": "Audio CAF",
+            "pt-BR": "Áudio CAF",
+            "uk": "Аудіо CAF"
           },
           "patterns": "*.mp3;*.flac;*.wav;*.aif;*.aiff;*.m4a;*.aac;*.ogg;*.oga;*.caf;*.mka;*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.3gp"
         },
@@ -369,7 +579,21 @@
             "pt-BR": "Dados JSON",
             "uk": "Дані JSON"
           },
-          "patterns": "*.json;*.yaml;*.yml;*.toml;*.csv"
+          "patterns": "*.json;*.jsonl;*.ndjson;*.yaml;*.yml;*.toml;*.csv;*.tsv"
+        },
+        {
+          "value": "jsonl",
+          "label": {
+            "en": "JSONL",
+            "pl": "JSONL",
+            "de": "JSONL",
+            "fr": "JSONL",
+            "es": "JSONL",
+            "it": "JSONL",
+            "pt-BR": "JSONL",
+            "uk": "JSONL"
+          },
+          "patterns": "*.json;*.jsonl;*.ndjson;*.yaml;*.yml;*.toml;*.csv;*.tsv"
         },
         {
           "value": "yaml",
@@ -383,7 +607,7 @@
             "pt-BR": "Dados YAML",
             "uk": "Дані YAML"
           },
-          "patterns": "*.json;*.yaml;*.yml;*.toml"
+          "patterns": "*.json;*.jsonl;*.ndjson;*.yaml;*.yml;*.toml;*.csv;*.tsv"
         },
         {
           "value": "toml",
@@ -411,21 +635,37 @@
             "pt-BR": "Tabela CSV",
             "uk": "Таблиця CSV"
           },
-          "patterns": "*.json;*.yaml;*.yml"
+          "patterns": "*.json;*.jsonl;*.ndjson;*.yaml;*.yml;*.csv;*.tsv"
         },
         {
-          "value": "html",
+          "value": "tsv",
           "label": {
-            "en": "HTML page from Markdown",
-            "pl": "Strona HTML z Markdown",
-            "de": "HTML-Seite aus Markdown",
-            "fr": "Page HTML depuis Markdown",
-            "es": "Página HTML desde Markdown",
-            "it": "Pagina HTML da Markdown",
-            "pt-BR": "Página HTML de Markdown",
-            "uk": "Сторінка HTML із Markdown"
+            "en": "TSV",
+            "pl": "TSV",
+            "de": "TSV",
+            "fr": "TSV",
+            "es": "TSV",
+            "it": "TSV",
+            "pt-BR": "TSV",
+            "uk": "TSV"
           },
-          "patterns": "*.md;*.markdown"
+          "patterns": "*.json;*.jsonl;*.ndjson;*.yaml;*.yml;*.csv;*.tsv"
+        }
+      ],
+      "additional": [
+        {
+          "value": "ff",
+          "label": {
+            "en": "FF image",
+            "pl": "Obraz FF",
+            "de": "FF-Bild",
+            "fr": "Image FF",
+            "es": "Imagen FF",
+            "it": "Immagine FF",
+            "pt-BR": "Imagem FF",
+            "uk": "Зображення FF"
+          },
+          "patterns": "*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.cur;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.pam;*.hdr;*.exr;*.dds;*.ff;*.svg;*.pdf"
         }
       ]
     }

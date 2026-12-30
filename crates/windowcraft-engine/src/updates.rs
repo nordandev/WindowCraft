@@ -9,6 +9,10 @@ use crate::{cleaner, tasks};
 use std::path::PathBuf;
 use windowcraft_config::{DISPLAY_VERSION_TOKEN, ServiceRule, StartupType, UpdateMode};
 
+pub const AU_POLICY: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU";
+pub const SETUP_KEY: &str = r"HKLM\SYSTEM\Setup";
+pub const OOBE_PAUSE_MARKER: &str = "WindowCraftOobePause";
+
 // Windows switches BITS between demand start and delayed automatic start
 // while transfers are active. Both are valid when updates are enabled.
 fn accepts_startup(rule: &ServiceRule, actual: StartupType) -> bool {
@@ -145,7 +149,7 @@ impl Engine {
     /// Identifies the active mode from policy values.
     pub fn current_update_mode(&self) -> Result<&'static str> {
         use crate::registry::RegValue;
-        let au = RegPath::parse(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU")?;
+        let au = RegPath::parse(AU_POLICY)?;
         if self.scope.read(&au, "NoAutoUpdate")? == Some(RegValue::DWord(1)) {
             return Ok("disabled");
         }
@@ -220,6 +224,26 @@ mod tests {
     }
 
     #[test]
+    fn update_modes_restore_the_previous_install_and_restart_policies_on_rollback() {
+        let rig = rig("update-notify");
+        let scope = &rig.engine.scope;
+        let version = RegPath::parse(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion").unwrap();
+        scope.write(&version, "DisplayVersion", &RegValue::String("26H2".into())).unwrap();
+        let au = RegPath::parse(AU_POLICY).unwrap();
+        scope.write(&au, "AUOptions", &RegValue::DWord(4)).unwrap();
+        scope.write(&au, "NoAutoRebootWithLoggedOnUsers", &RegValue::DWord(1)).unwrap();
+        for id in ["security", "pin-version", "default"] {
+            let session = rig.engine.apply_update_mode(rig.engine.catalog.update_mode(id).unwrap()).unwrap();
+            let expected = (id != "default").then_some(RegValue::DWord(3));
+            assert_eq!(scope.read(&au, "AUOptions").unwrap(), expected, "{id}");
+            assert_eq!(scope.read(&au, "NoAutoRebootWithLoggedOnUsers").unwrap(), None, "{id}");
+            rig.engine.rollback_session(session).unwrap();
+            assert_eq!(scope.read(&au, "AUOptions").unwrap(), Some(RegValue::DWord(4)), "{id}");
+            assert_eq!(scope.read(&au, "NoAutoRebootWithLoggedOnUsers").unwrap(), Some(RegValue::DWord(1)), "{id}");
+        }
+    }
+
+    #[test]
     fn applying_and_rolling_back_update_modes_switches_active_policy_and_services() {
         let rig = rig("updatemodes");
         assert_eq!(rig.engine.current_update_mode().unwrap(), "default");
@@ -256,7 +280,7 @@ mod tests {
         });
 
         assert!(matches!(rig.engine.apply_update_mode(&mode), Err(EngineError::ProtectedService(_))));
-        let au = RegPath::parse(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU").unwrap();
+        let au = RegPath::parse(AU_POLICY).unwrap();
         assert_eq!(
             rig.engine.scope.read(&au, "NoAutoUpdate").unwrap(),
             None,
@@ -300,7 +324,7 @@ mod tests {
     #[test]
     fn default_mode_clears_existing_policy_values_and_restores_service_startups() {
         let rig = rig("updatedefault");
-        let au = RegPath::parse(r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU").unwrap();
+        let au = RegPath::parse(AU_POLICY).unwrap();
         rig.engine.scope.write(&au, "NoAutoUpdate", &RegValue::DWord(1)).unwrap();
         rig.services.force("wuauserv", StartupType::Disabled);
         rig.services.force("BITS", StartupType::Disabled);

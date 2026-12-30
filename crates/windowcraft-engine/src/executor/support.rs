@@ -86,11 +86,8 @@ impl Engine {
             "brave-debloat" => registered_application("brave.exe")?,
             "edge-debloat" => registered_application("msedge.exe")?,
             "remove-edge" => crate::native::edge_uninstaller_available()?,
-            "remove-one-drive" => crate::native::onedrive_setup().is_some() && (
-                registered_application("OneDrive.exe")?
-                || [r"%LocalAppData%\Microsoft\OneDrive\OneDrive.exe", r"%ProgramFiles%\Microsoft OneDrive\OneDrive.exe",
-                    r"%ProgramFiles(x86)%\Microsoft OneDrive\OneDrive.exe"].iter()
-                    .any(|path| std::path::Path::new(&crate::win::expand_env(path)).is_file())),
+            "remove-one-drive" => crate::native::onedrive::available() && (
+                registered_application("OneDrive.exe")? || self.native.remaining_onedrive()?.is_some()),
             "new-outlook" => registered_application("OUTLOOK.EXE")?
                 && present(r"HKCU\SOFTWARE\Microsoft\Office\16.0\Outlook")?,
             "verbose-logon" => !matches!(policy(policy_system, "DisableStatusMessages")?, Some(RegValue::DWord(1))),

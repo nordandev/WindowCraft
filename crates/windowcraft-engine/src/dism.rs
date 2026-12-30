@@ -710,28 +710,6 @@ pub struct MountedImage {
 
 type Unmount = unsafe extern "system" fn(PCWSTR, u32, HANDLE, Progress, *mut c_void) -> HRESULT;
 
-struct ProgressContext<'a> {
-    callback: &'a mut dyn FnMut(u32, u32),
-    panicked: Option<Box<dyn std::any::Any + Send>>,
-}
-
-unsafe extern "system" fn progress_trampoline(current: u32, total: u32, user_data: *mut c_void) {
-    if user_data.is_null() {
-        return;
-    }
-    // SAFETY: `user_data` points to a live `ProgressContext` on the caller's
-    // stack while the synchronous DISM call runs.
-    let context = unsafe { &mut *user_data.cast::<ProgressContext<'_>>() };
-    if context.panicked.is_some() {
-        return;
-    }
-    if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        (context.callback)(current, total);
-    })) {
-        context.panicked = Some(payload);
-    }
-}
-
 impl MountedImage {
     pub fn mount(image: &Path, index: u32, directory: &Path) -> Result<Self> {
         Self::mount_inner(image, index, directory, false)
@@ -773,36 +751,23 @@ impl MountedImage {
         &self.path
     }
 
-    fn unmount(&mut self, flags: u32, progress: Option<&mut dyn FnMut(u32, u32)>) -> Result<()> {
+    fn unmount(&mut self, flags: u32) -> Result<()> {
         // SAFETY: The signature matches DismUnmountImage in DismApi.h.
         let unmount = unsafe { self.api.library.symbol::<Unmount>(c"DismUnmountImage")? };
         let path = wide(&self.path);
 
-        let mut context = progress.map(|callback| ProgressContext { callback, panicked: None });
-        let (callback, user_data): (Progress, *mut c_void) = match context.as_mut() {
-            Some(ctx) => (Some(progress_trampoline), (&raw mut *ctx).cast()),
-            None => (None, core::ptr::null_mut()),
-        };
-
-        // SAFETY: The path and optional `ProgressContext` outlive this synchronous call.
-        let status = unsafe { unmount(pcwstr(&path), flags, HANDLE::default(), callback, user_data) };
+        // SAFETY: The path outlives the call. No callback or user data is passed.
+        let status = unsafe { unmount(pcwstr(&path), flags, HANDLE::default(), None, core::ptr::null_mut()) };
         self.active = false;
-        if let Some(payload) = context.and_then(|ctx| ctx.panicked) {
-            std::panic::resume_unwind(payload);
-        }
         self.api.check(status, "DismUnmountImage", &self.path.display().to_string())
     }
 
     pub fn commit(mut self) -> Result<()> {
-        self.unmount(COMMIT_IMAGE, None)
-    }
-
-    pub fn commit_with_progress(mut self, progress: &mut dyn FnMut(u32, u32)) -> Result<()> {
-        self.unmount(COMMIT_IMAGE, Some(progress))
+        self.unmount(COMMIT_IMAGE)
     }
 
     pub fn discard(mut self) -> Result<()> {
-        self.unmount(DISCARD_IMAGE, None)
+        self.unmount(DISCARD_IMAGE)
     }
 }
 
@@ -810,7 +775,7 @@ impl Drop for MountedImage {
     fn drop(&mut self) {
         if self.active {
             // A failed discard is cleaned up by cleanup_mountpoints on next run.
-            let _ = self.unmount(DISCARD_IMAGE, None);
+            let _ = self.unmount(DISCARD_IMAGE);
         }
     }
 }
@@ -1065,20 +1030,6 @@ mod tests {
     }
 
     #[test]
-    fn progress_trampoline_forwards_ticks_to_closure() {
-        let mut seen = Vec::new();
-        let mut callback = |current: u32, total: u32| seen.push((current, total));
-        let mut context = ProgressContext { callback: &mut callback, panicked: None };
-        // SAFETY: `context` is live for both trampoline calls.
-        unsafe {
-            progress_trampoline(25, 100, (&raw mut context).cast());
-            progress_trampoline(100, 100, (&raw mut context).cast());
-        }
-        assert!(context.panicked.is_none());
-        assert_eq!(seen, [(25, 100), (100, 100)]);
-    }
-
-    #[test]
     fn mounted_image_exposes_mount_path_and_attempts_unmount_on_commit_or_drop() {
         let mount_dir = PathBuf::from(r"C:\WindowCraft_MountTest");
         let mounted = MountedImage { api: fake_api(), path: mount_dir.clone(), active: true };
@@ -1090,16 +1041,8 @@ mod tests {
             EngineError::Unsupported(msg) if msg.contains("DismUnmountImage")
         ));
 
-        let mounted = MountedImage { api: fake_api(), path: mount_dir.clone(), active: true };
-        let err = mounted.discard().unwrap_err();
-        assert!(matches!(
-            &err,
-            EngineError::Unsupported(msg) if msg.contains("DismUnmountImage")
-        ));
-
         let mounted = MountedImage { api: fake_api(), path: mount_dir, active: true };
-        let mut progress = |_, _| {};
-        let err = mounted.commit_with_progress(&mut progress).unwrap_err();
+        let err = mounted.discard().unwrap_err();
         assert!(matches!(
             &err,
             EngineError::Unsupported(msg) if msg.contains("DismUnmountImage")

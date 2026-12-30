@@ -1,6 +1,6 @@
 {
  "tweaks": {
-  "reset-component-base": {"name": "Redefinir a base de componentes do Windows", "description": "O DISM exclui versões antigas dos componentes. Você não poderá mais desinstalar as atualizações já instaladas."},
+  "reset-component-base": {"name": "Redefinir a base de componentes do Windows", "description": "O DISM exclui versões antigas dos componentes. Você não poderá mais desinstalar as atualizações já instaladas. Talvez seja necessário reiniciar o Windows."},
   "reset-folder-views": {"name": "Redefinir as exibições de pastas", "description": "Exclui os layouts e a ordem de classificação salvos pelo Explorador de Arquivos. A ação é irreversível."},
   "disable-recall": {"name": "Desativar instantâneos do Recall", "description": "Impede o Recall de salvar instantâneos em dispositivos compatíveis."},
   "activity": {"name": "Bloquear o compartilhamento do histórico de atividades", "description": "Bloqueia a publicação e o envio de atividades. Mantém a política do feed de atividades."},
@@ -17,10 +17,10 @@
   "telemetry": {"name": "Limitar dados de diagnóstico do Windows", "description": "O Windows Pro e Home ainda enviam os dados obrigatórios. O envio de amostras do Defender e o relatório de erros não mudam."},
   "delivery-optimization": {"name": "Desativar o compartilhamento da Otimização de Entrega", "description": "Limita a Otimização de Entrega a HTTP. Os downloads ainda podem usar um cache de rede."},
   "remove-edge": {"name": "Remover o Microsoft Edge", "description": "Executa o desinstalador do Microsoft Edge se o Windows permitir a remoção e verifica o resultado.", "notice": "A remoção afeta todos os usuários. Se o Windows bloquear a remoção, você poderá desativar a inicialização do Edge em segundo plano."},
-  "disable-bit-locker": {"name": "Desativar o BitLocker", "description": "Começa a descriptografar a unidade do sistema em segundo plano. A unidade pode ser usada enquanto isso.", "notice": "A descriptografia corre em segundo plano. Para ativar de novo, vá em Configurações, Privacidade e segurança, Criptografia do dispositivo."},
+  "disable-bit-locker": {"name": "Desativar o BitLocker", "description": "Começa a descriptografar a unidade do sistema em segundo plano. A unidade pode ser usada enquanto isso.", "notice": "A unidade perderá a proteção do BitLocker. O Time Machine não pode criptografá-la novamente."},
   "utc": {"name": "Usar UTC no relógio do hardware", "description": "O Windows lê o relógio de hardware em UTC. Use esta opção apenas se todos os sistemas instalados usarem UTC.", "notice": "Se o relógio de hardware indicar a hora local, o Windows poderá exibir a hora errada após reiniciar. Verifique e sincronize o relógio depois de entrar."},
-  "remove-one-drive": {"name": "Remover o OneDrive", "description": "Executa o desinstalador do OneDrive. Restringe temporariamente a exclusão na pasta do OneDrive detectada.", "notice": "Conclua a sincronização antes de continuar. Após a reinstalação, talvez seja necessário entrar novamente."},
-  "remove-home-and-gallery": {"name": "Ocultar Início e Galeria no Explorador de Arquivos", "description": "Desafixa os itens Início e Galeria do painel de navegação do Explorador de Arquivos e define Este Computador como vista inicial."},
+  "remove-one-drive": {"name": "Remover o OneDrive", "description": "Executa o desinstalador do OneDrive. Restringe temporariamente a exclusão na pasta do OneDrive detectada.", "notice": "Baixe os arquivos de que precisa offline e aguarde o fim da sincronização. Após a reinstalação, talvez seja necessário entrar novamente."},
+  "remove-home-and-gallery": {"name": "Ocultar Início e Galeria no Explorador de Arquivos", "description": "Desafixa os itens Início e Galeria do painel de navegação do Explorador de Arquivos e define Este Computador como vista inicial. Reinicia o Explorador de Arquivos."},
   "display": {"name": "Ajustar os efeitos visuais para desempenho", "description": "Desativa as animações das janelas e da barra de tarefas, Aero Peek, o conteúdo das janelas ao arrastar e as sombras dos ícones. Define o atraso dos menus em 200 ms."},
   "reserved-storage": {"name": "Desativar o armazenamento reservado", "description": "Desativa pelo DISM o espaço em disco que o Windows reserva para atualizações e arquivos temporários do sistema."},
   "restore-point": {"name": "Criar um ponto de restauração", "description": "Cria um ponto de restauração na unidade do sistema antes das outras alterações. Restaura o intervalo anterior mesmo em caso de falha."},
@@ -88,7 +88,7 @@
   "remove-ult-perf": {"name": "Remover o plano de energia do WindowCraft", "description": "Remove apenas a cópia criada pelo WindowCraft. Se estiver ativa, restaura primeiro o plano anterior."},
   "disable-windows-ads": {"name": "Desativar dicas, anúncios e sugestões do Windows", "description": "Limita as sugestões no Iniciar, nas Configurações e no Explorador de Arquivos. Algumas políticas exigem Enterprise ou Education."},
   "disable-search-highlights": {"name": "Desativar destaques da pesquisa", "description": "Desativa ilustrações diárias e conteúdo em destaque na caixa de pesquisa da barra de tarefas do Windows."},
-  "disable-game-dvr": {"name": "Desativar gravação em segundo plano do Game DVR", "description": "Desativa o Game DVR e a captura de aplicativos para o usuário atual do Windows."},
+  "disable-game-dvr": {"name": "Desativar gravação em segundo plano do Game DVR", "description": "Desativa o Game DVR para o usuário atual. As gravações e capturas de tela da Game Bar podem deixar de funcionar."},
   "disable-fast-startup": {"name": "Desativar a Inicialização Rápida", "description": "Define HiberbootEnabled como 0, então o Windows desliga o kernel por completo em vez da inicialização híbrida. A hibernação do menu de energia continua funcionando."},
   "disable-vbs": {"name": "Desativar Segurança Baseada em Virtualização (VBS) e Integridade da Memória", "description": "Pede ao Windows que desative o VBS e a integridade da memória. Bloqueios de UEFI e políticas podem mantê-los ativos.", "notice": "Isso reduz a proteção do kernel. Reinicie o Windows e confira o resultado."},
   "taskbar-clock-seconds": {"name": "Segundos no relógio da barra de tarefas", "description": "Mostra os segundos no relógio da barra de tarefas. Isso pode aumentar o consumo de energia."},
@@ -171,7 +171,7 @@
   "microsoft-bing-news": {"name": "Notícias", "description": "Aplicativo de leitura que traz notícias, feeds por tema e artigos de editoras da rede Microsoft Start."},
   "microsoft-bing-weather": {"name": "Clima", "description": "Aplicativo de previsão com temperatura atual, gráficos de chuva por hora, alertas de tempo severo e mapas de radar."},
   "microsoft-gaming-app": {"name": "Aplicativo Xbox", "description": "Loja e inicializador para instalar jogos do PC Game Pass, navegar pelo catálogo do Xbox e conversar com amigos do Xbox."},
-  "microsoft-xbox-gaming-overlay": {"name": "Xbox Game Bar", "description": "Sobreposição no jogo aberta com Win+G para gravar clipes, ajustar o volume de cada aplicativo e ver dados do hardware."},
+  "microsoft-xbox-gaming-overlay": {"name": "Xbox Game Bar", "description": "Win+G abre a barra de jogos. Após a remoção, o Windows pode pedir um aplicativo para abrir ms-gamebar. Se você não grava partidas, desative o Game DVR primeiro."},
   "microsoft-xbox-identity-provider": {"name": "Xbox Identity Provider", "description": "Serviço de entrada em segundo plano que liga jogos de PC e títulos da Microsoft Store a uma conta Xbox Live.", "warning": "remover pode quebrar a entrada com a conta Microsoft em jogos e aplicativos fora do Xbox que usam essa autenticação."},
   "microsoft-xbox-speech-to-text-overlay": {"name": "Xbox Speech To Text Overlay", "description": "Componente de acessibilidade que mostra como texto na tela o chat de voz do grupo no jogo e lê em voz alta as mensagens digitadas."},
   "microsoft-xbox-tcui": {"name": "Xbox TCUI", "description": "Biblioteca de interface que mostra dentro dos jogos a entrada no Xbox Live, a escolha de amigos e os cartões de perfil.", "warning": "remover pode quebrar a autenticação da conta Microsoft em jogos e aplicativos que não precisam do aplicativo Xbox para mais nada."},
@@ -181,9 +181,9 @@
  },
  "updates": {
   "default": {"name": "Padrão", "description": "Remove as políticas de atualização definidas pelo WindowCraft, restaura os serviços de atualização e reativa as tarefas agendadas."},
-  "security": {"name": "Segurança / recomendado", "description": "Exclui drivers do Windows Update, adia atualizações de recursos em 365 dias e de qualidade em 4 dias, bloqueia reinicializações enquanto houver um usuário conectado e reativa as atualizações automáticas, os serviços de atualização e suas tarefas."},
+  "security": {"name": "Segurança / recomendado", "description": "Exclui drivers e adia as atualizações de recursos por 365 dias e as de qualidade por 4 dias. Restaura os serviços e as tarefas de atualização. Solicita o download automático com aviso antes da instalação. O Windows Home pode ignorar essas políticas."},
   "disabled": {"name": "Desativar TODAS as atualizações", "description": "Coloca NoAutoUpdate=1, para e desativa o BITS, o wuauserv e o UsoSvc, limpa o SoftwareDistribution e desativa todas as tarefas agendadas de atualização. O sistema deixa de receber correções de segurança."},
-  "pin-version": {"name": "Ficar nesta versão do Windows (atualizações de segurança)", "description": "Fixa o Windows Update com TargetReleaseVersion na versão do Windows 11 instalada agora. Drivers ficam de fora, o Windows não reinicia enquanto você está conectado e as atualizações de segurança mensais continuam chegando."}
+  "pin-version": {"name": "Ficar nesta versão do Windows (atualizações de segurança)", "description": "Usa TargetReleaseVersion para manter a versão atual do Windows 11. Exclui drivers e solicita um aviso quando as atualizações baixadas estiverem prontas para instalação. O Windows Home pode ignorar essas políticas."}
  },
  "apps": {
   "1password": "Gerenciador de senhas que guarda logins, cartões e notas em um cofre criptografado.",

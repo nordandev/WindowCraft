@@ -1,6 +1,6 @@
 {
  "tweaks": {
-  "reset-component-base": {"name": "Reimposta la base dei componenti Windows", "description": "DISM rimuove le versioni precedenti dei componenti. Non potrai più disinstallare gli aggiornamenti già installati."},
+  "reset-component-base": {"name": "Reimposta la base dei componenti Windows", "description": "DISM rimuove le versioni precedenti dei componenti. Non potrai più disinstallare gli aggiornamenti già installati. Potrebbe essere necessario riavviare Windows."},
   "reset-folder-views": {"name": "Reimposta le visualizzazioni delle cartelle", "description": "Elimina le disposizioni e gli ordinamenti salvati da Esplora file. L'operazione è irreversibile."},
   "disable-recall": {"name": "Disattiva le istantanee di Recall", "description": "Impedisce a Recall di salvare istantanee sui dispositivi compatibili."},
   "activity": {"name": "Blocca la condivisione della cronologia delle attività", "description": "Blocca la pubblicazione e il caricamento delle attività. Mantiene i criteri del feed attività."},
@@ -17,10 +17,10 @@
   "telemetry": {"name": "Limita i dati di diagnostica di Windows", "description": "Windows Pro e Home continuano a inviare i dati obbligatori. L'invio di campioni di Defender e le segnalazioni di errori restano invariati."},
   "delivery-optimization": {"name": "Disattiva la condivisione dell'Ottimizzazione recapito", "description": "Limita Ottimizzazione recapito a HTTP. Resta possibile usare una cache di rete."},
   "remove-edge": {"name": "Rimuovi Microsoft Edge", "description": "Avvia il programma di disinstallazione di Microsoft Edge se Windows lo consente e verifica il risultato.", "notice": "La rimozione interessa tutti gli utenti. Se Windows la blocca, puoi disattivare l’avvio di Edge in background."},
-  "disable-bit-locker": {"name": "Disattiva BitLocker", "description": "Avvia la decrittografia dell'unità di sistema in background. Nel frattempo l'unità resta utilizzabile.", "notice": "La decrittografia procede in background. Per riattivarla vai in Impostazioni, Privacy e sicurezza, Crittografia dispositivo."},
+  "disable-bit-locker": {"name": "Disattiva BitLocker", "description": "Avvia la decrittografia dell'unità di sistema in background. Nel frattempo l'unità resta utilizzabile.", "notice": "L'unità perderà la protezione di BitLocker. Time Machine non può crittografarla di nuovo."},
   "utc": {"name": "Usa UTC per l'orologio hardware", "description": "Windows legge l'orologio hardware in UTC. Usa questa opzione solo se tutti i sistemi installati usano UTC.", "notice": "Se l'orologio hardware indica l'ora locale, Windows può mostrare un'ora errata dopo il riavvio. Controlla e sincronizza l'orologio dopo l'accesso."},
-  "remove-one-drive": {"name": "Rimuovi OneDrive", "description": "Avvia la disinstallazione di OneDrive. Limita temporaneamente l’eliminazione nella cartella di OneDrive rilevata.", "notice": "Completa prima la sincronizzazione. Dopo la reinstallazione potrebbe essere necessario accedere di nuovo."},
-  "remove-home-and-gallery": {"name": "Nascondi Home e Raccolta in Esplora file", "description": "Rimuove le voci Home e Raccolta dal riquadro di spostamento di Esplora file e imposta Questo PC come vista iniziale."},
+  "remove-one-drive": {"name": "Rimuovi OneDrive", "description": "Avvia la disinstallazione di OneDrive. Limita temporaneamente l’eliminazione nella cartella di OneDrive rilevata.", "notice": "Scarica i file che ti servono offline e attendi la fine della sincronizzazione. Dopo la reinstallazione potrebbe essere necessario accedere di nuovo."},
+  "remove-home-and-gallery": {"name": "Nascondi Home e Raccolta in Esplora file", "description": "Rimuove le voci Home e Raccolta dal riquadro di spostamento di Esplora file e imposta Questo PC come vista iniziale. Riavvia Esplora risorse."},
   "display": {"name": "Imposta gli effetti visivi per le prestazioni", "description": "Disattiva le animazioni di finestre e barra delle applicazioni, Aero Peek, il contenuto delle finestre durante il trascinamento e le ombre delle icone. Imposta il ritardo dei menu a 200 ms."},
   "reserved-storage": {"name": "Disattiva lo spazio di archiviazione riservato", "description": "Disattiva con DISM lo spazio su disco che Windows riserva ad aggiornamenti e file di sistema temporanei."},
   "restore-point": {"name": "Crea un punto di ripristino", "description": "Crea un punto di ripristino sull'unità di sistema prima delle altre modifiche. Ripristina l'intervallo precedente anche in caso di errore."},
@@ -88,7 +88,7 @@
   "remove-ult-perf": {"name": "Rimuovi il piano energetico di WindowCraft", "description": "Rimuove solo la copia creata da WindowCraft. Se è attiva, ripristina prima il piano precedente."},
   "disable-windows-ads": {"name": "Disattiva suggerimenti, annunci e consigli di Windows", "description": "Limita i suggerimenti in Start, Impostazioni ed Esplora file. Alcuni criteri richiedono Enterprise o Education."},
   "disable-search-highlights": {"name": "Disattiva gli elementi in evidenza della ricerca", "description": "Disattiva illustrazioni giornaliere e contenuti di tendenza nella casella di ricerca sulla barra delle applicazioni di Windows."},
-  "disable-game-dvr": {"name": "Disattiva la registrazione in background di Game DVR", "description": "Disattiva Game DVR e la cattura delle app per l’utente Windows corrente."},
+  "disable-game-dvr": {"name": "Disattiva la registrazione in background di Game DVR", "description": "Disattiva Game DVR per l'utente corrente. Le registrazioni e le schermate di Game Bar potrebbero smettere di funzionare."},
   "disable-fast-startup": {"name": "Disattiva l'avvio rapido", "description": "Imposta HiberbootEnabled su 0, così Windows arresta del tutto il kernel invece dell'avvio ibrido. L'ibernazione dal menu di alimentazione funziona ancora."},
   "disable-vbs": {"name": "Disattiva sicurezza basata su virtualizzazione (VBS) e Integrità della memoria", "description": "Richiede di disattivare VBS e l'integrità della memoria. I blocchi UEFI o i criteri aziendali possono mantenerli attivi.", "notice": "La protezione del kernel diminuisce. Riavvia Windows e verifica il risultato."},
   "taskbar-clock-seconds": {"name": "Secondi nell'orologio della barra delle applicazioni", "description": "Mostra i secondi nell'orologio della barra delle applicazioni. Il consumo energetico può aumentare."},
@@ -171,7 +171,7 @@
   "microsoft-bing-news": {"name": "Notizie", "description": "App di lettura che scarica notizie, feed tematici e articoli di editori dalla rete Microsoft Start."},
   "microsoft-bing-weather": {"name": "Meteo", "description": "App di previsioni con temperatura attuale, grafici delle precipitazioni ora per ora, allerte meteo e mappe radar."},
   "microsoft-gaming-app": {"name": "App Xbox", "description": "Store e launcher per installare i giochi di PC Game Pass, sfogliare il catalogo Xbox e chattare con gli amici Xbox."},
-  "microsoft-xbox-gaming-overlay": {"name": "Xbox Game Bar", "description": "Overlay nel gioco aperto con Win+G per registrare clip di gioco, regolare il volume di ogni app e vedere i dati dell'hardware."},
+  "microsoft-xbox-gaming-overlay": {"name": "Xbox Game Bar", "description": "Win+G apre la barra dei giochi. Dopo la rimozione Windows potrebbe chiedere un'app per aprire ms-gamebar. Se non registri le partite, disattiva prima Game DVR."},
   "microsoft-xbox-identity-provider": {"name": "Xbox Identity Provider", "description": "Servizio di accesso in background che collega i giochi PC e i titoli di Microsoft Store a un account Xbox Live.", "warning": "rimuoverlo può rompere l'accesso con l'account Microsoft in giochi e app non Xbox che usano questa autenticazione."},
   "microsoft-xbox-speech-to-text-overlay": {"name": "Xbox Speech To Text Overlay", "description": "Componente di accessibilità che trascrive sullo schermo la chat vocale del gruppo nel gioco e legge ad alta voce i messaggi scritti."},
   "microsoft-xbox-tcui": {"name": "Xbox TCUI", "description": "Libreria di interfaccia che mostra nei giochi l'accesso a Xbox Live, la scelta degli amici e le schede del profilo.", "warning": "rimuoverlo può rompere l'autenticazione con l'account Microsoft in giochi e app che per il resto non hanno bisogno dell'app Xbox."},
@@ -181,9 +181,9 @@
  },
  "updates": {
   "default": {"name": "Predefinito", "description": "Rimuove i criteri di aggiornamento impostati da WindowCraft, ripristina i servizi di aggiornamento e riattiva le attività pianificate."},
-  "security": {"name": "Sicurezza / consigliato", "description": "Esclude i driver da Windows Update, rinvia gli aggiornamenti delle funzionalità di 365 giorni e quelli qualitativi di 4 giorni, blocca i riavvii mentre un utente è connesso e riattiva gli aggiornamenti automatici, i servizi di aggiornamento e le relative attività."},
+  "security": {"name": "Sicurezza / consigliato", "description": "Esclude i driver e rinvia gli aggiornamenti delle funzionalità di 365 giorni e quelli qualitativi di 4 giorni. Ripristina i servizi e le attività di aggiornamento. Richiede il download automatico con notifica prima dell'installazione. Windows Home potrebbe ignorare questi criteri."},
   "disabled": {"name": "Disattiva TUTTI gli aggiornamenti", "description": "Imposta NoAutoUpdate=1, ferma e disattiva BITS, wuauserv e UsoSvc, svuota SoftwareDistribution e disattiva tutte le attività pianificate di aggiornamento. Il sistema smette di ricevere le correzioni di sicurezza."},
-  "pin-version": {"name": "Resta su questa versione di Windows (aggiornamenti di sicurezza)", "description": "Fissa Windows Update con TargetReleaseVersion sulla versione di Windows 11 installata ora. I driver restano esclusi, Windows non si riavvia mentre sei connesso e gli aggiornamenti di sicurezza mensili continuano ad arrivare."}
+  "pin-version": {"name": "Resta su questa versione di Windows (aggiornamenti di sicurezza)", "description": "Mantiene la versione attuale di Windows 11 tramite TargetReleaseVersion. Esclude i driver e richiede una notifica quando gli aggiornamenti scaricati sono pronti per l'installazione. Windows Home potrebbe ignorare questi criteri."}
  },
  "apps": {
   "1password": "Gestore di password che conserva accessi, carte e note in una cassaforte crittografata.",

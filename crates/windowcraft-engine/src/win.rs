@@ -4,8 +4,11 @@
 use crate::error::{EngineError, Result};
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+use std::path::{Path, PathBuf};
+use windows::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, HLOCAL, LocalFree};
+use windows::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::core::{PCWSTR, PWSTR};
@@ -35,6 +38,62 @@ pub unsafe fn from_pcwstr(pointer: PCWSTR) -> String {
     }
     // SAFETY: Guaranteed by the caller.
     unsafe { String::from_utf16_lossy(pointer.as_wide()) }
+}
+
+/// Keeps version resource queries tied to the buffer returned by Windows.
+pub(crate) struct VersionInfo(Vec<u8>);
+
+impl VersionInfo {
+    pub(crate) fn read(path: &Path) -> Result<Self> {
+        let wide_path = wide(path);
+        let mut handle = 0u32;
+        // SAFETY: `wide_path` is null-terminated and `handle` is a valid out pointer.
+        let size = unsafe { GetFileVersionInfoSizeW(pcwstr(&wide_path), Some(&mut handle)) };
+        if size == 0 {
+            // SAFETY: Reads the thread's last Win32 error set by the failed call above.
+            let code = unsafe { GetLastError() }.0;
+            return Err(EngineError::win32("GetFileVersionInfoSizeW", path.display().to_string(), code));
+        }
+
+        let mut buffer = vec![0u8; size as usize];
+        // SAFETY: `buffer` has `size` writable bytes and `wide_path` outlives the call.
+        unsafe { GetFileVersionInfoW(pcwstr(&wide_path), Some(0), size, buffer.as_mut_ptr().cast()) }
+            .map_err(|error| EngineError::windows("GetFileVersionInfoW", path.display().to_string(), &error))?;
+        Ok(Self(buffer))
+    }
+
+    fn field(&self, name: &str) -> Option<&[u8]> {
+        // VerQueryValueW counts UTF-16 units for strings and bytes for binary fields.
+        let unit = if name.starts_with(r"\StringFileInfo\") { 2 } else { 1 };
+        let key = wide(name);
+        let mut ptr = std::ptr::null_mut();
+        let mut len = 0;
+        // SAFETY: The resource and terminated key stay alive and both outputs are writable.
+        let ok = unsafe { VerQueryValueW(self.0.as_ptr().cast(), pcwstr(&key), &mut ptr, &mut len) };
+        if !ok.as_bool() || ptr.is_null() || len == 0 {
+            return None;
+        }
+        let offset = ptr.addr().checked_sub(self.0.as_ptr().addr())?;
+        self.0.get(offset..)?.get(..(len as usize).checked_mul(unit)?)
+    }
+
+    pub(crate) fn fixed(&self) -> Option<VS_FIXEDFILEINFO> {
+        let bytes = self.field("\\")?.get(..size_of::<VS_FIXEDFILEINFO>())?;
+        // SAFETY: The whole integer-only record fits in bytes. No alignment is assumed.
+        Some(unsafe { bytes.as_ptr().cast::<VS_FIXEDFILEINFO>().read_unaligned() })
+    }
+
+    pub(crate) fn original_filename(&self) -> Option<String> {
+        let (translations, _) = self.field(r"\VarFileInfo\Translation")?.as_chunks::<4>();
+        translations.iter().find_map(|pair| {
+            let language = u16::from_le_bytes([pair[0], pair[1]]);
+            let page = u16::from_le_bytes([pair[2], pair[3]]);
+            let key = format!(r"\StringFileInfo\{language:04x}{page:04x}\OriginalFilename");
+            let bytes = self.field(&key)?;
+            let units: Vec<_> = bytes.as_chunks::<2>().0.iter().copied().map(u16::from_le_bytes).collect();
+            String::from_utf16(units.strip_suffix(&[0]).unwrap_or(&units)).ok()
+        })
+    }
 }
 
 /// Frees a `LocalAlloc` buffer on every exit path.
@@ -189,6 +248,9 @@ pub fn downloads_dir() -> PathBuf {
 
 /// Wildcard match supporting `*` and `?`, case-insensitively.
 pub fn wildcard_match(pattern: &str, text: &str) -> bool {
+    if pattern.is_ascii() && text.is_ascii() && !pattern.contains(['*', '?']) {
+        return pattern.eq_ignore_ascii_case(text);
+    }
     let pattern: Vec<char> = pattern.to_lowercase().chars().collect();
     let text: Vec<char> = text.to_lowercase().chars().collect();
     let (mut p, mut t, mut star, mut mark) = (0, 0, None, 0);
@@ -221,6 +283,8 @@ mod tests {
         assert!(wildcard_match("*copilot*", "Microsoft.Copilot"));
         assert!(wildcard_match("Microsoft.Xbox?", "microsoft.xboxa"));
         assert!(wildcard_match("exact", "EXACT"));
+        assert!(wildcard_match("Żółć", "ŻÓŁĆ"));
+        assert!(wildcard_match("Microsoft.Teams", "MICROSOFT.TEAMS"));
         assert!(!wildcard_match("exact", "exactly"));
         assert!(!wildcard_match("Micro*Edge", "MicrosoftEdgeUpdate"));
         assert!(wildcard_match("*", ""));

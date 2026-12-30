@@ -2,7 +2,7 @@
 
 # Settings
 
-Settings controls WindowCraft's language, theme, scheduled drift checks, first-start guidance, app updates, and support links. Your preferences are saved in `settings.json` inside `%LocalAppData%\WindowCraft`.
+Settings controls WindowCraft's language, theme, scheduled drift checks, page tips, app updates, and support links. Your preferences are saved in `settings.json` inside `%LocalAppData%\WindowCraft`.
 
 If Windows denies read access, WindowCraft reports the error and keeps the file. If the contents are invalid, it saves the original bytes in `settings.json.bad` before writing new preferences. A failed save stops the scheduled task change. Check Settings after fixing file access.
 
@@ -50,23 +50,15 @@ Compares all applied tweaks in the snapshot store against the live system right 
 
 Changes: Updates `drift_check_state.last_run`, `drift_check_state.build`, and (when the banner is closed) `drift_check_state.dismissed` in `settings.json`.
 
-## Introduction and tips
-
-### Show the introduction again
-
-Clicking Show sets onboarding back to pending and opens the 5-step first-start question wizard. Any answers you picked earlier stay filled in.
-
-Changes: Sets `onboarding.status` to `"pending"` in `settings.json`.
-
-Undo: Click Skip on any wizard screen or press Escape.
+## Tips
 
 ### Show the tips again
 
-Resets the list of seen page tips and turns tips back on when you click Reset, so each page shows its tip card on your next visit. If the first-start questions were still pending, Reset sets them to skipped so tips can display.
+Click Reset to see a tip the next time you open each page. This clears `tips.seen` and sets `tips.off` to `false` in `settings.json`.
 
-Changes: Clears `onboarding.tips_seen` and sets `onboarding.tips_off` to `false` in `settings.json`.
+A normal launch opens Applications with no items selected. Next marks the tip as seen and opens the next page with an unread tip. Done marks the last tip as seen. Don't show again turns off all tips.
 
-Undo: Click Don't show again on any page tip card.
+Press Escape, click outside a tip or switch pages to close it without marking it as seen. Opening a page, item, preset or profile from the command line hides tips for that session. You can turn them back on with Reset.
 
 ## About
 
@@ -97,56 +89,3 @@ Changes: None.
 Opens `https://windowcraft.dev` in your default web browser.
 
 Changes: None.
-
-## First-start questions and page tips
-
-The first-start wizard opens automatically on a first guided launch. Passing `--open`, `--inspect`, `--config`, or `--preset` bypasses it. Clicking an answer or pressing number keys 1 to 4 advances through four questions to a Your plan summary with Back, Skip, and Start buttons. Pressing Enter triggers Start, and pressing Escape triggers Skip. Clicking Start ticks items on their pages without applying any system change.
-
-### What do you want to do with WindowCraft?
-
-Step 1 records your goal and tailors the starter plan to match.
-
-- Fresh install, slimmed down: queues the 13 default AppX package removals in addition to tweaks.
-- Privacy: queues tweaks without extra AppX or Inspector additions.
-- Games and performance: points your plan to MSI mode and interrupt priority in System & Gaming Inspector.
-- General tidy-up: opens the Cleaner tab instead of Tweaks & Privacy after you click Start.
-
-Changes: Updates `onboarding.answers.goal` in `settings.json`.
-
-Undo: Reopen the wizard with Show on Show the introduction again, or click Skip.
-
-### Do you want to keep your files?
-
-Step 2 controls which Cleaner targets WindowCraft ticks automatically after your next scan. Choose Yes, keep them to tick only System targets (temporary files, CBS and DISM logs, and minidumps) that have files. Choose No, the system is new to tick GPU shader caches and developer caches that have files too. ISO Studio work files stay unticked either way.
-
-Changes: Updates `onboarding.answers.keep_files` in `settings.json`.
-
-Undo: Change your selection in the Cleaner tab after scanning, or rerun the introduction.
-
-### Will you build your own Windows ISO?
-
-Step 3 sets whether [ISO Studio](iso.md) appears in your summary plan. Choose Yes to add [ISO Studio](iso.md) to the plan, or No to leave it off.
-
-Changes: Updates `onboarding.answers.build_iso` in `settings.json`.
-
-Undo: Reopen the wizard with Show on Show the introduction again, or open ISO Studio from the sidebar.
-
-### How much should change?
-
-Step 4 chooses how many tweaks the wizard queues when you click Start.
-
-- Carefully: queues the Minimal preset (6 tweaks).
-- Standard: queues the Standard preset (14 tweaks).
-- Everything: queues the Advanced preset (22 tweaks) plus the 13 default AppX package removals.
-
-Changes: Updates `onboarding.answers.depth` in `settings.json`.
-
-Undo: Click Clear on [Tweaks & Privacy](tweaks.md) for the queued tweaks. AppX removals queued by Everything or Fresh install, slimmed down stay ticked on the AppX Packages tab until you untick them.
-
-### Tip
-
-Appears in the lower-right corner on your first visit to each sidebar page after the wizard finishes or is skipped. Click Next to save that page's tip as seen and open the next unseen page (or Done on the last unseen page). Clicking Don't show again disables all tips. Pressing Escape, clicking outside the card, or switching pages closes the card without saving it as seen.
-
-Changes: Updates `onboarding.tips_seen` or `onboarding.tips_off` in `settings.json`.
-
-Undo: Click Reset on Show the tips again in Settings.

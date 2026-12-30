@@ -22,6 +22,11 @@ impl App {
     pub(super) fn update_apps(&mut self, message: AppsMessage) -> Task<Message> {
         match message {
             AppsMessage::Toggled(id) => {
+                if !self.selected_apps.contains(&id)
+                    && self.catalog.app(&id).and_then(|app| self.manager.package_id(app)).is_none()
+                {
+                    return Task::none();
+                }
                 toggle(&mut self.selected_apps, id);
                 self.update_dock();
             }
@@ -43,8 +48,12 @@ impl App {
                 self.update_dock();
             }
             AppsMessage::ShowInstalled => {
+                if self.checking_upgrades {
+                    return Task::none();
+                }
                 // The registry scan is instant and WinGet takes seconds, so
                 // installed versions appear first and latest versions follow.
+                self.upgrades.clear();
                 self.checking_upgrades = true;
                 let lang = self.language;
                 return Task::batch([

@@ -8,7 +8,7 @@ System Config & Fixes turns on Windows optional components, runs common Windows 
 
 ### Install Features
 
-Applies every checked item under Windows Optional Features. Each item runs in its own [Time Machine](time-machine.md) snapshot session. This button appears in the bottom action bar once you tick at least one item.
+Applies the checked Windows optional features. Each item runs in its own [Time Machine](time-machine.md) session. If a feature is unavailable on your edition of Windows, it stays checked and WindowCraft tries the next one. Canceling, missing administrator rights or a snapshot database error stops the queue.
 
 Changes: See the selected entries under Windows Optional Features.
 
@@ -62,7 +62,9 @@ Note: Requires administrator rights and a restart.
 
 Sets up the Windows Services for NFS client components, maps anonymous access to UID and GID 0, and configures client file permissions and authentication flavors.
 
-Changes: Enables Windows optional features `ServicesForNFS-ClientOnly`, `ClientForNFS-Infrastructure`, and `NFS-Administration`. Sets `AnonymousUID = 0` and `AnonymousGID = 0` under `HKLM\SOFTWARE\Microsoft\ClientForNFS\CurrentVersion\Default`. Runs `nfsadmin client stop`, `nfsadmin client start`, and `nfsadmin client localhost config fileaccess=755 SecFlavors=+sys -krb5 -krb5i`.
+Changes: Enables Windows optional features `ServicesForNFS-ClientOnly`, `ClientForNFS-Infrastructure`, and `NFS-Administration`. Sets `AnonymousUID = 0` and `AnonymousGID = 0` under `HKLM\SOFTWARE\Microsoft\ClientForNFS\CurrentVersion\Default`.
+
+WindowCraft uses [nfsadmin](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/nfsadmin) to restart the client. If the client is already stopped, WindowCraft starts it directly. Once a stop begins, WindowCraft attempts to start the client again even if you cancel. If either command fails, the job reports the error and skips `nfsadmin client localhost config fileaccess=755 SecFlavors=+sys -krb5 -krb5i`.
 
 Roll back the session in [Time Machine](time-machine.md) to disable the components that were off beforehand and restore both registry values. WindowCraft removes a value only if it was absent before the change. You need to restore the `nfsadmin` configuration manually.
 
@@ -112,9 +114,11 @@ Note: Requires administrator rights, a restart, hardware virtualization, and Win
 
 ### Synchronize system time with pool.ntp.org
 
-Configures Windows to sync your clock with `pool.ntp.org` right away. Run this when system time has drifted or will not sync. WindowCraft starts the Windows Time service, sets `pool.ntp.org,0x8` as the manual NTP peer, and forces an immediate clock resynchronization.
+WindowCraft starts Windows Time, sets `pool.ntp.org` as the manual time source and asks Windows to synchronize the clock. If the service fails to start, WindowCraft reports that error and leaves the time source unchanged.
 
-Changes: Starts service `w32time`. Runs `w32tm /config /manualpeerlist:pool.ntp.org,0x8 /syncfromflags:manual /reliable:no /update` and `w32tm /resync /force`.
+Changes: Starts service `w32time`. Runs `w32tm /config /manualpeerlist:pool.ntp.org,0x8 /syncfromflags:manual /reliable:no /update` and `w32tm /resync /rediscover`.
+
+If Windows reports that no time data was available, check the source with `w32tm /query /source` and the last successful sync with `w32tm /query /status`. [Windows Time](https://learn.microsoft.com/en-us/windows-server/networking/windows-time-service/windows-time-service-tools-and-settings) needs network access over UDP port 123.
 
 Undo: Not reversible automatically. Reconfigure time sync in Windows Settings or with `w32tm`.
 
@@ -130,9 +134,13 @@ Undo: Not reversible by WindowCraft. Disable automatic sign-in inside `Autologon
 
 ### Reset Windows Update
 
-Clears stuck Windows Update queues and caches, re-registers 10 update DLLs, resets Winsock, and starts a fresh update scan. Run this when Windows Update is stuck or fails to download updates. The dropdown next to Run chooses Standard or Aggressive. Standard renames `SoftwareDistribution\Download`, and Aggressive also renames `SoftwareDistribution\DataStore` and `System32\catroot2`.
+Run this repair when Windows Update gets stuck or fails to download updates. Choose Standard or Aggressive next to Run. Standard stops BITS and Windows Update (`wuauserv`) and renames `SoftwareDistribution\Download` to `Download.wcbak`. Aggressive also stops `AppIDSvc` and `CryptSvc` and renames `SoftwareDistribution\DataStore` and `System32\catroot2` with the same suffix. WindowCraft only stops running services and tries to restart them in reverse order even if the repair fails or you cancel it.
 
-Changes: Stops services `BITS`, `wuauserv`, `appidsvc`, and `cryptsvc`, then restarts them when done. Deletes `%ProgramData%\Microsoft\Network\Downloader\qmgr*.dat`. Renames `%SystemRoot%\SoftwareDistribution\Download` to `Download.wcbak`. In Aggressive mode, also renames `%SystemRoot%\SoftwareDistribution\DataStore` to `DataStore.wcbak` and `%SystemRoot%\System32\catroot2` to `catroot2.wcbak`. Removes `AccountDomainSid`, `PingID`, `SusClientId`, and `SusClientIDValidation` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate`. Re-registers 10 Windows Update DLLs in-process. Runs `netsh winsock reset` and `usoclient StartScan`.
+If another service depends on `AppIDSvc` or `CryptSvc`, Windows can [refuse to stop the service](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-controlservice) with error 1051. Choose Standard to repair the download cache without stopping either service.
+
+Both modes delete `%ProgramData%\Microsoft\Network\Downloader\qmgr*.dat` and clear `AccountDomainSid`, `PingID`, `SusClientId` and `SusClientIDValidation` under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate`. They try to register nine Windows components and run `netsh winsock reset`.
+
+Unless the Windows Update service is disabled, WindowCraft requests a scan with `usoclient StartScan` and reports a command failure. Check Windows Update in Settings for the scan results.
 
 Undo: Not reversible automatically.
 
@@ -140,7 +148,7 @@ Note: Requires administrator rights. The `.wcbak` backup folders can stay on dis
 
 ### Reset the network stack
 
-Uses `netsh` to reset the Winsock catalog and both the IPv4 and IPv6 TCP/IP stacks.
+Uses `netsh` to reset the Winsock catalog and both the IPv4 and IPv6 TCP/IP stacks. If a command fails, WindowCraft still tries the remaining commands and reports the first error. Canceling stops the sequence.
 
 Changes: Runs `netsh winsock reset`, `netsh int ipv4 reset`, and `netsh int ipv6 reset`.
 
@@ -160,7 +168,9 @@ The commands run in this order.
 
 Undo: Not reversible.
 
-Note: Requires administrator rights. Reports "needs attention" if any stage exits with a code other than `0`, `1`, `2`, or `3010`. Exit codes `2` and `3010` mean a restart is required.
+The scan requires administrator rights. The summary shows each exit code. [CHKDSK](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/chkdsk#understanding-exit-codes) reports a clean disk with `0` and a repair with `1`. Code `2` means it ran or skipped cleanup. DISM reports completion with `0` and requests a restart with `3010`. WindowCraft marks SFC as completed on `0` and flags all other codes for each tool as "needs attention".
+
+For details, check `%SystemRoot%\Logs\DISM\dism.log` for DISM and `%SystemRoot%\Logs\CBS\CBS.log` for [SFC](https://support.microsoft.com/en-us/windows/experience/backup-recovery/use-the-system-file-checker-tool-to-repair-missing-or-corrupted-system-files).
 
 ### Repair WinGet
 

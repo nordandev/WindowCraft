@@ -6,7 +6,7 @@ use clap::Parser;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
-use windowcraft_config::{Catalog, PresetName, ResolvedProfile, import_any};
+use windowcraft_config::{Catalog, PresetName, ResolvedProfile, import_file};
 use windowcraft_engine::jobs::CancelToken;
 use windowcraft_engine::packages::{self, PackageManager};
 use windowcraft_engine::{Engine, purge, report};
@@ -99,8 +99,7 @@ pub fn load_selection(cli: &Cli, catalog: &Catalog) -> Result<Option<ResolvedPro
 
 fn load_profile(cli: &Cli, catalog: &Catalog) -> Result<ResolvedProfile, String> {
     if let Some(path) = &cli.config {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        return import_any(&text, catalog).map_err(|e| e.to_string());
+        return import_file(path, catalog);
     }
     if let Some(preset) = cli.preset {
         return preset_profile(catalog, preset.0).resolve(catalog).map_err(|e| e.to_string());
@@ -162,7 +161,16 @@ fn run(cli: &Cli) -> Result<(), String> {
     let catalog = Arc::new(Catalog::load()?);
     let selection = cli.run.then(|| load_profile(cli, &catalog)).transpose()?;
     for id in selection.iter().flat_map(|resolved| &resolved.skipped) {
-        eprintln!("Skipped unknown setting: {id}");
+        eprintln!("Skipped unsupported setting: {id}");
+    }
+    if let Some(resolved) = &selection {
+        let unavailable = resolved.profile.unavailable_from_winget(&catalog);
+        if !unavailable.is_empty() {
+            return Err(format!(
+                "WinGet cannot install {}. Remove these apps from the profile before running it.",
+                unavailable.join(", ")
+            ));
+        }
     }
     // The ISO first-logon bundle only installs apps. It needs no history database or purge.
     if let Some(resolved) = &selection
@@ -385,6 +393,20 @@ mod tests {
         assert!(parse(&["--scheduled-check"]).unwrap().is_headless());
         assert!(parse(&["--scheduled-check", "--purge-data"]).is_err());
         assert!(parse(&["--scheduled-check", "--check-drift"]).is_err());
+    }
+
+    #[test]
+    fn powershell_exports_load_with_a_utf16_bom_and_reject_truncated_units() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("one app [1].json");
+        let cli = parse(&["--config", path.to_str().unwrap()]).unwrap();
+        let catalog = Catalog::load().unwrap();
+        let mut bytes: Vec<_> = "\u{feff}\"WPFInstall7zip\"\r\n".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(load_profile(&cli, &catalog).unwrap().profile.apps, ["7zip"]);
+        bytes.pop();
+        std::fs::write(&path, bytes).unwrap();
+        assert!(load_profile(&cli, &catalog).is_err());
     }
 
     #[test]

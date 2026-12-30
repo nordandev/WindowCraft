@@ -4,14 +4,14 @@
 use super::*;
 use iced::widget::{column, row};
 
-pub(super) fn interval_label(lang: Language, interval: CheckInterval) -> String {
+pub(super) fn interval_label(lang: Language, interval: CheckInterval) -> &'static str {
     let msg = match interval {
         CheckInterval::Off => Msg::IntervalOff,
         CheckInterval::Daily => Msg::IntervalDaily,
         CheckInterval::Weekly => Msg::IntervalWeekly,
         CheckInterval::Monthly => Msg::IntervalMonthly,
     };
-    t(lang, msg).to_owned()
+    t(lang, msg)
 }
 
 pub(super) fn settings_page(app: &App, p: Palette) -> El<'_> {
@@ -20,7 +20,7 @@ pub(super) fn settings_page(app: &App, p: Palette) -> El<'_> {
     for (appearance, msg) in
         [(Appearance::System, Msg::ThemeSystem), (Appearance::Dark, Msg::ThemeDark), (Appearance::Light, Msg::ThemeLight)]
     {
-        themes = themes.push(chip(p, t(lang, msg).to_owned(), app.appearance == appearance, Message::Settings(SettingsMessage::Appearance(appearance))));
+        themes = themes.push(option_button(p, t(lang, msg), app.appearance == appearance, Message::Settings(SettingsMessage::Appearance(appearance))));
     }
     let general = vec![
         setting_row(
@@ -34,7 +34,7 @@ pub(super) fn settings_page(app: &App, p: Palette) -> El<'_> {
 
     let mut intervals = Row::new().spacing(6);
     for interval in CheckInterval::ALL {
-        intervals = intervals.push(chip(
+        intervals = intervals.push(option_button(
             p,
             interval_label(lang, interval),
             app.settings.interval == interval,
@@ -69,20 +69,12 @@ pub(super) fn settings_page(app: &App, p: Palette) -> El<'_> {
     if let Some(error) = &app.schedule_error {
         checks.push(container(caption(error.as_str(), p.red)).padding([10.0, ROW_INSET]).into());
     }
-    let guide = vec![
-        setting_row(
-            p,
-            t(lang, Msg::SettingsOnboardingAgain),
-            t(lang, Msg::SettingsOnboardingAgainDetail),
-            button(p, t(lang, Msg::SettingsOnboardingAgainButton), None, Tone::Secondary, Some(Message::Settings(SettingsMessage::ShowOnboardingAgain))),
-        ),
-        setting_row(
-            p,
-            t(lang, Msg::SettingsTipsAgain),
-            t(lang, Msg::SettingsTipsAgainDetail),
-            button(p, t(lang, Msg::SettingsTipsAgainButton), None, Tone::Secondary, Some(Message::Settings(SettingsMessage::ShowTipsAgain))),
-        ),
-    ];
+    let tips = vec![setting_row(
+        p,
+        t(lang, Msg::SettingsTipsAgain),
+        t(lang, Msg::SettingsTipsAgainDetail),
+        button(p, t(lang, Msg::SettingsTipsAgainButton), None, Tone::Secondary, Some(Message::Settings(SettingsMessage::ShowTipsAgain))),
+    )];
 
     let update_status = match &app.app_update {
         AppUpdate::NotChecked => t(lang, Msg::AppUpdateNotChecked).to_owned(),
@@ -109,7 +101,7 @@ pub(super) fn settings_page(app: &App, p: Palette) -> El<'_> {
     for (mode, msg) in
         [(UpdateMode::Off, Msg::UpdateModeOff), (UpdateMode::Notify, Msg::UpdateModeNotify), (UpdateMode::Install, Msg::UpdateModeInstall)]
     {
-        modes = modes.push(chip(p, t(lang, msg).to_owned(), app.settings.update_mode == mode, Message::Settings(SettingsMessage::UpdateMode(mode))));
+        modes = modes.push(option_button(p, t(lang, msg), app.settings.update_mode == mode, Message::Settings(SettingsMessage::UpdateMode(mode))));
     }
 
     // The addresses are not translated, so the buttons show them as they are.
@@ -136,7 +128,7 @@ pub(super) fn settings_page(app: &App, p: Palette) -> El<'_> {
         column![
             group_titled(p, t(lang, Msg::SettingsGeneral), general),
             group_titled(p, t(lang, Msg::SettingsDriftGroup), checks),
-            group_titled(p, t(lang, Msg::SettingsGuideGroup), guide),
+            group_titled(p, t(lang, Msg::SettingsTipsGroup), tips),
             group_titled(p, t(lang, Msg::SettingsAboutGroup), about),
         ]
         .spacing(16),

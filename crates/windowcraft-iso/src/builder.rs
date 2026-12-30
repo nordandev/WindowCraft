@@ -148,7 +148,8 @@ pub fn legacy_setup_cmd() -> &'static str {
 /// Builds a read-only English plan of every removal group selected by `recipe` for `image`.
 pub fn plan(recipe: &Recipe, image: &ImageInfo) -> Vec<PlannedAction> {
     let selected_ids = recipe::selected_groups(recipe);
-    let mut actions = Vec::with_capacity(selected_ids.len());
+    let reset_base = offline::should_reset_base(recipe, &selected_ids);
+    let mut actions = Vec::with_capacity(selected_ids.len() + usize::from(!reset_base));
 
     for id in selected_ids {
         let Some(group) = groups::group(id) else { continue };
@@ -182,12 +183,8 @@ pub fn plan(recipe: &Recipe, image: &ImageInfo) -> Vec<PlannedAction> {
             if group.id == "winsxs-trim" {
                 items.push(format!("Trim Windows\\WinSxS keeping {} whitelist entries", group.winsxs_keep.len()));
             }
-            if group.id == "component-reset" {
-                if recipe.mode == Mode::Lite {
-                    items.push("Run StartComponentCleanup without /ResetBase (Lite mode)".to_owned());
-                } else {
-                    items.push("Run StartComponentCleanup with /ResetBase".to_owned());
-                }
+            if group.id == "component-reset" && reset_base {
+                items.push("Run StartComponentCleanup with /ResetBase".to_owned());
             }
         }
         for feature in &group.features {
@@ -200,8 +197,9 @@ pub fn plan(recipe: &Recipe, image: &ImageInfo) -> Vec<PlannedAction> {
         for service in &group.services {
             items.push(format!("Disable service {service} (Start=4)"));
         }
-        if !group.registry.is_empty() {
-            items.push(format!("Apply {} offline registry operations", group.registry.len()));
+        let registry_count = group.registry_for_build(&image.build).count();
+        if registry_count > 0 {
+            items.push(format!("Apply {registry_count} offline registry operations"));
         }
 
         let summary = if disable_only {
@@ -234,6 +232,19 @@ pub fn plan(recipe: &Recipe, image: &ImageInfo) -> Vec<PlannedAction> {
         });
     }
 
+    // This stage also runs with an empty Custom selection.
+    if !reset_base {
+        actions.push(PlannedAction {
+            group_id: "component-cleanup".to_owned(),
+            title: "Component cleanup".to_owned(),
+            category: groups::Category::Servicing,
+            disable_only: false,
+            breaks_servicing: false,
+            needs_legacy_setup: false,
+            summary: "Clean up superseded Windows components without resetting the component base.".to_owned(),
+            items: vec!["Run StartComponentCleanup without /ResetBase".to_owned()],
+        });
+    }
     actions
 }
 
@@ -520,6 +531,7 @@ fn copy_then_publish(src: &Path, dst: &Path, cancel: &CancelToken) -> Result<()>
     let source_error = |e| IsoError::io(src.display().to_string(), e);
     let mut source = fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ.0).open(src).map_err(source_error)?;
     let expected = source.metadata().map_err(source_error)?.len();
+    preflight::paths::check_output_space(dst, expected).map_err(|issue| IsoError::Preflight(vec![issue]))?;
     crate::isowrite::publish_file(dst, cancel, |output, partial| {
         let mut copied = 0;
         let mut buffer = vec![0; 4 * 1024 * 1024];
@@ -705,6 +717,28 @@ fn cleanup_work_files(work: &Path, source_iso: &Path, output: &Path) {
     }
 }
 
+fn temporary_update_pause(recipe: &Recipe) -> bool {
+    // The Windows Update group already sets NoAutoUpdate in the offline hive.
+    recipe.options.pause_updates_during_oobe && !recipe::selected_groups(recipe).contains(&"windows-update")
+}
+
+/// Keep the original error code and include the versions involved in a failed mount.
+fn mount_image(path: &Path, index: u32, directory: &Path, edition: &EditionSummary) -> Result<MountedImage> {
+    MountedImage::mount(path, index, directory).map_err(|mut error| {
+        if let EngineError::Win32 { message, .. } = &mut error {
+            let host = windowcraft_engine::sysinfo::query().map_or("?", |info| info.architecture);
+            let exe = dism_exe().and_then(|path| dism_exe::dism_version(&path))
+                .map_or_else(|_| "?".to_owned(), |(_, _, build, _)| build.to_string());
+            let api = preflight::dism_api_build().map_or_else(|_| "?".to_owned(), |build| build.to_string());
+            *message = format!(
+                "{} [Windows {host}, WindowCraft {}, ISO {} {}, dismapi.dll {api}, dism.exe {exe}]",
+                message.trim_end(), preflight::APP_ARCH, edition.architecture, edition.build
+            );
+        }
+        IsoError::Engine(error)
+    })
+}
+
 /// Runs the offline build pipeline from `start_stage` through `BuildStage::Report`.
 fn run_from(
     state: &mut BuildState,
@@ -718,6 +752,22 @@ fn run_from(
     let mount_dir = work.join("mount");
     let boot_mount_dir = work.join("boot_mount");
     let scratch_dir = work.join("scratch");
+    if start_stage <= BuildStage::BootImage
+        && state.edition.build.parse::<u32>().is_ok_and(|build| build >= u32::from(preflight::MIN_DISM_BUILD_FOR_26100))
+    {
+        let warning = match preflight::dism_api_build() {
+            Ok(build) if build < preflight::MIN_DISM_BUILD_FOR_26100 => Some(format!(
+                "Mounting image {} uses System32\\dismapi.dll build {build}. A newer ADK dism.exe does not update this library.",
+                state.edition.build
+            )),
+            Err(error) => Some(format!("Could not read the System32\\dismapi.dll version. {error}")),
+            _ => None,
+        };
+        if let Some(warning) = warning {
+            context.log(&warning);
+            state.push_warning(warning);
+        }
+    }
     fs::create_dir_all(&scratch_dir).map_err(|e| IsoError::io(scratch_dir.display().to_string(), e))?;
 
     // Stage 2: Extract ISO into work/media.
@@ -769,7 +819,7 @@ fn run_from(
         let install_drivers = if state.recipe.options.inject_drivers {
             context.cancel.check().map_err(IsoError::Engine)?;
             pipeline::report_step(context, 0.24, IsoStep::ExportingDrivers);
-            drivers::stage(state, &work.join("drivers"))?
+            drivers::stage(state, &work.join("drivers"), context)?
         } else {
             Vec::new()
         };
@@ -789,7 +839,7 @@ fn run_from(
         state.removed_logical_bytes = 0;
         state.mounted_image = Some(mount_dir.clone());
         state.save(work)?;
-        let mounted = MountedImage::mount(&stage_wim, 1, &mount_dir)?;
+        let mounted = mount_image(&stage_wim, 1, &mount_dir, &state.edition)?;
         state.record_timing(BuildStage::Mount, mount_started.elapsed().as_secs_f64());
         state.stage_reached = BuildStage::Mount;
         state.save(work)?;
@@ -823,6 +873,7 @@ fn run_from(
             &media,
             &scratch_dir,
             &state.recipe,
+            &state.edition.build,
             &state.language,
             &install_drivers,
             &state.deferred_items,
@@ -889,7 +940,7 @@ fn run_from(
             fs::create_dir_all(&boot_mount_dir).map_err(|e| IsoError::io(boot_mount_dir.display().to_string(), e))?;
             state.mounted_image = Some(boot_mount_dir.clone());
             state.save(work)?;
-            let mounted_boot = MountedImage::mount(&boot_wim, BOOT_IMAGE_INDEX, &boot_mount_dir)?;
+            let mounted_boot = mount_image(&boot_wim, BOOT_IMAGE_INDEX, &boot_mount_dir, &state.edition)?;
 
             if !boot_ops.is_empty() {
                 let hive_file = boot_mount_dir.join(r"Windows\System32\config\SYSTEM");
@@ -967,7 +1018,7 @@ fn run_from(
             architecture: state.edition.unattend_arch().to_owned(),
             local_account: state.recipe.options.prefer_local_account,
             dark_mode: state.recipe.options.dark_mode,
-            pause_updates_during_oobe: state.recipe.options.pause_updates_during_oobe,
+            pause_updates_during_oobe: temporary_update_pause(&state.recipe),
             compact_installation: state.recipe.options.compact_installation,
             run_profile_at_logon: state.profile.is_some(),
         };
@@ -987,8 +1038,7 @@ fn run_from(
         let scripts = media.join(r"sources\$OEM$\$$\Setup\Scripts");
         fs::create_dir_all(&scripts).map_err(|e| IsoError::io(scripts.display().to_string(), e))?;
         let deferred_fragment = answer::deferred_removal_fragment(&state.deferred_items);
-        let updates_stay_off = recipe::selected_groups(&state.recipe).contains(&"windows-update");
-        let setup_cmd = answer::setup_complete_for_build(&answer_opts, &deferred_fragment, updates_stay_off);
+        let setup_cmd = answer::setup_complete_for_build(&answer_opts, &deferred_fragment);
         fs::write(scripts.join("SetupComplete.cmd"), setup_cmd)
             .map_err(|e| IsoError::io("SetupComplete.cmd", e))?;
 
@@ -1108,17 +1158,30 @@ pub fn build(request: &BuildRequest, work: &Path, catalog: &Catalog, context: &J
     build_checked(request, work, catalog, context, None, updates)
 }
 
+fn check_bundle(profile: Option<&Profile>, catalog: &Catalog) -> Result<()> {
+    if let Some(profile) = profile {
+        let unavailable = profile.unavailable_from_winget(catalog);
+        if !unavailable.is_empty() {
+            return Err(IsoError::Preflight(vec![preflight::PreflightIssue::MissingWingetApps {
+                names: unavailable.join(", "),
+            }]));
+        }
+    }
+    Ok(())
+}
+
 /// Compares the selected edition and update files with the current source before touching the work tree.
 pub fn build_checked(
     request: &BuildRequest,
     work: &Path,
-    _catalog: &Catalog,
+    catalog: &Catalog,
     context: &JobContext,
     selected: Option<&ImageInfo>,
     updates: Vec<UpdateDigest>,
 ) -> Result<BuildReport> {
     let preflight_started = Instant::now();
     pipeline::report_step(context, 0.01, IsoStep::Preflight);
+    check_bundle(request.profile.as_ref(), catalog)?;
 
     let chosen = preflight::run_stage_preflight(request, work).map_err(IsoError::Preflight)?;
     let chosen = chosen.ok_or_else(|| IsoError::Invalid("Could not read the selected edition".into()))?;
@@ -1160,10 +1223,18 @@ pub fn build_checked(
 }
 
 /// Resumes a previously interrupted or size-limited build from its last checkpoint.
-pub fn resume(work: &Path, changes: ResumeChanges, _catalog: &Catalog, context: &JobContext) -> Result<BuildReport> {
+pub fn resume(work: &Path, changes: ResumeChanges, catalog: &Catalog, context: &JobContext) -> Result<BuildReport> {
     let mut state = BuildState::load(work)
         .ok_or_else(|| IsoError::Invalid(format!("no valid build.json found in {}", work.display())))?;
     let next_stage = apply_resume_changes(&mut state, &changes)?;
+    if next_stage <= BuildStage::Media {
+        check_bundle(state.profile.as_ref(), catalog)?;
+        if state.profile.is_some()
+            && let Some(issue) = preflight::profile_architecture(preflight::APP_ARCH, &state.edition.architecture)
+        {
+            return Err(IsoError::Preflight(vec![issue]));
+        }
+    }
     if let Some(path) = &state.oversized_iso
         && path != &work.join("oversized.iso")
     {
@@ -1172,9 +1243,12 @@ pub fn resume(work: &Path, changes: ResumeChanges, _catalog: &Catalog, context: 
     if next_stage <= BuildStage::Commit {
         check_update_sources(&state.recipe.updates, &state.update_digests)?;
     }
-    let bytes = state.oversized_bytes.unwrap_or_else(|| {
-        fs::metadata(&state.source_iso).map_or(0, |info| info.len())
-    });
+    // Publishing a staged ISO on the same volume only renames it.
+    let bytes = if state.oversized_iso.is_some() && preflight::same_volume(work, &state.output) {
+        0
+    } else {
+        state.oversized_bytes.unwrap_or_else(|| fs::metadata(&state.source_iso).map_or(0, |info| info.len()))
+    };
     preflight::paths::check(work, &state.source_iso, &state.recipe.updates, &state.output, bytes)
         .map_err(|issue| IsoError::Preflight(vec![issue]))?;
     state.save(work)?;
@@ -1185,6 +1259,37 @@ pub fn resume(work: &Path, changes: ResumeChanges, _catalog: &Catalog, context: 
 mod tests {
     use super::*;
     use crate::recipe::BuildOptions;
+
+    #[test]
+    fn bundled_apps_need_a_winget_source_before_servicing_starts() {
+        let catalog = Catalog::load().unwrap();
+        let mut profile = Profile::new();
+        profile.apps.push("7zip".to_owned());
+        assert!(check_bundle(None, &catalog).is_ok());
+        assert!(check_bundle(Some(&profile), &catalog).is_ok());
+        profile.apps.push("internetdownloadmanager".to_owned());
+        let Err(IsoError::Preflight(issues)) = check_bundle(Some(&profile), &catalog) else {
+            panic!("expected rejection")
+        };
+        assert_eq!(
+            issues[0].english(),
+            "WinGet cannot install Internet Download Manager at first logon."
+        );
+    }
+
+    #[test]
+    fn setup_does_not_undo_the_windows_update_group() {
+        let mut recipe = Recipe::default();
+        assert!(temporary_update_pause(&recipe));
+        recipe.mode = Mode::Core;
+        assert!(!temporary_update_pause(&recipe));
+        recipe.mode = Mode::Custom;
+        recipe.groups.push("windows-update".to_owned());
+        assert!(!temporary_update_pause(&recipe));
+        recipe.groups.clear();
+        recipe.options.pause_updates_during_oobe = false;
+        assert!(!temporary_update_pause(&recipe));
+    }
 
     #[test]
     fn publishing_a_copy_preserves_an_existing_image_and_foreign_partial() {
@@ -1283,15 +1388,18 @@ mod tests {
     fn plan_covers_lite_core_and_custom_presets() {
         let image = sample_image();
 
-        let lite_recipe = Recipe { mode: Mode::Lite, ..Recipe::default() };
+        let lite_recipe = Recipe::new(Mode::Lite);
         let lite_plan = plan(&lite_recipe, &image);
-        assert_eq!(lite_plan.len(), groups::preset(Mode::Lite).len());
+        assert_eq!(lite_plan.len(), groups::preset(Mode::Lite).len() + 1);
+        assert!(lite_plan.iter().any(|action| action.group_id == "component-cleanup"));
+        assert!(lite_plan.iter().any(|action| action.group_id == "recall" && action.disable_only));
         assert!(lite_plan.iter().all(|action| !action.breaks_servicing));
         assert!(lite_plan.iter().all(|action| !action.summary.is_empty()));
 
-        let core_recipe = Recipe { mode: Mode::Core, ..Recipe::default() };
+        let core_recipe = Recipe::new(Mode::Core);
         let core_plan = plan(&core_recipe, &image);
         assert_eq!(core_plan.len(), groups::preset(Mode::Core).len());
+        assert!(core_plan.iter().any(|action| action.group_id == "recall" && !action.disable_only));
         assert!(core_plan.len() > lite_plan.len());
         assert!(core_plan.iter().any(|action| action.group_id == "winsxs-trim" && action.needs_legacy_setup));
 
@@ -1303,7 +1411,8 @@ mod tests {
             ..Recipe::default()
         };
         let custom_plan = plan(&custom_recipe, &image);
-        assert_eq!(custom_plan.len(), 2);
+        assert_eq!(custom_plan.len(), 3);
+        assert!(custom_plan.iter().any(|action| action.group_id == "component-cleanup"));
         let defender = custom_plan.iter().find(|a| a.group_id == "defender").unwrap();
         assert!(defender.disable_only);
         assert!(defender.items.iter().all(|line| !line.starts_with("Remove package")));

@@ -4,6 +4,42 @@
 use super::*;
 use iced::widget::{column, row};
 
+fn mode_choice<'a>(p: Palette, number: usize, title: &'a str, detail: String, selected: bool, on_press: Message) -> El<'a> {
+    const KEY_SIZE: f32 = 26.0;
+    let (fill, edge, width) = if selected { (p.selected, p.accent, 2.0) } else { (p.surface, p.border, 1.0) };
+    // A square key with the digit centered both ways.
+    let key = container(
+        iced::widget::text(number.to_string()).size(12).font(MONO).color(if selected { p.on_accent } else { p.ink_secondary }),
+    )
+    .width(KEY_SIZE)
+    .height(KEY_SIZE)
+    .center_x(KEY_SIZE)
+    .center_y(KEY_SIZE)
+    .style(move |_| container::Style {
+        background: Some(if selected { p.accent_fill } else { p.elevated }.into()),
+        border: Border { color: if selected { p.accent_fill } else { p.border }, width: 1.0, radius: CONTROL_RADIUS.into() },
+        ..container::Style::default()
+    });
+    press(
+        container(
+            row![key, column![strong(title, p.ink), caption(detail, p.ink_secondary)].spacing(3).width(Length::Fill)]
+                .spacing(14)
+                .align_y(Alignment::Center),
+        )
+            .width(Length::Fill)
+            .padding([14.0, 16.0])
+            .style(move |_| container::Style {
+                background: Some(fill.into()),
+                border: Border { color: edge, width, radius: GROUP_RADIUS.into() },
+                ..container::Style::default()
+            }),
+    )
+    .colors(Color { a: 0.05, ..p.ink }, p.selected)
+    .radius(GROUP_RADIUS)
+    .on_press(on_press)
+    .into()
+}
+
 pub(super) fn iso_option<'a>(p: Palette, title: &'a str, detail: &'a str, flag: IsoFlag, value: bool) -> El<'a> {
     setting_row(p, title, detail, switch(p, value, move |on| Message::Iso(IsoMessage::Flag(flag, on))))
 }
@@ -36,7 +72,7 @@ pub(super) fn iso_group_row<'a>(app: &'a App, p: Palette, group: &'static groups
     let mut trailing = row![].spacing(8).align_y(Alignment::Center);
     if group.disable_only && on {
         let soft = app.iso.recipe.disable_only.contains(&group.id);
-        trailing = trailing.push(chip(p, t(lang, Msg::IsoDisableOnly).to_owned(), soft, Message::Iso(IsoMessage::DisableOnly(group.id.clone(), !soft))));
+        trailing = trailing.push(option_button(p, t(lang, Msg::IsoDisableOnly), soft, Message::Iso(IsoMessage::DisableOnly(group.id.clone(), !soft))));
     }
     let toggle = Message::Iso(IsoMessage::Group(group.id.clone(), !on));
     press(
@@ -63,7 +99,7 @@ pub(super) fn iso_source(app: &App, p: Palette) -> El<'_> {
     let lang = app.language;
     let ready = app.job.is_none();
 
-    let arch = |value: msdownload::Arch, label: &str| chip(p, label.to_owned(), iso.ms_arch == value, Message::Iso(IsoMessage::MsArch(value)));
+    let arch = |value: msdownload::Arch, label: &'static str| option_button(p, label, iso.ms_arch == value, Message::Iso(IsoMessage::MsArch(value)));
     let mut microsoft = row![
         arch(msdownload::Arch::X64, "x64"),
         arch(msdownload::Arch::Arm64, "ARM64"),
@@ -114,9 +150,9 @@ pub(super) fn iso_mode(app: &App, p: Palette) -> El<'_> {
     let lang = app.language;
     let mode = app.iso.recipe.mode;
     let mut cards = column![
-        choice(p, 1, t(lang, Msg::IsoModeLite), t(lang, Msg::IsoModeLiteDetail).to_owned(), mode == Mode::Lite, Message::Iso(IsoMessage::Mode(Mode::Lite))),
-        choice(p, 2, t(lang, Msg::IsoModeCore), t(lang, Msg::IsoModeCoreDetail).to_owned(), mode == Mode::Core, Message::Iso(IsoMessage::Mode(Mode::Core))),
-        choice(p, 3, t(lang, Msg::IsoModeCustom), t(lang, Msg::IsoModeCustomDetail).to_owned(), mode == Mode::Custom, Message::Iso(IsoMessage::Mode(Mode::Custom))),
+        mode_choice(p, 1, t(lang, Msg::IsoModeLite), t(lang, Msg::IsoModeLiteDetail).to_owned(), mode == Mode::Lite, Message::Iso(IsoMessage::Mode(Mode::Lite))),
+        mode_choice(p, 2, t(lang, Msg::IsoModeCore), t(lang, Msg::IsoModeCoreDetail).to_owned(), mode == Mode::Core, Message::Iso(IsoMessage::Mode(Mode::Core))),
+        mode_choice(p, 3, t(lang, Msg::IsoModeCustom), t(lang, Msg::IsoModeCustomDetail).to_owned(), mode == Mode::Custom, Message::Iso(IsoMessage::Mode(Mode::Custom))),
     ]
     .spacing(10);
     if mode == Mode::Core {
@@ -139,9 +175,9 @@ pub(super) fn iso_groups(app: &App, p: Palette) -> El<'_> {
     if app.iso.recipe.mode == Mode::Custom {
         header = header
             .push(caption(t(lang, Msg::IsoStartFrom), p.ink_tertiary))
-            .push(chip(p, t(lang, Msg::IsoStartNothing).to_owned(), false, Message::Iso(IsoMessage::StartFrom(IsoStart::Nothing))))
-            .push(chip(p, t(lang, Msg::IsoModeLite).to_owned(), false, Message::Iso(IsoMessage::StartFrom(IsoStart::Lite))))
-            .push(chip(p, t(lang, Msg::IsoModeCore).to_owned(), false, Message::Iso(IsoMessage::StartFrom(IsoStart::Core))));
+            .push(option_button(p, t(lang, Msg::IsoStartNothing), false, Message::Iso(IsoMessage::StartFrom(IsoStart::Nothing))))
+            .push(option_button(p, t(lang, Msg::IsoModeLite), false, Message::Iso(IsoMessage::StartFrom(IsoStart::Lite))))
+            .push(option_button(p, t(lang, Msg::IsoModeCore), false, Message::Iso(IsoMessage::StartFrom(IsoStart::Core))));
     }
     let mut rows: Vec<El<'_>> = vec![container(header).padding([10.0, ROW_INSET]).into()];
     let mut category = None;
@@ -149,6 +185,9 @@ pub(super) fn iso_groups(app: &App, p: Palette) -> El<'_> {
         if category != Some(group.category) {
             category = Some(group.category);
             rows.push(note_row(iso_category(lang, group.category), p.ink_secondary));
+            if group.category == groups::Category::Servicing && !windowcraft_iso::offline::should_reset_base(&recipe, &selected) {
+                rows.push(note_row(t(lang, Msg::IsoComponentCleanup), p.ink_tertiary));
+            }
         }
         rows.push(iso_group_row(app, p, group, &selected));
     }

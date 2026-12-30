@@ -1,18 +1,13 @@
 // Made by Nordan
-//! `dism.exe` wrappers for image servicing steps missing from `dismapi.dll`.
+//! `dism.exe` wrappers for Windows and mounted image servicing.
 
 use crate::authenticode::{Trust, verify_file};
 use crate::error::{EngineError, Result};
 use crate::jobs::CancelToken;
 use crate::process;
-use crate::win::{pcwstr, system32, wide};
-use std::ffi::c_void;
+use crate::win::{VersionInfo, system32};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use windows::Win32::Foundation::GetLastError;
-use windows::Win32::Storage::FileSystem::{
-    GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
-};
 
 const EXIT_OK: i32 = 0;
 const EXIT_REBOOT_REQUIRED: i32 = 3010;
@@ -43,32 +38,9 @@ impl Compression {
 
 /// Reads the four-part file version from a PE binary's version resource.
 pub fn dism_version(path: &Path) -> Result<(u16, u16, u16, u16)> {
-    let wide_path = wide(path);
-    let mut handle = 0u32;
-    // SAFETY: `wide_path` is null-terminated and `handle` is a valid out pointer.
-    let size = unsafe { GetFileVersionInfoSizeW(pcwstr(&wide_path), Some(&mut handle)) };
-    if size == 0 {
-        // SAFETY: Reads the thread's last Win32 error set by the failed call above.
-        let code = unsafe { GetLastError() }.0;
-        return Err(EngineError::win32("GetFileVersionInfoSizeW", path.display().to_string(), code));
-    }
-
-    let mut buffer = vec![0u8; size as usize];
-    // SAFETY: `buffer` has `size` writable bytes and `wide_path` outlives the call.
-    unsafe { GetFileVersionInfoW(pcwstr(&wide_path), Some(0), size, buffer.as_mut_ptr().cast()) }
-        .map_err(|error| EngineError::windows("GetFileVersionInfoW", path.display().to_string(), &error))?;
-
-    let root = wide("\\");
-    let mut value_ptr: *mut c_void = core::ptr::null_mut();
-    let mut value_len = 0u32;
-    // SAFETY: `buffer` contains a valid version resource and out pointers are valid.
-    let ok = unsafe { VerQueryValueW(buffer.as_ptr().cast(), pcwstr(&root), &mut value_ptr, &mut value_len) };
-    if !ok.as_bool() || value_ptr.is_null() || (value_len as usize) < size_of::<VS_FIXEDFILEINFO>() {
-        return Err(EngineError::Invalid(format!("{} has no VS_FIXEDFILEINFO version block", path.display())));
-    }
-
-    // SAFETY: `value_ptr` points inside `buffer` to at least `size_of::<VS_FIXEDFILEINFO>()` bytes.
-    let info = unsafe { core::ptr::read_unaligned(value_ptr.cast::<VS_FIXEDFILEINFO>()) };
+    let info = VersionInfo::read(path)?.fixed().ok_or_else(|| {
+        EngineError::Invalid(format!("{} has no VS_FIXEDFILEINFO version block", path.display()))
+    })?;
     let file_ver = split_version(info.dwFileVersionMS, info.dwFileVersionLS);
     let prod_ver = split_version(info.dwProductVersionMS, info.dwProductVersionLS);
     // Unmanifested processes receive a 6.2 version-lie in dwFileVersion for inbox
@@ -193,7 +165,21 @@ fn last_non_empty_lines(text: &str, max_lines: usize) -> String {
 fn run_dism(args: &[String], cancel: &CancelToken, timeout: Duration) -> Result<()> {
     let exe = dism_exe()?;
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let output = process::run(&exe, &refs, cancel, timeout, |_| {})?;
+    run_at(&exe, &refs, cancel, timeout)
+}
+
+pub(crate) fn reset_component_base(cancel: &CancelToken) -> Result<()> {
+    // Use the system DISM for the running OS. Never prompt for a reboot in a background job.
+    let args = ["/Online", "/Cleanup-Image", "/StartComponentCleanup", "/ResetBase", "/NoRestart"];
+    run_at(&system32("Dism.exe"), &args, cancel, CLEANUP_TIMEOUT)
+}
+
+fn run_at(exe: &Path, args: &[&str], cancel: &CancelToken, timeout: Duration) -> Result<()> {
+    let output = process::run(exe, args, cancel, timeout, |_| {})?;
+    check_result(exe, output)
+}
+
+fn check_result(exe: &Path, output: process::Output) -> Result<()> {
     if matches!(output.code, EXIT_OK | EXIT_REBOOT_REQUIRED) {
         return Ok(());
     }
@@ -306,6 +292,20 @@ pub fn mui_languages(mount: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dism_accepts_pending_restart_and_keeps_errors_above_the_log_path() {
+        let check = |code| check_result(Path::new("Dism.exe"), process::Output {
+            code,
+            text: "Error 87\nInvalid argument\nSee dism.log\n".into(),
+        });
+        check(0).unwrap();
+        check(3010).unwrap();
+        let Err(EngineError::Process { code: 87, detail, .. }) = check(87) else {
+            panic!("expected DISM to report the original error code");
+        };
+        assert_eq!(detail, "Error 87\nInvalid argument\nSee dism.log");
+    }
 
     #[test]
     fn cleanup_arguments_include_reset_base_only_when_requested() {

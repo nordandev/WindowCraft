@@ -388,8 +388,8 @@ fn t08_iso_studio_build() {
 
     let mode = std::env::var("WINDOWCRAFT_LIVE_MODE").unwrap_or_else(|_| "lite".to_owned());
     let mut chosen = match mode.as_str() {
-        "lite" => Recipe { mode: Mode::Lite, ..Recipe::default() },
-        "core" => Recipe { mode: Mode::Core, ..Recipe::default() },
+        "lite" => Recipe::new(Mode::Lite),
+        "core" => Recipe::new(Mode::Core),
         path => recipe::load(&std::fs::read_to_string(path).expect("recipe file")).expect("valid recipe"),
     };
     chosen.compression = match std::env::var("WINDOWCRAFT_LIVE_COMPRESSION").as_deref() {
@@ -636,15 +636,25 @@ fn t12_standard_preset_applies_and_rolls_back() {
     ];
     let read = || watched.iter().map(|(path, name)| dword(path, name)).collect::<Vec<_>>();
     let before = read();
+    let restore_points = || {
+        ps(&format!(
+            "Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Where-Object Description -eq '{}' | ForEach-Object SequenceNumber",
+            windowcraft_engine::power::RESTORE_DESCRIPTION
+        ))
+        .lines()
+        .map(|line| line.trim().parse::<u32>().expect("restore point sequence number"))
+        .collect::<Vec<_>>()
+    };
+    let previous_points = restore_points();
     let session = run(&engine, "VM Standard preset", &items);
     let applied = read();
     println!("before {before:?} applied {applied:?}");
     let consumer = if items.iter().any(|(t, _)| t.id == "consumer-features") { Some(1) } else { before[2] };
     assert_eq!(applied, [Some(0), Some(0), consumer]);
     assert_eq!(dword(ALLOW_TELEMETRY.0, ALLOW_TELEMETRY.1), Some(0));
-    let restore_points = ps("@(Get-ComputerRestorePoint -ErrorAction SilentlyContinue).Count");
-    println!("restore points: {restore_points}");
-    assert_ne!(restore_points, "0", "the preset starts with a restore point");
+    let points = restore_points();
+    println!("WindowCraft restore points before {previous_points:?}, after {points:?}");
+    assert!(points.iter().any(|id| !previous_points.contains(id)), "the preset must create a new restore point");
 
     engine.rollback_session(session).unwrap();
     assert_eq!(read(), before);

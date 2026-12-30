@@ -111,9 +111,18 @@ impl Catalog {
         check_ids("appx", self.appx.iter().map(|package| package.id.as_str()), &mut problems);
         check_ids("dns", self.dns.iter().map(|provider| provider.id.as_str()), &mut problems);
 
+        let mut package_ids = HashSet::new();
         for app in &self.apps {
             if app.winget.is_none() && app.choco.is_none() {
                 problems.push(format!("application {}: no package source", app.id));
+            }
+            for (manager, id) in [("WinGet", &app.winget), ("Chocolatey", &app.choco)] {
+                let Some(package) = id else { continue };
+                if package.is_empty() || package.contains(';') || package.contains(char::is_whitespace) {
+                    problems.push(format!("application {}: expected a single package ID", app.id));
+                } else if !package_ids.insert((manager, package.to_ascii_lowercase())) {
+                    problems.push(format!("application {}: duplicate {manager} package ID '{package}'", app.id));
+                }
             }
             if !app.link.starts_with("http") {
                 problems.push(format!("application {}: bad link '{}'", app.id, app.link));
@@ -323,6 +332,23 @@ mod tests {
         catalog.apps[0].choco = None;
         let problems = catalog.validate();
         assert!(problems.iter().any(|p| p.contains("no package source")), "{problems:?}");
+    }
+
+    #[test]
+    fn package_ids_are_unique_within_each_manager() {
+        let mut catalog = Catalog::load().unwrap();
+        catalog.apps[0].choco = Some("Example.App".into());
+        catalog.apps[1].winget = Some("Example.App".into());
+        assert!(catalog.validate().is_empty());
+        catalog.apps[1].choco = Some("example.app".into());
+        assert!(catalog.validate().iter().any(|message| message.contains("duplicate Chocolatey package ID")));
+    }
+
+    #[test]
+    fn catalog_rejects_multiple_packages_in_one_id() {
+        let mut catalog = Catalog::load().unwrap();
+        catalog.apps[0].choco = Some("git;github-desktop".to_owned());
+        assert!(catalog.validate().iter().any(|message| message.contains("single package ID")));
     }
 
     #[test]

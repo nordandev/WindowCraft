@@ -6,11 +6,13 @@ Select checkboxes to queue changes, then choose Run Tweaks. A switch, drop-down 
 
 WindowCraft asks before you close the window with work still queued. The dialog counts tweaks, apps, AppX packages and optional features across all pages. Press Esc to return. Closing the window discards the remaining selections. Export a profile first if you want to keep them.
 
+If you enter a different administrator account at the Windows elevation prompt, changes to `HKCU` affect that administrator's profile. Use the account you intend to change.
+
 ## What the status means
 
 A check mark in the box means you selected the tweak. The status on the right shows what Windows reported at the last scan. For example, `Partial 4/14` means four of the fourteen checks for one tweak matched. Open the eye icon to inspect the individual values. Registry values can match even when a policy or an app ignores them.
 
-Detect Applied replaces the checkbox selection with fully applied tweaks. It also refreshes switches and choices. WindowCraft distinguishes a failed read from an unavailable setting. An unavailable setting stays out of the queue. Actions like deleting files have no lasting on or off state.
+Detect Applied replaces the checkbox selection with fully applied tweaks. It also refreshes switches and choices. WindowCraft distinguishes a failed read from an unavailable setting. An unavailable setting stays out of the queue. A green dot means applied, amber means partly applied, gray means unavailable and red means the read failed. Hover over the dot for details, including the number of matching settings. Actions like deleting files have no lasting on or off state.
 
 Clear drops all selected tweaks and imported switches and choices. The other queues stay as they are. Clear leaves Windows settings alone. Open [Time Machine](time-machine.md) to undo recorded changes.
 
@@ -30,9 +32,11 @@ When you ask for a restore point, WindowCraft creates it first. If that fails, i
 
 Import accepts a WindowCraft profile or a compatible WinUtil JSON file. It replaces the selections across pages. Importing DNS selects the provider. Choose the provider on this page to apply it or use the command line to run the profile. Windows Update modes and custom service rules stay in the export and run through the command line.
 
-When a WinUtil file contains unknown settings or apps, WindowCraft lists the skipped IDs and keeps the entries it recognizes. Both `WPFTweaksDisableLockscreen` and `WPFToggleDisableLockscreen` select Skip the lock screen. To review the selections first, open the file with Import. The CLI prints skipped IDs to standard error and runs the recognized entries with `--run`.
+WindowCraft reads WinUtil exports saved as a list of IDs, a single ID or an older file with grouped entries. It accepts UTF-8 and Windows PowerShell's UTF-16LE with a byte order mark. Each selection appears once. Both `WPFTweaksDisableLockscreen` and `WPFToggleDisableLockscreen` select Skip the lock screen.
 
-An unknown top-level field stops the import. WindowCraft also rejects unknown IDs in its own profiles.
+WindowCraft lists unknown or retired selections it skipped. If it skips every entry, your current selections stay in place. The CLI prints skipped IDs to standard error and runs the recognized entries with `--run`.
+
+An unknown top-level field or an unrecognized prefix in a list stops the import. WindowCraft also rejects unknown IDs in its own profiles.
 
 Export writes `%LocalAppData%\WindowCraft\profile.json` and copies a command to the clipboard. The file contains queued items, imported switches and choices still waiting to run, the selected DNS provider and any retained update or service rules. Copy it elsewhere before you export another profile. The command on the clipboard has no `--confirm-item` arguments. Add the confirmations you need before you run it.
 
@@ -46,7 +50,7 @@ Setup and MSI install `windowcraft-cli.exe`. Open PowerShell as administrator in
 The portable download has one executable. Run it from the download folder in an elevated PowerShell window. This example applies the Standard preset on x64. On ARM64, use the ARM64 filename.
 
 ```powershell
-Start-Process -FilePath .\WindowCraft-2.2.6-x64-portable.exe -ArgumentList '--preset standard --run --confirm-item delete-temp-files' -Wait
+Start-Process -FilePath .\WindowCraft-2.3.0-x64-portable.exe -ArgumentList '--preset standard --run --confirm-item delete-temp-files' -Wait
 ```
 
 ### Older profiles
@@ -103,7 +107,7 @@ This removes `Microsoft.WidgetsPlatformRuntime` and `MicrosoftWindows.Client.Web
 
 `location` · Checkbox
 
-Denies location access and disables the Geolocation Service. Windows may stop setting the time zone automatically.
+Denies location access and disables the Geolocation Service. Windows may stop setting the time zone automatically. [Find my device](https://support.microsoft.com/en-us/windows/find-and-lock-a-lost-windows-device-890bf25e-b8ba-d3fe-8253-e98a12f26316) also needs location access.
 
 | Registry value | Type | Requested change |
 | --- | --- | --- |
@@ -181,9 +185,9 @@ Sets Delivery Optimization to HTTP only. Downloads can still use a cache on your
 
 `disable-bit-locker` · Checkbox
 
-Starts decrypting the system drive in the background. The drive stays usable while it decrypts. Decryption runs in the background. Re-enable from Settings, Privacy & security, Device encryption.
+WindowCraft starts decrypting the system drive in the background. You can keep using the drive while Windows works. The recorded status distinguishes a request to decrypt from a drive that has finished decrypting.
 
-The recorded status distinguishes a request to decrypt from a drive that has finished decrypting. Time Machine cannot re-encrypt the drive.
+The drive loses BitLocker protection. Time Machine cannot re-encrypt it. To turn encryption back on, open Settings, Privacy & security, Device encryption or use Manage BitLocker.
 
 ### Create a restore point
 
@@ -235,7 +239,7 @@ Deletes files selected by Windows Disk Cleanup on the system drive. Deleted file
 
 `delete-temp-files` · Checkbox
 
-Removes unlocked files and folders from the user %TEMP% directory and %SystemRoot%\Temp.
+Removes unlocked files and folders from `%TEMP%` and `%SystemRoot%\Temp`. It keeps PowerShell compatibility modules in `remoteIpMoProxy_*` folders.
 
 The result lists skipped files and folders. Files that were deleted cannot be restored by Time Machine.
 
@@ -363,13 +367,15 @@ Tells Windows to read the hardware clock as UTC. Use this only when all installe
 
 `remove-one-drive` · Checkbox
 
-Runs the OneDrive uninstaller. Temporarily restricts deletion in the detected OneDrive folder. Finish syncing first. Reinstalling OneDrive may require signing in again.
+Download any files you need offline before removing OneDrive. Choose [Always keep on this device](https://support.microsoft.com/en-us/onedrive/what-do-the-onedrive-icons-mean) and wait for synchronization to finish. WindowCraft leaves files in place and does not download cloud-only files.
+
+WindowCraft temporarily restricts deletion in the detected OneDrive folder while the uninstaller runs. If Windows has no system copy of `OneDriveSetup.exe`, WindowCraft checks the newest version folder in the current user's OneDrive installation. It copies the installer to a protected folder and checks the Microsoft signature and the original filename in the file metadata before running it. After the uninstaller exits, WindowCraft checks the current user's installation and both Program Files locations. It reports any remaining executable. It removes the standard startup command only if the command has not changed and its executable is gone. Other accounts and the default profile keep their own settings. Reinstalling OneDrive may require signing in again.
 
 ### Hide Home and Gallery in File Explorer
 
 `remove-home-and-gallery` · Checkbox
 
-Unpins the Home and Gallery items from the File Explorer navigation pane and sets This PC as the starting view.
+Unpins the Home and Gallery items from the File Explorer navigation pane and sets This PC as the starting view. Restarts Windows Explorer.
 
 WindowCraft skips the Gallery value when the namespace is absent.
 
@@ -480,7 +486,7 @@ To restore the menu you had before the first change, open [Time Machine](time-ma
 
 `reset-component-base` · Checkbox
 
-DISM removes superseded component versions. You will no longer be able to uninstall updates already installed.
+DISM removes superseded component versions. You will no longer be able to uninstall updates already installed. Windows may need a restart to finish. WindowCraft leaves the restart to you.
 
 ### Reset saved folder views
 
@@ -510,7 +516,7 @@ Turns off the Teredo interface. Undo restores the previous mode and keeps other 
 
 `disable-bgapps` · Checkbox
 
-Changes this account's background app preference. Individual app permissions and desktop programs can still allow background work.
+Changes this account's background app preference. Windows may hide per-app choices. Individual app permissions and desktop programs can still allow background work.
 
 | Registry value | Type | Requested change |
 | --- | --- | --- |
@@ -520,7 +526,7 @@ Changes this account's background app preference. Individual app permissions and
 
 `disable-game-dvr` · Checkbox
 
-Turns off Game DVR and app capture for the current Windows user.
+Turns off Game DVR for the current user. Game Bar recording and screenshots may stop working.
 
 | Registry value | Type | Requested change |
 | --- | --- | --- |
@@ -898,7 +904,7 @@ Default Removals selects 13 of the 33 packages below. Untick anything you want t
 
 Remove asks for confirmation. WindowCraft tries to remove installed packages for all users and to remove provisioning for new accounts. It reports the two counts separately. Removing an app can delete its local data.
 
-Install uses WinGet with the Microsoft Store source. A package without a Store ID stays selected. The Store can also restrict an app by region, account or device. Reinstallation may require you to sign in again.
+Install uses WinGet with the Microsoft Store source. If an app has no Store ID or the Store rejects the installation, it stays selected and WindowCraft tries the next app. The job reports any failures. The Store can restrict an app by region, account or device. Reinstallation may require you to sign in again.
 
 | App | Package name | Store ID | Default removal |
 | --- | --- | --- | --- |
@@ -928,7 +934,7 @@ Install uses WinGet with the Microsoft Store source. A package without a Store I
 | News | `Microsoft.BingNews` | `9WZDNCRFHVFW` | Yes |
 | Weather | `Microsoft.BingWeather` | `9WZDNCRFJ3Q2` | Yes |
 | Xbox App | `Microsoft.GamingApp` | `9MV0B5HZVK9Z` |  |
-| Xbox Game Bar | `Microsoft.XboxGamingOverlay` | `9NZKPSTSNW4P` |  |
+| Xbox Game Bar | `Microsoft.XboxGamingOverlay` | `9NZKPSTSNW4P` | Removing Game Bar can cause Windows to ask for an app to open `ms-gamebar`. Turn off Game DVR first if you do not use recording. |
 | Xbox Identity Provider | `Microsoft.XboxIdentityProvider` | `9WZDNCRD1HKW` |  |
 | Xbox Speech To Text Overlay | `Microsoft.XboxSpeechToTextOverlay` | None |  |
 | Xbox TCUI | `Microsoft.Xbox.TCUI` | None |  |

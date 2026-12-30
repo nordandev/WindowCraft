@@ -120,7 +120,7 @@ pub struct ChoiceOption {
 pub struct Link {
     /// Shown in the empty field.
     pub placeholder: Texts,
-    /// Sites the extension accepts, such as `youtube.com`. A subdomain of
+    /// Sites the extension accepts, such as `example.org`. A subdomain of
     /// one counts too.
     pub hosts: Vec<String>,
 }
@@ -275,6 +275,9 @@ struct RawLink {
 struct RawChoices {
     label: Texts,
     options: Vec<RawChoiceOption>,
+    // Older clients ignore this field and keep the first 40 options.
+    #[serde(default)]
+    additional: Vec<RawChoiceOption>,
 }
 
 #[derive(Deserialize)]
@@ -450,11 +453,11 @@ fn valid_choice_value(value: &str) -> bool {
 }
 
 fn choices(raw: RawChoices) -> Option<Choices> {
-    if !(1..=MAX_CHOICES).contains(&raw.options.len()) {
+    if !(1..=MAX_CHOICES).contains(&raw.options.len()) || raw.additional.len() > MAX_CHOICES {
         return None;
     }
-    let mut options: Vec<ChoiceOption> = Vec::with_capacity(raw.options.len());
-    for option in raw.options {
+    let mut options: Vec<ChoiceOption> = Vec::with_capacity(raw.options.len() + raw.additional.len());
+    for option in raw.options.into_iter().chain(raw.additional) {
         let unique = !options.iter().any(|known| known.value == option.value);
         if !valid_choice_value(&option.value) || !unique || option.patterns.as_deref().is_some_and(|patterns| !valid_patterns(patterns)) {
             return None;
@@ -956,18 +959,6 @@ fn inputs(installed: &Installed, target: Target<'_>) -> Result<(Vec<String>, Opt
     }
 }
 
-/// WindowCraft 1.2 to 1.4 kept yt-dlp, ffmpeg and Deno for its built-in
-/// extensions in these folders. 1.5 has none of those extensions, so the
-/// folders are deleted. `remove_dir_all` does not follow links or junctions.
-/// It fails without elevation, because 1.4 locked the folder to
-/// Administrators; the next elevated start tries again.
-pub fn remove_legacy_tools() {
-    let base = crate::win::local_app_dir();
-    for name in ["tools", "youtube-staging"] {
-        let _ = std::fs::remove_dir_all(base.join(name));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1166,7 +1157,7 @@ mod tests {
     }
 
     fn with_link(link: serde_json::Value) -> serde_json::Value {
-        let mut listing = entry("youtube-downloader");
+        let mut listing = entry("page-export");
         let ui = listing["ui"].as_object_mut().unwrap();
         for key in ["dialog", "files", "patterns"] {
             ui.remove(key);
@@ -1175,24 +1166,24 @@ mod tests {
         ui.insert(
             "choices".to_owned(),
             serde_json::json!({ "label": { "en": "Save as" }, "options": [
-                { "value": "mp4", "label": { "en": "MP4 video" } },
-                { "value": "mp3", "label": { "en": "MP3 sound" } }
+                { "value": "html", "label": { "en": "HTML" } },
+                { "value": "txt", "label": { "en": "Text" } }
             ] }),
         );
         listing
     }
 
-    fn downloader() -> Listing {
-        let link = serde_json::json!({ "placeholder": { "en": "Paste a YouTube link", "pl": "Wklej link do YouTube" }, "hosts": ["youtu.be", "youtube.com"] });
+    fn page_export() -> Listing {
+        let link = serde_json::json!({ "placeholder": { "en": "Paste a page link", "pl": "Wklej link do strony" }, "hosts": ["example.net", "example.org"] });
         parse_index(&index(vec![with_link(link)])).unwrap().remove(0)
     }
 
     #[test]
     fn a_link_row_reads_its_hosts_and_has_no_file_picker() {
-        let ui = downloader().ui.unwrap();
+        let ui = page_export().ui.unwrap();
         let link = ui.link.as_ref().unwrap();
-        assert_eq!(localized(&link.placeholder, "pl"), "Wklej link do YouTube");
-        assert_eq!(link.hosts, ["youtu.be", "youtube.com"]);
+        assert_eq!(localized(&link.placeholder, "pl"), "Wklej link do strony");
+        assert_eq!(link.hosts, ["example.net", "example.org"]);
         assert!(ui.patterns.is_empty() && ui.dialog.is_empty() && ui.files.is_empty());
         assert!(hello().ui.unwrap().link.is_none());
     }
@@ -1202,17 +1193,17 @@ mod tests {
         let placeholder = serde_json::json!({ "en": "Paste a link" });
         for hosts in [
             serde_json::json!([]),
-            serde_json::json!(["YouTube.com"]),
+            serde_json::json!(["Example.org"]),
             serde_json::json!(["localhost"]),
-            serde_json::json!(["youtube.com/watch"]),
-            serde_json::json!([".youtube.com"]),
+            serde_json::json!(["example.org/page"]),
+            serde_json::json!([".example.org"]),
             serde_json::json!(["-a.com"]),
             serde_json::json!(["a.com", "b.com", "c.com", "d.com", "e.com", "f.com", "g.com", "h.com", "i.com"]),
         ] {
             let listing = with_link(serde_json::json!({ "placeholder": placeholder, "hosts": hosts }));
             assert!(parse_index(&index(vec![listing])).unwrap().is_empty(), "{hosts}");
         }
-        let mut no_placeholder = with_link(serde_json::json!({ "hosts": ["youtube.com"] }));
+        let mut no_placeholder = with_link(serde_json::json!({ "hosts": ["example.org"] }));
         assert!(parse_index(&index(vec![no_placeholder.clone()])).unwrap().is_empty());
         no_placeholder["ui"]["link"]["placeholder"] = placeholder;
         assert_eq!(parse_index(&index(vec![no_placeholder.clone()])).unwrap().len(), 1);
@@ -1222,7 +1213,7 @@ mod tests {
         both["ui"]["patterns"] = serde_json::json!("*.txt");
         assert!(parse_index(&index(vec![both])).unwrap().is_empty());
         let mut patterned = no_placeholder.clone();
-        patterned["ui"]["choices"]["options"][0]["patterns"] = serde_json::json!("*.mp4");
+        patterned["ui"]["choices"]["options"][0]["patterns"] = serde_json::json!("*.html");
         assert!(parse_index(&index(vec![patterned])).unwrap().is_empty());
         let mut half = entry("hello");
         half["ui"].as_object_mut().unwrap().remove("files");
@@ -1231,52 +1222,52 @@ mod tests {
 
     #[test]
     fn only_links_to_the_listed_hosts_are_accepted() {
-        let ui = downloader().ui.unwrap();
+        let ui = page_export().ui.unwrap();
         let link = ui.link.as_ref().unwrap();
         for good in [
-            "https://www.youtube.com/watch?v=jNQXAC9IVRw",
-            "https://youtu.be/jNQXAC9IVRw",
-            "http://m.youtube.com/watch?v=a",
-            "  https://music.youtube.com/watch?v=a  ",
-            "https://WWW.YOUTUBE.COM:443/shorts/a",
-            "https://youtube.com/?v=a",
+            "https://www.example.org/page?id=article",
+            "https://example.net/article",
+            "http://m.example.org/page?id=a",
+            "  https://news.example.org/page?id=a  ",
+            "https://WWW.EXAMPLE.ORG:443/pages/a",
+            "https://example.org/?v=a",
         ] {
             assert!(link.accepts(good), "{good}");
         }
         for bad in [
             "",
-            "youtube.com/watch?v=a",
-            "https://youtube.com",
-            "https://youtube.com/",
-            "https://notyoutube.com/watch?v=a",
-            "https://youtube.com.evil.example/watch?v=a",
-            "https://evil.example/youtube.com/watch",
-            "https://user@youtube.com/watch?v=a",
-            "https://.youtube.com/watch?v=a",
-            "https://youtu.be/a b",
+            "example.org/page?id=a",
+            "https://example.org",
+            "https://example.org/",
+            "https://notexample.org/page?id=a",
+            "https://example.org.evil.example/page?id=a",
+            "https://evil.example/example.org/page",
+            "https://user@example.org/page?id=a",
+            "https://.example.org/page?id=a",
+            "https://example.net/a b",
             "--exec calc",
             "file:///C:/Windows/win.ini",
-            "ftp://youtube.com/watch",
+            "ftp://example.org/page",
         ] {
             assert!(!link.accepts(bad), "{bad}");
         }
-        assert!(!link.accepts(&format!("https://youtu.be/{}", "a".repeat(MAX_LINK))));
+        assert!(!link.accepts(&format!("https://example.net/{}", "a".repeat(MAX_LINK))));
     }
 
     #[test]
     fn a_link_goes_after_the_folder_and_only_to_a_link_extension() {
-        let installed = Installed { listing: downloader(), exe: PathBuf::from("youtube-downloader.exe") };
-        let folder = Path::new(r"C:UsersaDownloads");
-        let (values, out) = inputs(&installed, Target::Link(" https://youtu.be/a ", folder)).unwrap();
-        assert_eq!((values, out.as_deref()), (vec!["https://youtu.be/a".to_owned()], Some(r"C:UsersaDownloads")));
+        let installed = Installed { listing: page_export(), exe: PathBuf::from("page-export.exe") };
+        let folder = Path::new(r"C:\Users\a\Downloads");
+        let (values, out) = inputs(&installed, Target::Link(" https://example.net/a ", folder)).unwrap();
+        assert_eq!((values, out.as_deref()), (vec!["https://example.net/a".to_owned()], folder.to_str()));
         assert_eq!(
-            leading_args(&installed, "pl", Some("mp3"), Some(r"C:UsersaDownloads")),
-            ["--json", "--lang", "pl", "--to", "mp3", "--out", r"C:UsersaDownloads", "--"]
+            leading_args(&installed, "pl", Some("txt"), folder.to_str()),
+            ["--json", "--lang", "pl", "--to", "txt", "--out", r"C:\Users\a\Downloads", "--"]
         );
         assert!(inputs(&installed, Target::Link("https://example.com/a", folder)).is_err());
-        assert!(inputs(&installed, Target::Files(&[PathBuf::from("a.mp4")])).is_err());
+        assert!(inputs(&installed, Target::Files(&[PathBuf::from("a.html")])).is_err());
         let plain = Installed { listing: hello(), exe: PathBuf::from("hello.exe") };
-        assert!(inputs(&plain, Target::Link("https://youtu.be/a", folder)).is_err());
+        assert!(inputs(&plain, Target::Link("https://example.net/a", folder)).is_err());
         assert_eq!(inputs(&plain, Target::Files(&[PathBuf::from("a.txt")])).unwrap(), (vec!["a.txt".to_owned()], None));
     }
 
@@ -1327,12 +1318,12 @@ mod tests {
         install_in(&root, &listing, &CancelToken::new(), |_, file| std::fs::write(file, b"old").map_err(io_error(file))).unwrap();
         let data = root.join("hello").join(DATA);
         std::fs::create_dir_all(data.join("tools")).unwrap();
-        std::fs::write(data.join("tools").join("yt-dlp.exe"), b"tool").unwrap();
+        std::fs::write(data.join("tools").join("helper.exe"), b"tool").unwrap();
         std::fs::write(root.join("hello").join("left.txt"), b"x").unwrap();
         let mut newer = hello();
         newer.version = "2.0.0".to_owned();
         install_in(&root, &newer, &CancelToken::new(), |_, file| std::fs::write(file, b"new").map_err(io_error(file))).unwrap();
-        assert_eq!(std::fs::read(data.join("tools").join("yt-dlp.exe")).unwrap(), b"tool");
+        assert_eq!(std::fs::read(data.join("tools").join("helper.exe")).unwrap(), b"tool");
         assert_eq!(std::fs::read(root.join("hello").join("hello.exe")).unwrap(), b"new");
         assert!(!root.join("hello").join("left.txt").exists());
         uninstall_in(&root, "hello").unwrap();

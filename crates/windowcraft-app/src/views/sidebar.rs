@@ -175,8 +175,8 @@ pub(super) fn sidebar(app: &App, p: Palette) -> El<'_> {
             row![
                 Icon::Search.view(16.0, p.ink_tertiary),
                 field,
-                container(text("Ctrl K").size(12).font(SANS).color(fade(p.ink_tertiary, label_alpha)).wrapping(Wrapping::None))
-                    .padding([1.0, 5.0])
+                container(text("Ctrl  K").size(12).font(SANS).color(fade(p.ink_tertiary, label_alpha)).wrapping(Wrapping::None))
+                    .padding([1.0, 6.0])
                     .style(move |_| container::Style {
                         border: Border { color: fade(p.border, label_alpha), width: 1.0, radius: 4.0.into() },
                         ..container::Style::default()
@@ -186,7 +186,7 @@ pub(super) fn sidebar(app: &App, p: Palette) -> El<'_> {
             .align_y(Alignment::Center),
         )
         .height(CONTROL_HEIGHT)
-        .padding(Padding { left: ICON_X - LIST_INSET - 1.0, right: 6.0, ..Padding::ZERO })
+        .padding(Padding { left: ICON_X - LIST_INSET - 1.0, right: 4.0, ..Padding::ZERO })
         .center_y(CONTROL_HEIGHT)
         .style(move |_| container::Style {
             background: Some(fade(p.elevated, label_alpha).into()),

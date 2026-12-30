@@ -50,7 +50,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo check --workspace --all-targets --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked --no-fail-fast
+      - run: cargo test --workspace --release --locked --no-fail-fast
         env:
           NORDAN_REQUIRE_WIM: '1'
       - name: Build and verify Windows packages
@@ -75,6 +75,15 @@ jobs:
         with:
           name: screenshots
           path: target/pages-preview/*.png
+          if-no-files-found: error
+      - if: inputs.app == 'WindowCraft'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: interface
+          path: |
+            target/screens/extensions/*.png
+            target/sidebar-preview/*.png
+            docs/screenshots/*.png
           if-no-files-found: error
 
   installers:

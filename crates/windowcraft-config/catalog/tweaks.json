@@ -601,7 +601,7 @@
         "op": "bitlocker_decrypt"
       }
     ],
-    "notice": "Decryption runs in the background. Re-enable from Settings, Privacy & security, Device encryption.",
+    "notice": "The drive loses BitLocker protection. Time Machine cannot re-encrypt it.",
     "irreversible": true
   },
   {
@@ -638,12 +638,12 @@
         "id": "Microsoft.OneDrive"
       }
     ],
-    "notice": "Finish syncing first. Reinstalling OneDrive may require signing in again."
+    "notice": "Download the files you need offline and wait for sync to finish. Reinstalling OneDrive may require signing in again."
   },
   {
     "id": "remove-home-and-gallery",
     "name": "Hide Home and Gallery in File Explorer",
-    "description": "Unpins the Home and Gallery items from the File Explorer navigation pane and sets This PC as the starting view.",
+    "description": "Unpins the Home and Gallery items from the File Explorer navigation pane and sets This PC as the starting view. Restarts Windows Explorer.",
     "group": "advanced",
     "kind": "check",
     "registry": [
@@ -668,6 +668,12 @@
         "value": "1",
         "original": "<RemoveEntry>"
       }
+    ],
+    "apply": [
+      { "op": "restart_explorer" }
+    ],
+    "undo": [
+      { "op": "restart_explorer" }
     ]
   },
   {
@@ -1015,12 +1021,13 @@
       {
         "op": "disk_cleanup"
       }
-    ]
+    ],
+    "irreversible": true
   },
   {
     "id": "reset-component-base",
     "name": "Reset the Windows component base",
-    "description": "DISM removes superseded component versions. You will no longer be able to uninstall updates already installed.",
+    "description": "DISM removes superseded component versions. You will no longer be able to uninstall updates already installed. Windows may need a restart to finish.",
     "group": "advanced",
     "kind": "check",
     "apply": [
@@ -1059,7 +1066,8 @@
       {
         "op": "temp_cleanup"
       }
-    ]
+    ],
+    "irreversible": true
   },
   {
     "id": "ipv46",
@@ -1272,7 +1280,7 @@
   {
     "id": "disable-game-dvr",
     "name": "Turn off Game DVR background recording",
-    "description": "Turns off Game DVR and app capture for the current Windows user.",
+    "description": "Turns off Game DVR for the current user. Game Bar recording and screenshots may stop working.",
     "group": "advanced",
     "kind": "check",
     "registry": [

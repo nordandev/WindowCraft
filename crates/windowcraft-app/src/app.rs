@@ -11,7 +11,7 @@ mod time_machine_page;
 mod inspector_page;
 mod settings_page;
 
-pub use extensions_page::ExtensionMessage;
+pub use extensions_page::{Conversion, ExtensionMessage};
 pub use iso_page::IsoMessage;
 pub use apps_page::AppsMessage;
 pub use tweaks_page::TweaksMessage;
@@ -33,8 +33,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 use windowcraft_config::{
-    Answers, Area, Catalog, CleanScope, Depth, Feature, Goal, NativeOp, PresetName, Profile, ResolvedProfile, SearchHit, SearchKind,
-    StartPlan, Tweak, TweakKind,
+    Area, Catalog, Feature, NativeOp, PresetName, Profile, ResolvedProfile, SearchHit, SearchKind, Tweak, TweakKind,
 };
 use windowcraft_engine::app_update::{self, Release};
 use windowcraft_engine::autoruns::{self, AutorunEntry};
@@ -181,39 +180,14 @@ pub struct StartView {
     pub language: Language,
     /// The window is transparent and shows Mica, which only tiny-skia can do.
     pub mica: bool,
-    /// Started without `--open`, `--inspect`, `--config` or `--preset`, so
-    /// the first-start questions and page tips may show. A deep link drives
-    /// screenshots and tests, and nothing should cover what it opens.
-    pub guided: bool,
+    /// Page tips stay hidden when starting from a deep link or a profile.
+    pub allow_tips: bool,
 }
 
 impl Default for StartView {
     fn default() -> Self {
-        Self { page: Page::Applications, inspect: None, profile: None, language: Language::En, mica: false, guided: false }
+        Self { page: Page::Applications, inspect: None, profile: None, language: Language::En, mica: false, allow_tips: false }
     }
-}
-
-/// Screens of the first-start questions: four questions and the summary.
-pub const WIZARD_STEPS: usize = 5;
-pub const SUMMARY_STEP: usize = WIZARD_STEPS - 1;
-
-/// The open question screens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Wizard {
-    pub step: usize,
-    pub answers: Answers,
-}
-
-/// What a press on a question screen means.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Onboard {
-    Goal(Goal),
-    KeepFiles(bool),
-    BuildIso(bool),
-    Depth(Depth),
-    Back,
-    Skip,
-    Start,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -405,8 +379,6 @@ pub enum Message {
     Ask(Confirm),
     Answer(bool),
     Notice(String),
-    // Onboarding and page tips
-    Onboarding(Onboard),
     /// "Next" on a tip: this page's tip is seen, and the next page with an
     /// unseen tip opens. On the last one the button reads "Done" and only closes.
     TipNext,
@@ -555,6 +527,7 @@ pub struct App {
     /// The value picked in the list of each installed extension, by id. It is
     /// kept until WindowCraft closes.
     pub extension_choices: BTreeMap<String, String>,
+    pub conversion: Option<Conversion>,
     /// The link typed into each link extension, by id, kept until
     /// WindowCraft closes and never written anywhere.
     pub extension_links: BTreeMap<String, String>,
@@ -598,12 +571,9 @@ pub struct App {
     pub needs_elevation: bool,
     pub last_log_label: String,
     pub last_log: Vec<String>,
-    // Onboarding
-    guided: bool,
-    pub wizard: Option<Wizard>,
+    // Page tips
+    allow_tips: bool,
     pub tip: Option<Area>,
-    /// What the cleaner ticks when its next scan arrives, set by "Start".
-    clean_plan: Option<CleanScope>,
 }
 
 /// Turns a network failure into a sentence about GitHub. The reqwest text
@@ -692,7 +662,7 @@ impl App {
         catalog: Arc<Catalog>, engine: Arc<Engine>, info: SystemInfo, start: StartView,
         accessibility: Accessibility, saved: Settings,
     ) -> (Self, Task<Message>) {
-        let StartView { page, inspect, profile, language, mica, guided } = start;
+        let StartView { page, inspect, profile, language, mica, allow_tips } = start;
         apply_motion_settings(accessibility);
         let mut timeline = Timeline::new([0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         // Each channel rests once it moves less than about a quarter pixel.
@@ -779,6 +749,7 @@ impl App {
             extension_scan: 0,
             extensions_scanning: false,
             extension_choices: BTreeMap::new(),
+            conversion: None,
             extension_links: BTreeMap::new(),
             save_folder: None,
             sessions: Vec::new(),
@@ -811,14 +782,9 @@ impl App {
             needs_elevation: false,
             last_log_label: String::new(),
             last_log: Vec::new(),
-            guided,
-            wizard: None,
+            allow_tips,
             tip: None,
-            clean_plan: None,
         };
-        if guided && app.settings.onboarding.wants_questions() {
-            app.wizard = Some(Wizard { step: 0, answers: app.settings.onboarding.answers });
-        }
         if let Some(profile) = profile {
             let _ = app.apply_loaded_profile(profile);
         }
@@ -880,7 +846,7 @@ impl App {
         if self.grip_hover || self.drag.is_active() || self.drag_armed {
             subscriptions.push(event::listen_with(pointer_event));
         }
-        if !self.query.is_empty() && self.confirm.is_none() && self.wizard.is_none() && self.tip.is_none() {
+        if !self.query.is_empty() && self.confirm.is_none() && self.tip.is_none() {
             subscriptions.push(event::listen_with(search_escape));
         }
         Subscription::batch(subscriptions)
@@ -1225,6 +1191,7 @@ impl App {
     }
 
     fn navigate(&mut self, page: Page) -> Task<Message> {
+        self.conversion = None;
         self.page = page;
         self.query.clear();
         self.hits.clear();
@@ -1241,7 +1208,7 @@ impl App {
         }
         self.update_dock();
         // Opening a page closes the tip of the last one without saving it.
-        self.tip = page.area().filter(|area| self.tip_allowed() && self.settings.onboarding.tip_due(*area));
+        self.tip = page.area().filter(|area| self.allow_tips && self.settings.tips.due(*area));
         let load = match page {
             Page::TimeMachine => self.refresh_time_machine(),
             Page::Extensions => self.refresh_extensions(),
@@ -1260,54 +1227,12 @@ impl App {
         let start = Area::ALL.iter().position(|area| *area == from)?;
         (1..count)
             .map(|offset| Area::ALL[(start + offset) % count])
-            .find(|area| *area != from && self.settings.onboarding.tip_due(*area))
-    }
-
-    fn tip_allowed(&self) -> bool {
-        self.guided && self.wizard.is_none()
-    }
-
-    fn on_onboarding(&mut self, step: Onboard) -> Task<Message> {
-        let Some(wizard) = &mut self.wizard else { return Task::none() };
-        match step {
-            Onboard::Goal(goal) => {
-                wizard.answers.goal = Some(goal);
-                wizard.step = 1;
-            }
-            Onboard::KeepFiles(keep) => {
-                wizard.answers.keep_files = Some(keep);
-                wizard.step = 2;
-            }
-            Onboard::BuildIso(build) => {
-                wizard.answers.build_iso = Some(build);
-                wizard.step = 3;
-            }
-            Onboard::Depth(depth) => {
-                wizard.answers.depth = Some(depth);
-                wizard.step = SUMMARY_STEP;
-            }
-            Onboard::Back => wizard.step = wizard.step.saturating_sub(1),
-            Onboard::Skip => {
-                let answers = wizard.answers;
-                self.wizard = None;
-                self.settings.onboarding.skip(answers);
-                self.save_settings();
-            }
-            Onboard::Start => {
-                let answers = wizard.answers;
-                self.wizard = None;
-                self.settings.onboarding.finish(answers);
-                self.save_settings();
-                return self.start_plan(answers.plan());
-            }
-        }
-        Task::none()
+            .find(|area| *area != from && self.settings.tips.due(*area))
     }
 
     /// A second launch, read with the same rules as a fresh start: `--config`
     /// or `--preset` loads a selection to review, `--open` picks the page and
-    /// `--inspect` opens a known tweak. Open questions close, as they would
-    /// never have opened over a deep link.
+    /// `--inspect` opens a known tweak.
     fn on_remote(&mut self, request: &crate::remote::Request) -> Task<Message> {
         let arguments = std::iter::once("windowcraft".to_owned()).chain(request.args.iter().cloned());
         let Ok(mut cli) = <crate::cli::Cli as clap::Parser>::try_parse_from(arguments) else { return Task::none() };
@@ -1335,13 +1260,12 @@ impl App {
                 }
             }
         }
-        if page.is_some() || cli.inspect.is_some() {
-            self.wizard = None;
-            self.tip = None;
-        }
         let mut tasks = Vec::new();
         if let Some(page) = page {
             tasks.push(self.navigate(page));
+        }
+        if page.is_some() || cli.inspect.is_some() {
+            self.tip = None;
         }
         if let Some(id) = cli.inspect {
             if self.find_tweak(&id).is_some() {
@@ -1387,39 +1311,6 @@ impl App {
         self.imported.tweaks.retain(|item| self.selected_tweaks.contains(item));
         if self.selected_tweaks.insert(id.clone()) {
             self.imported.tweaks.push(id);
-        }
-    }
-
-    /// Ticks what the plan names and opens its first page. It adds to what
-    /// is already ticked and runs nothing.
-    fn start_plan(&mut self, plan: StartPlan) -> Task<Message> {
-        for id in self.catalog.clone().preset(plan.preset) {
-            self.select_tweak(id.clone());
-        }
-        self.skip_unavailable();
-        if plan.appx_defaults {
-            self.selected_appx.extend(self.catalog.presets.appx_default.iter().cloned());
-        }
-        self.clean_plan = Some(plan.clean);
-        self.apply_clean_plan();
-        if plan.first == Area::Inspector {
-            self.inspector_tab = InspectorTab::Cleaner;
-        } else {
-            self.tab = TweakTab::Essential;
-        }
-        self.navigate(Page::of_area(plan.first))
-    }
-
-    /// Ticks the planned cleaner targets once a scan has found something.
-    fn apply_clean_plan(&mut self) {
-        if self.clean_results.is_empty() {
-            return;
-        }
-        let Some(scope) = self.clean_plan.take() else { return };
-        for (target, result) in &self.clean_results {
-            if result.files > 0 && clean_scope_has(scope, target) {
-                self.clean_selected.insert(target.id);
-            }
         }
     }
 
@@ -1539,13 +1430,15 @@ impl App {
         profile
     }
 
-    /// Takes over every section of a profile. Returns true when it holds an
-    /// update mode or service rules, which the GUI keeps without applying.
+    /// Replaces the selections unless every imported setting was skipped.
     fn apply_loaded_profile(&mut self, resolved: ResolvedProfile) -> bool {
         let ResolvedProfile { mut profile, skipped: mut omitted } = resolved;
         omitted.extend(profile.omit_retired(&self.catalog));
         if !omitted.is_empty() {
             self.show_warning(format_1(t(self.language, Msg::NoticeRetired), &omitted.join(", ")));
+            if profile == Profile::new() {
+                return false;
+            }
         }
         self.selected_tweaks = profile.tweaks.iter().cloned().collect();
         self.selected_apps = profile.apps.into_iter().collect();
@@ -1563,7 +1456,7 @@ impl App {
         };
         self.skip_unavailable();
         self.update_dock();
-        self.imported.update_mode.is_some() || !self.imported.services.is_empty()
+        true
     }
 
     /// The recipe of the page with the size limit filled in. Paths and the
@@ -1777,10 +1670,9 @@ impl App {
                 }
             }
             Message::Notice(text) => self.show_warning(text),
-            Message::Onboarding(step) => return self.on_onboarding(step),
             Message::TipNext => {
                 if let Some(area) = self.tip.take() {
-                    self.settings.onboarding.tip_seen(area);
+                    self.settings.tips.seen.insert(area);
                     self.save_settings();
                     if let Some(next) = self.next_tip(area) {
                         return self.navigate(Page::of_area(next));
@@ -1789,7 +1681,7 @@ impl App {
             }
             Message::TipNever => {
                 if self.tip.take().is_some() {
-                    self.settings.onboarding.tips_never();
+                    self.settings.tips.off = true;
                     self.save_settings();
                 }
             }
@@ -1946,32 +1838,19 @@ impl App {
             }
             keyboard::Event::KeyPressed { repeat: true, key, .. } if !matches!(key, Key::Named(key::Named::Tab)) => {}
             keyboard::Event::KeyPressed { key, modifiers, physical_key, .. }
-                if modifiers.control() && self.wizard.is_none() && matches!(key.to_latin(physical_key), Some('k' | 'f')) =>
+                if modifiers.control() && matches!(key.to_latin(physical_key), Some('k' | 'f')) =>
             {
                 return self.focus_search();
             }
             keyboard::Event::KeyPressed { key, modifiers, .. } => match key.as_ref() {
-                // On a question screen 1 to 4 pick the answer with that number, and
-                // Enter on the summary starts. Nothing else listens while it is open.
-                Key::Character(digit) if self.wizard.is_some() && self.confirm.is_none() => {
-                    let step = self.wizard.map_or(0, |wizard| wizard.step);
-                    if let Some(answer) = digit.parse::<usize>().ok().and_then(|number| wizard_answer(step, number)) {
-                        return self.on_onboarding(answer);
-                    }
-                }
-                Key::Named(key::Named::Enter)
-                    if self.confirm.is_none() && self.wizard.is_some_and(|wizard| wizard.step == SUMMARY_STEP) =>
-                {
-                    return self.on_onboarding(Onboard::Start);
-                }
                 Key::Named(key::Named::Tab) => {
                     return if modifiers.shift() { widget::operation::focus_previous() } else { widget::operation::focus_next() };
                 }
                 Key::Named(key::Named::Escape) => {
-                    if self.wizard.is_some() {
-                        return self.on_onboarding(Onboard::Skip);
-                    } else if self.tip.is_some() {
+                    if self.tip.is_some() {
                         self.tip = None;
+                    } else if self.conversion.is_some() && self.confirm.is_none() && self.query.is_empty() {
+                        self.conversion = None;
                     } else if !self.query.is_empty() {
                         return self.set_query(String::new());
                     } else {
@@ -2075,6 +1954,10 @@ fn microsoft_error(lang: Language, error: &IsoError) -> String {
 fn build_error(lang: Language, error: IsoError) -> EngineError {
     match error {
         IsoError::Preflight(issues) => {
+            if let [issue @ windowcraft_iso::PreflightIssue::OutputSpace { .. }] = issues.as_slice() {
+                // This check also runs just before the finished image is written.
+                return EngineError::Message(i18n::preflight_issue(lang, issue));
+            }
             let reasons: Vec<String> = issues.iter().map(|issue| i18n::preflight_issue(lang, issue)).collect();
             EngineError::Message(format_1(t(lang, Msg::NoticeIsoCannotStart), &reasons.join(" ")))
         }
@@ -2126,29 +2009,6 @@ fn job_summary(lang: Language, outcome: &Result<String, JobFailure>) -> String {
     match outcome {
         Ok(summary) => summary.clone(),
         Err(error) => format_1(t(lang, Msg::NoticeFailedPrefix), &failure_text(lang, error)),
-    }
-}
-
-/// TempOnly is the System group: temporary files, CBS and DISM logs and
-/// minidumps. Caches adds every other group except ISO Studio's own work
-/// files, which hold a build that can be resumed.
-fn clean_scope_has(scope: CleanScope, target: &CleanTarget) -> bool {
-    match scope {
-        CleanScope::TempOnly => target.group == "System",
-        CleanScope::Caches => target.id != cleaner::ISO_TARGET,
-    }
-}
-
-/// The answer with `number` (from 1) on question screen `step`, in the order
-/// the screen lists them.
-fn wizard_answer(step: usize, number: usize) -> Option<Onboard> {
-    let index = number.checked_sub(1)?;
-    match step {
-        0 => Goal::ALL.get(index).copied().map(Onboard::Goal),
-        1 => [true, false].get(index).copied().map(Onboard::KeepFiles),
-        2 => [true, false].get(index).copied().map(Onboard::BuildIso),
-        3 => Depth::ALL.get(index).copied().map(Onboard::Depth),
-        _ => None,
     }
 }
 
@@ -2278,8 +2138,8 @@ mod tests {
     }
 
     /// A plain start with no deep link, as from the Start menu.
-    fn guided() -> StartView {
-        StartView { guided: true, ..StartView::default() }
+    fn with_tips() -> StartView {
+        StartView { allow_tips: true, ..StartView::default() }
     }
 
     fn rig_with(name: &str, start: StartView) -> Rig {
@@ -2315,14 +2175,6 @@ mod tests {
     /// A second start of the app on the same settings file.
     fn restart(app: &App, start: StartView) -> App {
         App::new(app.catalog.clone(), app.engine.clone(), app.info.clone(), start).0
-    }
-
-    /// A guided start whose questions were already answered.
-    fn toured(name: &str) -> Rig {
-        let mut rig = rig_with(name, guided());
-        send(&mut rig.app, Message::Onboarding(Onboard::Skip));
-        assert!(rig.app.wizard.is_none());
-        rig
     }
 
     /// Runs the animation clock until every spring rests.
@@ -2871,6 +2723,37 @@ mod tests {
     }
 
     #[test]
+    fn free_space_warnings_round_required_up_and_available_down() {
+        use windowcraft_iso::PreflightIssue;
+        let required_bytes = (12_u64 << 30) + 2;
+        let available_bytes = required_bytes - 1;
+        for (issue, message) in [
+            (PreflightIssue::InsufficientSpace { required_bytes, available_bytes }, Msg::PreflightNoSpace),
+            (PreflightIssue::OutputSpace { required_bytes, available_bytes }, Msg::PreflightOutputSpace),
+        ] {
+            for &lang in Language::ALL {
+                assert_eq!(i18n::preflight_issue(lang, &issue), format_2(t(lang, message), "13", "12"));
+                if matches!(issue, PreflightIssue::OutputSpace { .. }) {
+                    let error = build_error(lang, IsoError::Preflight(vec![issue.clone()]));
+                    assert_eq!(error.to_string(), i18n::preflight_issue(lang, &issue));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_extra_update_services_offer_the_standard_repair_on_dependency_errors() {
+        for &lang in Language::ALL {
+            for name in ["appidsvc", "CryptSvc"] {
+                let error = EngineError::win32("ControlService", name, 0x8007_041B);
+                assert_eq!(i18n::error_text(lang, &error), format_1(t(lang, Msg::ErrUpdateDependency), name));
+            }
+            let error = EngineError::win32("ControlService", "BITS", 1051);
+            assert_ne!(i18n::error_text(lang, &error), format_1(t(lang, Msg::ErrUpdateDependency), "BITS"));
+        }
+    }
+
+    #[test]
     fn package_errors_keep_the_code_and_do_not_label_a_failed_download_an_invalid_value() {
         let missing = EngineError::Process {
             program: "winget".into(),
@@ -2881,6 +2764,16 @@ mod tests {
             let text = i18n::error_text(lang, &missing);
             assert_eq!(text, t(lang, Msg::ErrWingetSourceData));
             assert!(text.contains("0x8A15000F"));
+            for (code, message) in [
+                (packages::INSTALL_LOCATION_REQUIRED, Msg::ErrWingetLocation),
+                (0x8A15_007D, Msg::ErrWingetAdmin),
+                (0x8A15_008E, Msg::ErrWingetInstallerChanged),
+            ] {
+                let error = EngineError::Process { program: "winget".into(), code: code.cast_signed(), detail: String::new() };
+                let explanation = i18n::error_text(lang, &error);
+                assert_eq!(explanation, t(lang, message));
+                assert!(explanation.contains(&format!("0x{code:08X}")));
+            }
             let first = format!("7-Zip: {text}");
             let single = batch_failure(lang, 1, first.clone());
             assert_eq!(i18n::error_text(lang, &single), first);
@@ -2908,14 +2801,13 @@ mod tests {
     }
 
     #[test]
-    fn a_second_launch_opens_its_page_and_closes_the_questions() {
-        let mut rig = rig_with("uiremotepage", guided());
-        assert!(rig.app.wizard.is_some());
+    fn a_second_launch_opens_its_page_without_a_tip() {
+        let mut rig = rig_with("uiremotepage", with_tips());
+        assert_eq!(rig.app.tip, Some(Area::Applications));
         let cwd = rig._dir.path().to_path_buf();
         send(&mut rig.app, remote(&cwd, &["--open", "iso"]));
         assert_eq!(rig.app.page, Page::Iso);
-        assert_eq!(rig.app.wizard, None);
-        assert!(rig.app.settings.onboarding.wants_questions(), "closing them is not an answer");
+        assert_eq!(rig.app.tip, None);
 
         send(&mut rig.app, remote(&cwd, &["--inspect", "no-such-tweak"]));
         assert_eq!(rig.app.inspected, None);
@@ -2976,11 +2868,13 @@ mod tests {
     }
 
     #[test]
-    fn tips_come_back_after_a_deep_link_start_that_never_showed_the_questions() {
+    fn tips_come_back_after_a_deep_link_start() {
         let mut rig = rig("uitipsdeep");
-        assert!(rig.app.settings.onboarding.wants_questions());
+        assert!(rig.app.tip.is_none());
         send(&mut rig.app, Message::Settings(SettingsMessage::ShowTipsAgain));
-        assert!(rig.app.settings.onboarding.tip_due(Area::Tweaks));
+        assert!(rig.app.settings.tips.due(Area::Tweaks));
+        send(&mut rig.app, Message::Navigate(Page::Tweaks));
+        assert_eq!(rig.app.tip, Some(Area::Tweaks));
     }
 
     #[test]
@@ -3010,6 +2904,18 @@ mod tests {
     }
 
     #[test]
+    fn an_unsupported_import_keeps_pending_selections() {
+        let mut rig = rig("ui-unsupported-profile");
+        rig.app.selected_apps.insert("7zip".to_owned());
+        let file = rig._dir.path().join("unsupported.json");
+        std::fs::write(&file, r#"["WPFTweaksDisableIPv6","WPFInstallMissing"]"#).unwrap();
+        send(&mut rig.app, Message::Tweaks(TweaksMessage::ProfilePicked(Some(file))));
+        assert!(rig.app.selected_apps.contains("7zip"));
+        let warning = format_1(t(Language::En, Msg::NoticeRetired), "WPFInstallMissing, disable-ipv6");
+        assert_eq!(rig.app.notice.as_deref(), Some(warning.as_str()));
+    }
+
+    #[test]
     fn an_imported_profile_comes_back_whole_on_export() {
         let mut rig = rig("uiprofile");
         let text = r#"{
@@ -3026,7 +2932,7 @@ mod tests {
         }"#;
         let resolved = windowcraft_config::import_any(text, &rig.app.catalog).unwrap();
         let profile = resolved.profile.clone();
-        assert!(rig.app.apply_loaded_profile(resolved), "the update mode and services are only kept");
+        assert!(rig.app.apply_loaded_profile(resolved));
         assert_eq!(rig.app.selected_profile(), profile);
 
         // Toggles and options wait in the Tweaks queue next to the ticked tweak.
@@ -3361,7 +3267,7 @@ mod tests {
 
     #[test]
     fn search_shortcuts_open_the_field_immediately_and_leave_tips_unread() {
-        let mut rig = toured("uisearchkeys");
+        let mut rig = rig_with("uisearchkeys", with_tips());
         let app = &mut rig.app;
         for (letter, code) in [("л", key::Code::KeyK), ("а", key::Code::KeyF)] {
             send(app, Message::Navigate(Page::System));
@@ -3377,7 +3283,7 @@ mod tests {
             assert!(!app.settings.sidebar_collapsed);
             assert_eq!(app.timeline.channels[RAIL].value(), 1.0);
             assert!(app.tip.is_none());
-            assert!(settings::load().onboarding.tip_due(Area::System));
+            assert!(settings::load().tips.due(Area::System));
         }
     }
 
@@ -3595,7 +3501,7 @@ mod tests {
         assert_eq!(rig.app.extension_choice(&converter).as_deref(), Some("png"));
         drop(crate::views::view(&rig.app));
         let ui = converter.listing.ui.as_ref().unwrap();
-        assert_eq!(ui.patterns_for(Some("html")), "*.md;*.markdown");
+        assert_eq!(ui.patterns_for(Some("html")), "*.md;*.markdown;*.txt");
         send(&mut rig.app, Message::Extension(ExtensionMessage::Choice("file-converter".to_owned(), "mp3".to_owned())));
         assert_eq!(rig.app.extension_choice(&converter).as_deref(), Some("mp3"));
         drop(crate::views::view(&rig.app));
@@ -3608,38 +3514,45 @@ mod tests {
         assert!(rig.app.job.is_none());
     }
 
-    /// The YouTube downloader's manifest, a copy of the one in WindowCraftExtensions.
     fn listing_with_link() -> Listing {
-        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/youtube-downloader.json");
-        let entry: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(manifest).unwrap()).unwrap();
-        let mut listings = extensions::parse_index(&serde_json::json!({ "schema": 1, "extensions": [entry] }).to_string()).unwrap();
-        assert_eq!(listings.len(), 1, "the downloader manifest breaks a rule of extensions.rs");
-        listings.remove(0)
+        let entry = serde_json::json!({
+            "id": "page-export", "version": "1.0.0", "name": {"en": "Page export"}, "summary": {"en": "Saves a web page."},
+            "author": "Nordan", "license": "MIT", "min_app": "1.6.0", "entry": "page-export.exe",
+            "ui": {
+                "title": {"en": "Save page"}, "button": {"en": "Save"},
+                "link": {"placeholder": {"en": "Page address"}, "hosts": ["example.org"]},
+                "choices": {"label": {"en": "Save as"}, "options": [
+                    {"value": "html", "label": {"en": "HTML"}}, {"value": "txt", "label": {"en": "Text"}}
+                ]}
+            }
+        });
+        extensions::parse_index(&serde_json::json!({"schema": 1, "extensions": [entry]}).to_string()).unwrap().remove(0)
     }
+
 
     #[test]
     fn a_link_extension_starts_only_with_a_link_it_takes() {
         let mut rig = rig("extlink");
         send(&mut rig.app, Message::Navigate(Page::Extensions));
-        let downloader = Installed { listing: listing_with_link(), exe: PathBuf::from("youtube-downloader.exe") };
-        finish_extension_scan(&mut rig.app, vec![downloader.clone()]);
-        assert_eq!(rig.app.extension_choice(&downloader).as_deref(), Some("mp4"));
+        let exporter = Installed { listing: listing_with_link(), exe: PathBuf::from("page-export.exe") };
+        finish_extension_scan(&mut rig.app, vec![exporter.clone()]);
+        assert_eq!(rig.app.extension_choice(&exporter).as_deref(), Some("html"));
         assert_eq!(rig.app.save_folder(), windowcraft_engine::win::downloads_dir());
         drop(crate::views::view(&rig.app));
-        let id = "youtube-downloader".to_owned();
+        let id = "page-export".to_owned();
         // No link, or a link to another site, starts nothing.
         assert_eq!(rig.app.update(Message::Extension(ExtensionMessage::Run(id.clone()))).units(), 0);
-        send(&mut rig.app, Message::Extension(ExtensionMessage::Link(id.clone(), "https://example.com/watch?v=a".to_owned())));
+        send(&mut rig.app, Message::Extension(ExtensionMessage::Link(id.clone(), "https://example.com/page".to_owned())));
         drop(crate::views::view(&rig.app));
         assert_eq!(rig.app.update(Message::Extension(ExtensionMessage::Run(id.clone()))).units(), 0);
         assert!(rig.app.job.is_none());
-        send(&mut rig.app, Message::Extension(ExtensionMessage::Link(id.clone(), "https://youtu.be/jNQXAC9IVRw".to_owned())));
-        assert_eq!(rig.app.extension_link(&id), "https://youtu.be/jNQXAC9IVRw");
-        send(&mut rig.app, Message::Extension(ExtensionMessage::Choice(id, "mp3".to_owned())));
-        assert_eq!(rig.app.extension_choice(&downloader).as_deref(), Some("mp3"));
+        send(&mut rig.app, Message::Extension(ExtensionMessage::Link(id.clone(), "https://example.org/page".to_owned())));
+        assert_eq!(rig.app.extension_link(&id), "https://example.org/page");
+        send(&mut rig.app, Message::Extension(ExtensionMessage::Choice(id, "txt".to_owned())));
+        assert_eq!(rig.app.extension_choice(&exporter).as_deref(), Some("txt"));
         drop(crate::views::view(&rig.app));
         // A cancelled folder picker keeps the folder.
-        let folder = PathBuf::from(r"D:\Videos");
+        let folder = PathBuf::from(r"D:\Pages");
         send(&mut rig.app, Message::Extension(ExtensionMessage::FolderPicked(Some(folder.clone()))));
         send(&mut rig.app, Message::Extension(ExtensionMessage::FolderPicked(None)));
         assert_eq!(rig.app.save_folder(), folder);
@@ -3697,10 +3610,10 @@ mod tests {
         let old = app.extension_scan;
         drop(app.refresh_extensions());
         let current = app.extension_scan;
-        let item = Installed { listing: listing_with_link(), exe: "youtube-downloader.exe".into() };
+        let item = Installed { listing: listing_with_link(), exe: "page-export.exe".into() };
         send(app, Message::Extension(ExtensionMessage::Scanned(current, vec![item])));
         send(app, Message::Extension(ExtensionMessage::Scanned(old, Vec::new())));
-        assert!(app.installed_extension("youtube-downloader").is_some());
+        assert!(app.installed_extension("page-export").is_some());
     }
 
     #[test]
@@ -3732,134 +3645,20 @@ mod tests {
     }
 
     #[test]
-    fn the_questions_open_on_a_plain_first_start_and_never_over_a_deep_link() {
-        let rig = rig_with("onbfirst", guided());
-        assert_eq!(rig.app.wizard, Some(Wizard { step: 0, answers: Answers::default() }));
-        assert_eq!(rig.app.tip, None, "no tip under the questions");
-
-        let linked = rig_with("onblinked", StartView::default());
-        assert_eq!(linked.app.wizard, None);
-        assert_eq!(linked.app.tip, None);
-    }
-
-    #[test]
-    fn every_screen_can_be_skipped_and_a_skip_is_kept_after_a_restart() {
-        let steps = [
-            Message::Onboarding(Onboard::Goal(Goal::Privacy)),
-            Message::Onboarding(Onboard::KeepFiles(true)),
-            Message::Onboarding(Onboard::BuildIso(false)),
-            Message::Onboarding(Onboard::Depth(Depth::Careful)),
-        ];
-        for screen in 0..WIZARD_STEPS {
-            let mut rig = rig_with("onbskip", guided());
-            for message in steps.iter().take(screen).cloned() {
-                send(&mut rig.app, message);
-            }
-            assert_eq!(rig.app.wizard.map(|wizard| wizard.step), Some(screen));
-            send(&mut rig.app, Message::Onboarding(Onboard::Skip));
-            assert_eq!(rig.app.wizard, None, "screen {screen}");
-            assert!(rig.app.selected_tweaks.is_empty(), "a skip ticks nothing");
-            assert_eq!(settings::load().onboarding.status, windowcraft_config::onboarding::Status::Skipped);
-            assert_eq!(restart(&rig.app, guided()).wizard, None, "screen {screen}: not shown a second time");
-        }
-    }
-
-    #[test]
-    fn escape_skips_the_questions_and_closes_a_tip_without_saving() {
-        let mut rig = rig_with("onbescape", guided());
-        let escape = keyboard::Event::KeyPressed {
-            key: Key::Named(key::Named::Escape),
-            modified_key: Key::Named(key::Named::Escape),
-            physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
-            location: keyboard::Location::Standard,
-            modifiers: Modifiers::default(),
-            text: None,
-            repeat: false,
-        };
-        send(&mut rig.app, Message::Keyboard(escape.clone()));
-        assert_eq!(rig.app.wizard, None);
-        assert!(!settings::load().onboarding.wants_questions());
-
-        send(&mut rig.app, Message::Navigate(Page::System));
-        assert_eq!(rig.app.tip, Some(Area::System));
-        send(&mut rig.app, Message::Keyboard(escape));
+    fn first_start_shows_the_page_tip_and_leaves_all_selections_empty() {
+        let mut rig = rig_with("tipfirst", with_tips());
+        assert_eq!(rig.app.tip, Some(Area::Applications));
+        assert!(rig.app.selected_tweaks.is_empty() && rig.app.selected_apps.is_empty() && rig.app.selected_appx.is_empty());
+        assert!(rig.app.clean_selected.is_empty());
+        key(&mut rig.app, Key::Named(key::Named::Escape));
         assert_eq!(rig.app.tip, None);
-        assert!(settings::load().onboarding.tip_due(Area::System), "Escape saves nothing");
-    }
-
-    #[test]
-    fn answers_move_forward_back_keeps_them_and_start_only_ticks_the_plan() {
-        let mut rig = rig_with("onbstart", guided());
-        send(&mut rig.app, Message::Onboarding(Onboard::Goal(Goal::Gaming)));
-        send(&mut rig.app, Message::Onboarding(Onboard::KeepFiles(false)));
-        send(&mut rig.app, Message::Onboarding(Onboard::BuildIso(true)));
-        send(&mut rig.app, Message::Onboarding(Onboard::Back));
-        send(&mut rig.app, Message::Onboarding(Onboard::Back));
-        let wizard = rig.app.wizard.unwrap();
-        assert_eq!(wizard.step, 1);
-        assert_eq!(wizard.answers.build_iso, Some(true), "Back keeps later answers");
-        send(&mut rig.app, Message::Onboarding(Onboard::KeepFiles(false)));
-        send(&mut rig.app, Message::Onboarding(Onboard::BuildIso(true)));
-        send(&mut rig.app, Message::Onboarding(Onboard::Depth(Depth::Everything)));
-        assert_eq!(rig.app.wizard.unwrap().step, SUMMARY_STEP);
-        drop(crate::views::view(&rig.app));
-
-        send(&mut rig.app, Message::Onboarding(Onboard::Start));
-        assert_eq!(rig.app.wizard, None);
-        assert_eq!(rig.app.selected_tweaks.len(), rig.app.catalog.preset(PresetName::Advanced).len());
-        assert_eq!(rig.app.selected_appx.len(), rig.app.catalog.presets.appx_default.len());
-        assert_eq!(rig.app.page, Page::Tweaks);
-        assert!(rig.app.job.is_none() && rig.app.confirm.is_none(), "Start runs nothing");
-        assert_eq!(rig.app.tip, Some(Area::Tweaks), "the first page shows its tip");
-
-        let saved = settings::load().onboarding;
-        assert_eq!(saved.status, windowcraft_config::onboarding::Status::Finished);
-        assert_eq!(saved.answers.goal, Some(Goal::Gaming));
-        assert_eq!(restart(&rig.app, guided()).wizard, None);
-    }
-
-    fn scan() -> Vec<(CleanTarget, ScanResult)> {
-
-        cleaner::targets().into_iter().map(|target| (target, ScanResult { bytes: 4096, files: 2 })).collect()
-    }
-
-    #[test]
-    fn the_cleaner_ticks_only_what_the_answer_about_files_allows() {
-        let mut rig = rig_with("onbtidy", guided());
-        send(&mut rig.app, Message::Onboarding(Onboard::Goal(Goal::Tidy)));
-        send(&mut rig.app, Message::Onboarding(Onboard::KeepFiles(true)));
-        send(&mut rig.app, Message::Onboarding(Onboard::BuildIso(false)));
-        send(&mut rig.app, Message::Onboarding(Onboard::Depth(Depth::Careful)));
-        send(&mut rig.app, Message::Onboarding(Onboard::Start));
-        assert_eq!(rig.app.page, Page::Inspector);
-        assert_eq!(rig.app.inspector_tab, InspectorTab::Cleaner);
-        assert!(rig.app.clean_selected.is_empty(), "nothing before a scan");
-        let results = scan();
-        send(&mut rig.app, Message::InspectorPage(InspectorPageMessage::CleanResults(results, Vec::new())));
-        let expected: BTreeSet<&str> =
-            ["temp-user", "temp-system", "cbs-logs", "minidump", "delivery-optimization"].into_iter().collect();
-        assert_eq!(rig.app.clean_selected, expected);
-        assert!(rig.app.selected_orphans.is_empty());
-
-        // The plan applies to the first scan only; later scans keep the user's ticks.
-        send(&mut rig.app, Message::InspectorPage(InspectorPageMessage::CleanToggled("temp-user")));
-        let results = scan();
-        send(&mut rig.app, Message::InspectorPage(InspectorPageMessage::CleanResults(results, Vec::new())));
-        assert!(!rig.app.clean_selected.contains("temp-user"));
-
-        let mut new = rig_with("onbnew", guided());
-        for message in [Onboard::Goal(Goal::Tidy), Onboard::KeepFiles(false), Onboard::BuildIso(false), Onboard::Depth(Depth::Careful), Onboard::Start] {
-            send(&mut new.app, Message::Onboarding(message));
-        }
-        let results = scan();
-        send(&mut new.app, Message::InspectorPage(InspectorPageMessage::CleanResults(results, Vec::new())));
-        assert!(new.app.clean_selected.contains("npm") && new.app.clean_selected.contains("shader-d3d"));
-        assert!(!new.app.clean_selected.contains(cleaner::ISO_TARGET), "ISO Studio work files stay");
+        assert!(settings::load().tips.due(Area::Applications));
+        assert_eq!(restart(&rig.app, with_tips()).tip, Some(Area::Applications));
     }
 
     #[test]
     fn each_tip_shows_once_a_press_outside_saves_nothing_and_never_turns_all_off() {
-        let mut rig = toured("tiponce");
+        let mut rig = rig_with("tiponce", with_tips());
         send(&mut rig.app, Message::Navigate(Page::Updates));
         assert_eq!(rig.app.tip, Some(Area::Updates));
         send(&mut rig.app, Message::TipNext);
@@ -3873,8 +3672,8 @@ mod tests {
         send(&mut rig.app, Message::Navigate(Page::Settings));
         assert_eq!(rig.app.tip, None, "a page change closes it, Settings has none");
 
-        let saved = settings::load().onboarding;
-        assert!(saved.tips_seen.contains(&Area::Updates) && !saved.tips_seen.contains(&Area::Iso));
+        let saved = settings::load().tips;
+        assert!(saved.seen.contains(&Area::Updates) && !saved.seen.contains(&Area::Iso));
 
         send(&mut rig.app, Message::Navigate(Page::System));
         send(&mut rig.app, Message::TipNever);
@@ -3882,14 +3681,14 @@ mod tests {
             send(&mut rig.app, Message::Navigate(page));
             assert_eq!(rig.app.tip, None, "{page:?}");
         }
-        assert!(settings::load().onboarding.tips_off);
-        let again = restart(&rig.app, guided());
-        assert_eq!((again.wizard, again.tip), (None, None));
+        assert!(settings::load().tips.off);
+        let again = restart(&rig.app, with_tips());
+        assert_eq!(again.tip, None);
     }
 
     #[test]
     fn next_walks_through_every_page_in_sidebar_order_and_skips_seen_tips() {
-        let mut rig = toured("tiptour");
+        let mut rig = rig_with("tiptour", with_tips());
         send(&mut rig.app, Message::Navigate(Page::Tweaks));
         send(&mut rig.app, Message::Navigate(Page::Iso));
         assert_eq!(rig.app.tip, Some(Area::Iso));
@@ -3908,10 +3707,10 @@ mod tests {
         }
         assert_eq!(rig.app.page, Page::Updates, "Done stays on the page");
         assert_eq!(rig.app.tip, None);
-        assert!(Area::ALL.iter().all(|area| !settings::load().onboarding.tip_due(*area)));
+        assert!(Area::ALL.iter().all(|area| !settings::load().tips.due(*area)));
 
         // A tip seen earlier is skipped.
-        let mut rig = toured("tipskip");
+        let mut rig = rig_with("tipskip", with_tips());
         send(&mut rig.app, Message::Navigate(Page::System));
         send(&mut rig.app, Message::TipNext);
         assert_eq!(rig.app.page, Page::Updates);
@@ -3923,37 +3722,24 @@ mod tests {
     }
 
     #[test]
-    fn settings_bring_the_questions_and_the_tips_back() {
-        let mut rig = toured("tipreset");
+    fn settings_bring_back_tips() {
+        let mut rig = rig_with("tipreset", with_tips());
         send(&mut rig.app, Message::Navigate(Page::Tweaks));
         send(&mut rig.app, Message::TipNever);
         send(&mut rig.app, Message::Navigate(Page::Settings));
         send(&mut rig.app, Message::Settings(SettingsMessage::ShowTipsAgain));
         assert!(rig.app.notice.is_some());
-        assert!(settings::load().onboarding.tip_due(Area::Tweaks));
+        assert!(settings::load().tips.due(Area::Tweaks));
         send(&mut rig.app, Message::Navigate(Page::Tweaks));
         assert_eq!(rig.app.tip, Some(Area::Tweaks));
-
-        send(&mut rig.app, Message::Navigate(Page::Settings));
-        send(&mut rig.app, Message::Settings(SettingsMessage::ShowOnboardingAgain));
-        assert_eq!(rig.app.wizard.map(|wizard| wizard.step), Some(0));
-        send(&mut rig.app, Message::Navigate(Page::Applications));
-        assert_eq!(rig.app.tip, None, "no tip while the questions are open");
-        assert!(settings::load().onboarding.wants_questions(), "reopened until answered");
     }
 
     #[test]
-    fn a_settings_file_that_cannot_be_written_still_lets_the_questions_close() {
-        let mut rig = rig_with("onbreadonly", guided());
+    fn tips_remember_the_choice_in_memory_if_settings_cannot_be_saved() {
+        let mut rig = rig_with("tipreadonly", with_tips());
         let blocked = rig._dir.path().join("blocked");
         std::fs::write(&blocked, "").unwrap();
         settings::use_test_file(Some(blocked.join("settings.json")));
-        send(&mut rig.app, Message::Onboarding(Onboard::Goal(Goal::Privacy)));
-        send(&mut rig.app, Message::Onboarding(Onboard::Skip));
-        assert_eq!(rig.app.wizard, None);
-        assert!(rig.app.notice.as_deref().is_some_and(|notice| notice.starts_with("Failed to save settings")));
-        send(&mut rig.app, Message::DismissNotice);
-
         send(&mut rig.app, Message::Navigate(Page::Updates));
         send(&mut rig.app, Message::TipNext);
         assert!(rig.app.notice.is_some(), "the failed save is reported");
@@ -3985,6 +3771,47 @@ mod tests {
         let mut found = Texts(Vec::new());
         root.as_widget_mut().operate(tree, Layout::new(&node), &renderer, &mut found);
         found.0
+    }
+
+    #[test]
+    fn a_failed_upgrade_check_never_keeps_stale_versions() {
+        let mut rig = rig("app-check-versions");
+        let app = &mut rig.app;
+        app.upgrades.insert("7zip.7zip".to_owned(), "25.01".to_owned());
+        send(app, Message::Apps(AppsMessage::ShowInstalled));
+        assert!(app.upgrades.is_empty() && app.checking_upgrades);
+        assert!(app.update_apps(AppsMessage::ShowInstalled).units() == 0);
+        send(app, Message::Apps(AppsMessage::UpgradesFailed("offline".to_owned())));
+        assert!(app.upgrades.is_empty() && !app.checking_upgrades && app.notice_warning);
+    }
+
+    #[test]
+    fn switching_package_managers_keeps_pending_apps_and_blocks_a_partial_job() {
+        let mut rig = rig("app-sources");
+        let app = &mut rig.app;
+        let size = iced::Size::new(1280.0, 800.0);
+        let visible = |app: &App| texts(app, size).iter().any(|(s, _)| s == "Battle.net");
+        let profile = windowcraft_config::import_any(
+            r#"["WPFInstall7zip","WPFInstallbattlenet","WPFInstallmpv"]"#, &app.catalog,
+        ).unwrap();
+        app.apply_loaded_profile(profile);
+        send(app, Message::Apps(AppsMessage::Manager(PackageManager::Chocolatey)));
+        assert!(visible(app));
+        for action in [AppsMessage::Install, AppsMessage::Uninstall] {
+            send(app, Message::Apps(action));
+            assert!(app.job.is_none());
+            assert!(app.notice_warning && app.notice.as_ref().unwrap().contains("Battle.net"));
+            assert!(app.notice.as_ref().unwrap().contains("mpv"));
+            assert_eq!(app.selected_apps.len(), 3);
+        }
+        send(app, Message::DismissNotice);
+        send(app, Message::Apps(AppsMessage::Toggled("mpv".into())));
+        send(app, Message::Apps(AppsMessage::Toggled("battlenet".into())));
+        assert!(!visible(app));
+        send(app, Message::Apps(AppsMessage::Toggled("battlenet".into())));
+        assert_eq!(app.selected_apps, BTreeSet::from(["7zip".to_owned()]));
+        send(app, Message::Apps(AppsMessage::Manager(PackageManager::Winget)));
+        assert!(visible(app));
     }
 
     #[test]
@@ -4156,42 +3983,9 @@ mod tests {
     }
 
     #[test]
-    fn every_question_screen_keeps_its_buttons_in_a_small_window_in_every_language() {
-        for &lang in Language::ALL {
-            let mut rig = rig_with("onbsmall", guided());
-            rig.app.language = lang;
-            let answers = [
-                Onboard::Goal(Goal::CleanInstall),
-                Onboard::KeepFiles(false),
-                Onboard::BuildIso(true),
-                Onboard::Depth(Depth::Everything),
-            ];
-            for step in 0..WIZARD_STEPS {
-                for size in SIZES {
-                    let texts = texts(&rig.app, size);
-                    let mut labels = vec![t(lang, Msg::OnbSkip)];
-                    if step > 0 {
-                        labels.push(t(lang, Msg::OnbBack));
-                    }
-                    if step == SUMMARY_STEP {
-                        labels.push(t(lang, Msg::OnbStart));
-                    }
-                    for label in labels {
-                        let bounds = find(&texts, label);
-                        assert!(inside(bounds, size), "{lang:?} step {step} at {size:?}: '{label}' at {bounds:?}");
-                    }
-                }
-                if let Some(answer) = answers.get(step) {
-                    send(&mut rig.app, Message::Onboarding(*answer));
-                }
-            }
-        }
-    }
-
-    #[test]
     fn every_tip_fits_beside_an_open_drawer_in_a_small_window_in_every_language() {
         for &lang in Language::ALL {
-            let mut rig = toured("tipsmall");
+            let mut rig = rig_with("tipsmall", with_tips());
             rig.app.language = lang;
             for page in Page::ALL {
                 send(&mut rig.app, Message::Navigate(page));
@@ -4218,7 +4012,7 @@ mod tests {
     #[test]
     fn a_press_outside_the_tip_closes_it_and_still_reaches_the_page() {
         use iced::mouse;
-        let mut rig = toured("tipoutside");
+        let mut rig = rig_with("tipoutside", with_tips());
         send(&mut rig.app, Message::Navigate(Page::Applications));
         settle(&mut rig.app);
         assert_eq!(rig.app.tip, Some(Area::Applications));
@@ -4247,34 +4041,19 @@ mod tests {
         assert_eq!(rig.app.tip, None);
         let (_, messages) = headless::pass(&rig.app, &mut tree, &renderer, Some((release, row)));
         assert!(matches!(messages.as_slice(), [Message::Navigate(Page::Updates)]), "{messages:?}");
-        assert!(settings::load().onboarding.tip_due(Area::Applications), "closing from outside saves nothing");
+        assert!(settings::load().tips.due(Area::Applications), "closing from outside saves nothing");
     }
 
     #[test]
-    fn the_tip_and_the_questions_never_show_with_a_dialog() {
-        let mut rig = toured("tipdialog");
+    fn a_dialog_temporarily_hides_the_tip() {
+        let mut rig = rig_with("tipdialog", with_tips());
         send(&mut rig.app, Message::Navigate(Page::Updates));
         assert!(rig.app.tip.is_some());
         rig.app.confirm = Some(Confirm::DisableUpdates);
         let found = texts(&rig.app, headless::BOUNDS);
         assert!(!found.iter().any(|(text, _)| text == t(Language::En, Msg::TipNext)), "the dialog hides the tip");
         rig.app.confirm = None;
-
-        send(&mut rig.app, Message::Settings(SettingsMessage::ShowOnboardingAgain));
-        let found = texts(&rig.app, headless::BOUNDS);
-        assert!(!found.iter().any(|(text, _)| text == t(Language::En, Msg::TipNext)));
-        assert!(found.iter().any(|(text, _)| text == t(Language::En, Msg::OnbSkip)));
-    }
-
-    #[test]
-    fn the_settings_buttons_work_in_a_window_a_deep_link_opened() {
-        let mut rig = rig_with("onblinkedsettings", StartView::default());
-        send(&mut rig.app, Message::Navigate(Page::Settings));
-        send(&mut rig.app, Message::Settings(SettingsMessage::ShowOnboardingAgain));
-        assert_eq!(rig.app.wizard.map(|wizard| wizard.step), Some(0));
-        send(&mut rig.app, Message::Onboarding(Onboard::Skip));
-        send(&mut rig.app, Message::Navigate(Page::System));
-        assert_eq!(rig.app.tip, Some(Area::System), "tips follow once the user asked for the introduction");
+        assert!(texts(&rig.app, headless::BOUNDS).iter().any(|(label, _)| label == t(Language::En, Msg::TipNext)));
     }
 
     fn key_press(key: Key) -> keyboard::Event {
@@ -4291,38 +4070,6 @@ mod tests {
 
     fn key(app: &mut App, key: Key) {
         send(app, Message::Keyboard(key_press(key)));
-    }
-
-    #[test]
-    fn number_keys_pick_answers_and_enter_starts_on_the_summary() {
-        let mut rig = rig_with("onbkeys", guided());
-        key(&mut rig.app, Key::Named(key::Named::Enter));
-        assert_eq!(rig.app.wizard.unwrap().step, 0, "Enter does nothing before the summary");
-        key(&mut rig.app, Key::Character("9".into()));
-        key(&mut rig.app, Key::Character("0".into()));
-        key(&mut rig.app, Key::Character("x".into()));
-        assert_eq!(rig.app.wizard.unwrap().step, 0, "keys without an answer do nothing");
-        for digit in ["3", "2", "1", "2"] {
-            key(&mut rig.app, Key::Character(digit.into()));
-        }
-        let wizard = rig.app.wizard.unwrap();
-        assert_eq!(wizard.step, SUMMARY_STEP);
-        assert_eq!(
-            wizard.answers,
-            Answers { goal: Some(Goal::Gaming), keep_files: Some(false), build_iso: Some(true), depth: Some(Depth::Standard) }
-        );
-        key(&mut rig.app, Key::Character("1".into()));
-        assert_eq!(rig.app.wizard.unwrap().step, SUMMARY_STEP, "numbers do nothing on the summary");
-        key(&mut rig.app, Key::Named(key::Named::Enter));
-        assert_eq!(rig.app.wizard, None);
-        assert_eq!(rig.app.page, Page::Tweaks);
-        assert_eq!(settings::load().onboarding.status, windowcraft_config::onboarding::Status::Finished);
-
-        // Without the questions the same keys change nothing.
-        let selected = rig.app.selected_tweaks.len();
-        key(&mut rig.app, Key::Character("2".into()));
-        key(&mut rig.app, Key::Named(key::Named::Enter));
-        assert_eq!((rig.app.page, rig.app.selected_tweaks.len()), (Page::Tweaks, selected));
     }
 
     /// Draws the view the way the window would with tiny-skia and saves it as a PNG.
@@ -4385,7 +4132,7 @@ mod tests {
             .unwrap_or_else(|| std::env::temp_dir().join("WindowCraft-preview"));
         std::fs::create_dir_all(&out).unwrap();
         let size = iced::Size::new(1280.0, 800.0);
-        let mut rig = toured("safetyimages");
+        let mut rig = rig_with("safetyimages", with_tips());
         let app = &mut rig.app;
         app.language = Language::Pl;
         app.catalog = Arc::new(Catalog::load_in("pl").unwrap());
@@ -4430,7 +4177,7 @@ mod tests {
         let size = iced::Size::new(1280.0, 800.0);
         let names = ["applications", "tweaks", "system", "updates", "iso", "time-machine", "inspector", "extensions"];
         for (appearance, suffix) in [(Appearance::Dark, "dark"), (Appearance::Light, "light")] {
-            let mut rig = toured("pages");
+            let mut rig = rig_with("pages", with_tips());
             rig.app.language = Language::Pl;
             rig.app.appearance = appearance;
             rig.app.upgrades.insert("Mozilla.Firefox".into(), "140.0".into());
@@ -4456,7 +4203,7 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         let size = iced::Size::new(1280.0, 800.0);
         for (appearance, suffix) in [(Appearance::Dark, "dark"), (Appearance::Light, "light")] {
-            let mut rig = toured("sidebar");
+            let mut rig = rig_with("sidebar", with_tips());
             rig.app.language = Language::Pl;
             rig.app.appearance = appearance;
             rig.app.upgrades.insert("Mozilla.Firefox".into(), "140.0".into());
@@ -4483,32 +4230,16 @@ mod tests {
         }
     }
 
-    /// Writes the review images in docs/screenshots/onboarding. Not part of
-    /// the normal run: `cargo test -p windowcraft-app render_guide_screens -- --ignored`.
     #[test]
-    #[ignore = "writes PNG files into docs/screenshots/onboarding"]
-    fn render_guide_screens() {
-        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots/onboarding");
+    #[ignore = "writes tip screenshots"]
+    fn render_tip_screens() {
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tip-shots");
         std::fs::create_dir_all(&out).unwrap();
         let large = iced::Size::new(1280.0, 800.0);
-        let small = iced::Size::new(878.0, 425.0);
-        let answers = [Onboard::Goal(Goal::Gaming), Onboard::KeepFiles(false), Onboard::BuildIso(true), Onboard::Depth(Depth::Standard)];
-        let names = ["1-goal", "2-files", "3-iso", "4-depth", "5-summary"];
         for (lang, suffix) in [(Language::En, "en"), (Language::Pl, "pl")] {
-            let mut rig = rig_with("render", guided());
+            let mut rig = rig_with("render", with_tips());
             rig.app.language = lang;
             rig.app.appearance = Appearance::Dark;
-            for (step, name) in names.iter().enumerate() {
-                render(&rig.app, large, &out.join(format!("wizard-{name}-{suffix}.png")));
-                if let Some(answer) = answers.get(step) {
-                    send(&mut rig.app, Message::Onboarding(*answer));
-                }
-            }
-            render(&rig.app, small, &out.join(format!("wizard-5-summary-878x425-{suffix}.png")));
-            send(&mut rig.app, Message::Onboarding(Onboard::Start));
-            settle(&mut rig.app);
-            render(&rig.app, large, &out.join(format!("after-start-tweaks-tip-{suffix}.png")));
-            send(&mut rig.app, Message::TipDismiss);
             for (page, name) in Page::ALL.iter().zip(["applications", "tweaks", "system", "updates", "iso", "time-machine", "inspector", "extensions"]) {
                 send(&mut rig.app, Message::Navigate(*page));
                 settle(&mut rig.app);
@@ -4518,7 +4249,7 @@ mod tests {
             }
             send(&mut rig.app, Message::Navigate(Page::Settings));
             settle(&mut rig.app);
-            render(&rig.app, large, &out.join(format!("settings-guide-{suffix}.png")));
+            render(&rig.app, large, &out.join(format!("settings-tips-{suffix}.png")));
         }
     }
 
@@ -4561,7 +4292,7 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         let size = iced::Size::new(1280.0, 800.0);
         for (appearance, name) in [(Appearance::Light, "light"), (Appearance::Dark, "dark")] {
-            let mut rig = toured("render-settings");
+            let mut rig = rig_with("render-settings", with_tips());
             rig.app.language = Language::Pl;
             rig.app.appearance = appearance;
             send(&mut rig.app, Message::Navigate(Page::Settings));
@@ -4594,7 +4325,7 @@ mod tests {
         let mut updated = vec![newer];
         updated.extend(others.iter().cloned());
         for (lang, suffix) in [(Language::En, "en"), (Language::Pl, "pl")] {
-            let mut rig = toured("render-extensions");
+            let mut rig = rig_with("render-extensions", with_tips());
             rig.app.language = lang;
             rig.app.appearance = Appearance::Dark;
             send(&mut rig.app, Message::Navigate(Page::Extensions));
@@ -4615,16 +4346,6 @@ mod tests {
                 rig.app.tip = None;
                 render(&rig.app, size, &out.join(format!("{name}-{suffix}.png")));
             }
-            rig.app.extensions = ExtensionList::NotFetched;
-            finish_extension_scan(&mut rig.app, vec![Installed { listing: listing_with_link(), exe: PathBuf::from("youtube-downloader.exe") }]);
-            // A made-up folder, so no path of this computer appears.
-            rig.app.save_folder = Some(PathBuf::from(r"C:\Users\User\Downloads"));
-            for (link, name) in [("", "9-link-empty"), ("https://example.com/watch?v=a", "10-link-refused"), ("https://youtu.be/jNQXAC9IVRw", "11-link")] {
-                send(&mut rig.app, Message::Extension(ExtensionMessage::Link("youtube-downloader".to_owned(), link.to_owned())));
-                settle(&mut rig.app);
-                rig.app.tip = None;
-                render(&rig.app, size, &out.join(format!("{name}-{suffix}.png")));
-            }
         }
     }
 
@@ -4637,7 +4358,7 @@ mod tests {
         let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/iso-shots");
         std::fs::create_dir_all(&out).unwrap();
         for (lang, suffix) in [(Language::En, "en"), (Language::Pl, "pl")] {
-            let mut rig = toured("render-iso");
+            let mut rig = rig_with("render-iso", with_tips());
             rig.app.language = lang;
             rig.app.appearance = Appearance::Dark;
             send(&mut rig.app, Message::Navigate(Page::Iso));
@@ -4668,7 +4389,7 @@ mod tests {
         let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screenshots");
         std::fs::create_dir_all(&out).unwrap();
         let size = iced::Size::new(1280.0, 800.0);
-        let mut rig = toured("render-readme");
+        let mut rig = rig_with("render-readme", with_tips());
         rig.app.language = Language::En;
         rig.app.appearance = Appearance::Dark;
         let shot = |app: &mut App, name: &str| {
@@ -4725,21 +4446,19 @@ mod tests {
             }
             if page == Page::Extensions {
                 let (stripper, _, _) = sample_listings();
-                let listings = vec![stripper.clone(), listing_with_choices(), listing_with_link()];
+                let converter = listing_with_choices();
+                let listings = vec![stripper, converter.clone()];
                 assert!(listings.iter().all(|entry| entry.download_here().is_some()));
                 rig.app.extensions = ExtensionList::Fetched(listings);
-                finish_extension_scan(&mut rig.app, vec![Installed { listing: stripper, exe: PathBuf::from("metadata-stripper.exe") }]);
+                finish_extension_scan(&mut rig.app, vec![Installed { listing: converter, exe: PathBuf::from("file-converter.exe") }]);
+                send(&mut rig.app, Message::Extension(ExtensionMessage::FilesPicked("file-converter".into(), None, vec!["photo.png".into()])));
             }
             shot(&mut rig.app, name);
         }
-
-        let mut first = rig_with("render-readme-first", guided());
-        first.app.language = Language::En;
-        first.app.appearance = Appearance::Dark;
-        for answer in [Onboard::Goal(Goal::Gaming), Onboard::KeepFiles(true), Onboard::BuildIso(false), Onboard::Depth(Depth::Standard)] {
-            send(&mut first.app, Message::Onboarding(answer));
-        }
-        settle(&mut first.app);
-        render(&first.app, size, &out.join("first-start.png"));
+        let mut tips = rig_with("render-readme-tips", with_tips());
+        tips.app.language = Language::En;
+        tips.app.appearance = Appearance::Dark;
+        settle(&mut tips.app);
+        render(&tips.app, size, &out.join("tips.png"));
     }
 }

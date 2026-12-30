@@ -78,7 +78,6 @@ impl App {
                 self.clean_results = results;
                 self.orphans = orphans;
                 self.selected_orphans.clear();
-                self.apply_clean_plan();
             }
             InspectorPageMessage::CleanToggled(id) => toggle(&mut self.clean_selected, id),
             InspectorPageMessage::OrphanToggled(path) => toggle(&mut self.selected_orphans, path),

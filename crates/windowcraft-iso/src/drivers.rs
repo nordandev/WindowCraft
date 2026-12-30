@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use windowcraft_engine::dism::{DismSession, DriverInfo};
+use windowcraft_engine::jobs::JobContext;
 
 /// Classes that must exist in `boot.wim` so Setup can see the target disk.
 pub const BOOT_CLASSES: [&str; 2] = ["SCSIAdapter", "HDC"];
@@ -81,12 +82,6 @@ pub fn deduplicate(packages: Vec<DriverPackage>) -> Vec<DriverPackage> {
     unique
 }
 
-/// Setup and the installed system both need the storage controller.
-pub fn partition_by_target(packages: Vec<DriverPackage>) -> (Vec<DriverPackage>, Vec<DriverPackage>) {
-    let boot = packages.iter().filter(|package| package.is_boot_critical()).cloned().collect();
-    (boot, packages)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DriverTarget {
     pub inf: PathBuf,
@@ -101,7 +96,9 @@ fn read_inf(path: &Path) -> Result<InfFacts> {
         .ok_or_else(|| IsoError::Invalid(format!("Cannot read Class and DriverVer from {}", path.display())))
 }
 
-fn package_from(info: &DriverInfo, root: &Path, copied: &mut HashSet<PathBuf>) -> Result<DriverPackage> {
+fn package_from(
+    info: &DriverInfo, root: &Path, copied: &mut HashSet<PathBuf>, context: Option<&JobContext>,
+) -> Result<DriverPackage> {
     let path = &info.inf_path;
     let invalid = || IsoError::Invalid(format!("Invalid Driver Store path {}", path.display()));
     let directory = path.parent().ok_or_else(invalid)?;
@@ -113,7 +110,7 @@ fn package_from(info: &DriverInfo, root: &Path, copied: &mut HashSet<PathBuf>) -
         if exported.exists() {
             return Err(IsoError::Invalid(format!("Driver destination already exists: {}", exported.display())));
         }
-        crate::pipeline::copy_tree(directory, &exported, None)?;
+        crate::pipeline::copy_tree(directory, &exported, context)?;
         copied.insert(directory.to_owned());
     }
     let inf = exported.join(filename);
@@ -123,20 +120,35 @@ fn package_from(info: &DriverInfo, root: &Path, copied: &mut HashSet<PathBuf>) -
     Ok(DriverPackage { inf, directory: exported, facts })
 }
 
-fn export_packages(drivers: &[DriverInfo], root: &Path) -> (Vec<DriverPackage>, Vec<String>) {
+fn stops_export(error: &IsoError) -> bool {
+    match error {
+        IsoError::Engine(windowcraft_engine::EngineError::Cancelled) => true,
+        IsoError::Io { source, .. } => source.kind() == std::io::ErrorKind::StorageFull
+            || matches!(source.raw_os_error(), Some(39 | 112)), // ERROR_HANDLE_DISK_FULL and ERROR_DISK_FULL
+        _ => false,
+    }
+}
+
+fn export_packages(
+    drivers: &[DriverInfo], root: &Path, context: Option<&JobContext>,
+) -> Result<(Vec<DriverPackage>, Vec<String>)> {
     let mut packages = Vec::new();
     let mut warnings = Vec::new();
     let mut copied = HashSet::new();
     for driver in drivers.iter().filter(|info| !info.in_box) {
-        match package_from(driver, root, &mut copied) {
+        if let Some(context) = context {
+            context.cancel.check()?;
+        }
+        match package_from(driver, root, &mut copied, context) {
             Ok(package) => packages.push(package),
+            Err(error) if stops_export(&error) => return Err(error),
             Err(error) => warnings.push(format!("Skipped driver {}. {error}", driver.inf_path.display())),
         }
     }
-    (deduplicate(packages), warnings)
+    Ok((deduplicate(packages), warnings))
 }
 
-pub(crate) fn stage(state: &mut crate::BuildState, root: &Path) -> Result<Vec<DriverPackage>> {
+pub(crate) fn stage(state: &mut crate::BuildState, root: &Path, context: &JobContext) -> Result<Vec<DriverPackage>> {
     let architecture = windowcraft_engine::sysinfo::query()?.architecture;
     if architecture == "unknown" || !state.edition.architecture.eq_ignore_ascii_case(architecture) {
         return Err(IsoError::Invalid(format!(
@@ -145,12 +157,13 @@ pub(crate) fn stage(state: &mut crate::BuildState, root: &Path) -> Result<Vec<Dr
     }
     let drivers = DismSession::online()?.drivers()?;
     crate::pipeline::remove_media(root)?;
-    let (packages, warnings) = export_packages(&drivers, root);
+    let (packages, warnings) = export_packages(&drivers, root, Some(context))?;
     for warning in warnings {
         state.push_warning(warning);
     }
     state.drivers.clear();
     for package in &packages {
+        context.cancel.check()?;
         let inf = package.inf.strip_prefix(root).map_err(|e| IsoError::Invalid(e.to_string()))?;
         state.drivers.push(DriverTarget {
             inf: inf.to_owned(),
@@ -255,16 +268,22 @@ mod tests {
     }
 
     #[test]
-    fn storage_drivers_go_to_both_images() {
-        let packages = vec![
+    fn storage_drivers_are_boot_critical() {
+        let packages = [
             package("nvme.inf", "SCSIAdapter", (2024, 1, 1), &[1]),
             package("sata.inf", "hdc", (2024, 1, 1), &[1]),
             package("net.inf", "Net", (2024, 1, 1), &[1]),
         ];
-        let (boot, install) = partition_by_target(packages);
-        assert_eq!(boot.len(), 2);
-        assert_eq!(install.len(), 3);
-        assert!(boot.iter().all(|p| install.contains(p)));
+        assert_eq!(packages.each_ref().map(DriverPackage::is_boot_critical), [true, true, false]);
+    }
+
+    #[test]
+    fn a_full_disk_or_cancellation_must_not_look_like_a_bad_driver() {
+        let error = |code| IsoError::io("driver.inf", std::io::Error::from_raw_os_error(code));
+        assert!(stops_export(&error(112)));
+        assert!(stops_export(&error(39)));
+        assert!(stops_export(&IsoError::Engine(windowcraft_engine::EngineError::Cancelled)));
+        assert!(!stops_export(&error(2)));
     }
 
     #[test]
@@ -285,15 +304,14 @@ mod tests {
             infos.push(DriverInfo { inf_path, in_box: false });
         }
         std::fs::write(target.path().join("blocked"), b"keep").unwrap();
-        let (packages, warnings) = export_packages(&infos, target.path());
+        let (packages, warnings) = export_packages(&infos, target.path(), None).unwrap();
         assert_eq!(packages.len(), 2);
         assert_ne!(packages[0].inf, packages[1].inf);
         assert_eq!(warnings.len(), 2);
         assert!(warnings[0].contains("malformed"));
         assert!(warnings[1].contains("blocked"));
         assert_eq!(std::fs::read(target.path().join("blocked")).unwrap(), b"keep");
-        let (boot, install) = partition_by_target(packages);
-        assert_eq!(boot, install);
+        assert!(packages.iter().all(DriverPackage::is_boot_critical));
     }
 
     #[test]

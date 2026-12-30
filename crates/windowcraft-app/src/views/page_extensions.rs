@@ -4,14 +4,12 @@
 use super::*;
 use iced::widget::{column, row};
 
-/// One extension from the list: name and version, what it does, who made
+/// One extension from the list: name, what it does, who made
 /// it, and Install when this computer can run it.
 pub(super) fn listing_row<'a>(app: &'a App, p: Palette, listing: &'a Listing) -> El<'a> {
     let lang = app.language;
     let mut lines = column![
-        row![body(listing.name(lang.tag()), p.ink), mono(listing.version.as_str(), p.ink_tertiary)]
-            .spacing(8)
-            .align_y(Alignment::Center),
+        body(listing.name(lang.tag()), p.ink),
         caption(listing.summary(lang.tag()), p.ink_secondary),
         caption(format_2(t(lang, Msg::ExtByLine), &listing.author, &listing.license), p.ink_tertiary),
     ]
@@ -103,6 +101,57 @@ pub(super) fn link_rows<'a>(app: &'a App, p: Palette, installed: &'a Installed, 
     rows
 }
 
+fn format_picker<'a>(app: &'a App, p: Palette, pick: &'a Conversion, choices: &'a extensions::Choices, width: f32) -> El<'a> {
+    const CATEGORY: f32 = 112.0;
+    const GAP: f32 = 6.0;
+    const GUTTER: f32 = 16.0;
+    let inner = width - 2.0 * ROW_INSET;
+    let stacked = inner < 600.0;
+    let source_width = if stacked { inner } else { (inner * 0.26).clamp(180.0, 280.0) };
+    let output_width = if stacked { inner } else { inner - source_width - GUTTER };
+    let grid_width = output_width - CATEGORY - 2.0 * GAP;
+    let columns = (((grid_width + GAP) / (72.0 + GAP)) as usize).clamp(1, 8);
+    let button_width = ((grid_width + GAP) / columns as f32 - GAP).clamp(60.0, 100.0).floor();
+    let lang = app.language;
+    let idle = app.extension_actions_enabled();
+    let cancel = small_button(p, t(lang, Msg::Cancel), None, Tone::Secondary, Some(Message::Extension(ExtensionMessage::CancelConversion)));
+    let name = strong(pick.summary(), p.ink).wrapping(iced::widget::text::Wrapping::WordOrGlyph);
+    let mut source = column![name].spacing(8).width(Length::Fill);
+    if let Some(hint) = pick.hint() {
+        source = source.push(caption(t(lang, hint), p.ink_secondary));
+    }
+    let source: El<'a> = if stacked {
+        row![source, cancel].spacing(GUTTER).align_y(Alignment::Center).width(Length::Fill).into()
+    } else {
+        source.push(cancel).width(source_width).into()
+    };
+    let mut categories = Column::new().spacing(GAP);
+    for (index, (section, _)) in pick.groups.iter().enumerate() {
+        let tone = if index == pick.group { Tone::Primary } else { Tone::Secondary };
+        let select = Message::Extension(ExtensionMessage::FormatGroup(index));
+        categories = categories.push(fixed_button(p, t(lang, *section), tone, Some(select), CATEGORY));
+    }
+    let mut grid = Column::new().spacing(GAP);
+    for labels in pick.groups[pick.group].1.chunks(columns) {
+        let mut line = Row::new().spacing(GAP);
+        for label in labels {
+            let run = idle.then(|| Message::Extension(ExtensionMessage::Convert(label.clone())));
+            line = line.push(fixed_button(p, label, Tone::Secondary, run, button_width));
+        }
+        grid = grid.push(line);
+    }
+    let output = column![
+        strong(extensions::localized(&choices.label, lang.tag()), p.ink),
+        row![categories, grid].spacing(2.0 * GAP),
+    ].spacing(10);
+    let layout: El<'a> = if stacked {
+        column![source, output].spacing(GUTTER).into()
+    } else {
+        row![source, output].spacing(GUTTER).into()
+    };
+    container(layout).width(Length::Fill).padding([12.0, ROW_INSET]).into()
+}
+
 /// Rows of an installed extension: its button, its note, and what is
 /// installed with Update and Uninstall.
 pub(super) fn installed_rows<'a>(app: &'a App, p: Palette, installed: &'a Installed) -> Vec<El<'a>> {
@@ -116,12 +165,17 @@ pub(super) fn installed_rows<'a>(app: &'a App, p: Palette, installed: &'a Instal
         Some(ui) => {
             let run = idle.then(|| Message::Extension(ExtensionMessage::Run(listing.id.clone())));
             let start = button(p, extensions::localized(&ui.button, tag), Some(Icon::Folder), Tone::Primary, run);
-            let trailing: El<'a> = match choice_list(app, p, installed, ui) {
-                Some(choices) => row![choices, start].spacing(8).align_y(Alignment::Center).into(),
-                None => start,
+            let converter = Conversion::applies_to(listing);
+            let trailing: El<'a> = if !converter && let Some(choices) = choice_list(app, p, installed, ui) {
+                row![choices, start].spacing(8).align_y(Alignment::Center).into()
+            } else {
+                start
             };
             rows.push(setting_row(p, extensions::localized(&ui.title, tag), listing.summary(tag), trailing));
-            if let Some(note) = &ui.note {
+            if converter && let (Some(pick), Some(choices)) = (&app.conversion, &ui.choices) {
+                rows.push(iced::widget::responsive(move |size| format_picker(app, p, pick, choices, size.width))
+                    .height(Length::Shrink).into());
+            } else if let Some(note) = &ui.note {
                 rows.push(note_row(extensions::localized(note, tag), p.ink_tertiary));
             }
         }
@@ -130,10 +184,7 @@ pub(super) fn installed_rows<'a>(app: &'a App, p: Palette, installed: &'a Instal
     let update = app
         .available_extension(&listing.id)
         .filter(|newer| newer.is_newer_than(listing) && newer.download_here().is_some() && !newer.needs_newer_app(APP_VERSION));
-    let status = match update {
-        Some(newer) => format_2(t(lang, Msg::ExtUpdateAvailable), &listing.version, &newer.version),
-        None => format_1(t(lang, Msg::ExtInstalledVersion), &listing.version),
-    };
+    let status = t(lang, if update.is_some() { Msg::ExtUpdateAvailable } else { Msg::ExtInstalledDetail });
     let mut controls = row![caption(status, p.ink_tertiary).width(Length::Fill)].spacing(8).align_y(Alignment::Center);
     if update.is_some() {
         let install = idle.then(|| Message::Extension(ExtensionMessage::Install(listing.id.clone())));

@@ -95,7 +95,7 @@ impl Catalog {
     }
 
     pub fn tweak_by_legacy(&self, legacy_id: &str) -> Option<&Tweak> {
-        self.tweaks.iter().find(|tweak| tweak.legacy_id == legacy_id)
+        self.tweaks.iter().find(|tweak| !tweak.legacy_id.is_empty() && tweak.legacy_id.eq_ignore_ascii_case(legacy_id))
     }
 
     pub fn feature(&self, id: &str) -> Option<&Feature> {

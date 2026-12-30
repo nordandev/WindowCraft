@@ -33,14 +33,11 @@ pub(super) fn tweak_row<'a>(app: &'a App, p: Palette, tweak: &'a Tweak) -> El<'a
         TweakKind::Toggle if detection == Some(&Detection::Unknown) =>
             (None, space().width(0).into(), None),
         TweakKind::Toggle if matches!(detection, Some(Detection::Partial { .. })) => {
-            let options = vec![
-                Choice { value: "on".into(), label: t(app.language, Msg::SetOn).into() },
-                Choice { value: "off".into(), label: t(app.language, Msg::SetOff).into() },
+            let actions = vec![
+                (t(app.language, Msg::SetOn), Message::Tweaks(TweaksMessage::Toggle(id.clone(), true))),
+                (t(app.language, Msg::SetOff), Message::Tweaks(TweaksMessage::Toggle(id, false))),
             ];
-            let state = Choice { value: String::new(), label: t(app.language, Msg::StatusPartly).into() };
-            (None, select(p, options, Some(state), move |choice: Choice| {
-                Message::Tweaks(TweaksMessage::Toggle(id.clone(), choice.value == "on"))
-            }), None)
+            (None, button_group(p, actions), None)
         }
         TweakKind::Check => {
             let selected = app.selected_tweaks.contains(&tweak.id);
@@ -80,18 +77,19 @@ pub(super) fn tweak_row<'a>(app: &'a App, p: Palette, tweak: &'a Tweak) -> El<'a
         trailing = trailing.push(badge(p, t(app.language, Msg::CautionBadge), p.amber));
     }
     if tweak.is_detectable() || matches!(detection, Some(Detection::Unavailable | Detection::Applied)) {
-        match detection {
-            Some(Detection::Applied) => trailing = trailing.push(caption(t(app.language, Msg::StatusApplied), p.green).size(13)),
-            Some(Detection::Partial { matched, total }) if tweak.kind != TweakKind::Toggle => {
-                let label = format!("{} {matched}/{total}", t(app.language, Msg::StatusPartly));
-                let hint = format_2(t(app.language, Msg::MatchingSettings), &matched.to_string(), &total.to_string());
-                trailing = trailing.push(text_hint(
-                    p, caption(label, p.amber).size(13).into(), hint, iced::widget::tooltip::Position::Top,
-                ));
+        let status = match detection {
+            Some(Detection::Applied) => Some((p.green, t(app.language, Msg::StatusApplied).to_owned())),
+            Some(Detection::Partial { matched, total }) => {
+                let detail = format_2(t(app.language, Msg::MatchingSettings), &matched.to_string(), &total.to_string());
+                Some((p.amber, format!("{} · {detail}", t(app.language, Msg::StatusPartly))))
             }
-            Some(Detection::Unknown) => trailing = trailing.push(caption(t(app.language, Msg::StatusReadFailed), p.red)),
-            Some(Detection::Unavailable) => trailing = trailing.push(caption(t(app.language, Msg::StatusUnavailable), p.ink_secondary)),
-            _ => {}
+            Some(Detection::Unknown) => Some((p.red, t(app.language, Msg::StatusReadFailed).to_owned())),
+            Some(Detection::Unavailable) => Some((p.ink_tertiary, t(app.language, Msg::StatusUnavailable).to_owned())),
+            _ => None,
+        };
+        if let Some((color, hint)) = status {
+            let marker = container(dot(color)).center_x(22).center_y(26).into();
+            trailing = trailing.push(text_hint(p, marker, hint, iced::widget::tooltip::Position::Top));
         }
     }
     trailing = trailing.push(control).push(inspect);

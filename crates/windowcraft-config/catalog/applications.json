@@ -308,7 +308,7 @@
   {
     "id": "crystaldiskinfo",
     "name": "CrystalDiskInfo",
-    "category": "Utilities",
+    "category": "Network and system",
     "description": "Storage utility that reads SMART attributes, temperatures and firmware details from hard drives and SSDs.",
     "link": "https://crystalmark.info/en/software/crystaldiskinfo/",
     "foss": true,
@@ -318,7 +318,7 @@
   {
     "id": "crystaldiskmark",
     "name": "CrystalDiskMark",
-    "category": "Utilities",
+    "category": "Network and system",
     "description": "Storage benchmark that tests sequential and random read and write throughput on drives.",
     "link": "https://crystalmark.info/en/software/crystaldiskmark/",
     "foss": true,
@@ -652,7 +652,7 @@
     "link": "https://desktop.github.com/",
     "foss": true,
     "winget": "GitHub.GitHubDesktop",
-    "choco": "git;github-desktop"
+    "choco": "github-desktop"
   },
   {
     "id": "gog",
@@ -791,7 +791,6 @@
     "description": "Shareware download accelerator for Windows that splits files into segments and resumes interrupted transfers.",
     "link": "https://www.internetdownloadmanager.com/",
     "foss": false,
-    "winget": "Tonec.InternetDownloadManager",
     "choco": "internet-download-manager"
   },
   {
@@ -1775,7 +1774,7 @@
     "link": "https://store.steampowered.com/about/",
     "foss": false,
     "winget": "Valve.Steam",
-    "choco": "steam-client"
+    "choco": "steam"
   },
   {
     "id": "roblox",
@@ -1853,8 +1852,7 @@
     "description": "Microsoft's workspace client for group chat, video meetings, voice calls and Microsoft 365 document sharing.",
     "link": "https://www.microsoft.com/en-us/microsoft-teams/group-chat-software",
     "foss": false,
-    "winget": "Microsoft.Teams",
-    "choco": "microsoft-teams"
+    "winget": "Microsoft.Teams"
   },
   {
     "id": "teamviewer",
@@ -2022,8 +2020,7 @@
     "description": "Microsoft runtime DLL package (x86) required by 32-bit Windows programs compiled with MSVC 2015 through 2022.",
     "link": "https://support.microsoft.com/en-us/help/2977003/the-latest-supported-visual-c-downloads",
     "foss": false,
-    "winget": "Microsoft.VCRedist.2015+.x86",
-    "choco": "vcredist2015"
+    "winget": "Microsoft.VCRedist.2015+.x86"
   },
   {
     "id": "vc2015_64",
@@ -2032,8 +2029,7 @@
     "description": "Microsoft runtime DLL package (x64) required by 64-bit Windows programs compiled with MSVC 2015 through 2022.",
     "link": "https://support.microsoft.com/en-us/help/2977003/the-latest-supported-visual-c-downloads",
     "foss": false,
-    "winget": "Microsoft.VCRedist.2015+.x64",
-    "choco": "vcredist2015"
+    "winget": "Microsoft.VCRedist.2015+.x64"
   },
   {
     "id": "ventoy",
@@ -2160,7 +2156,7 @@
     "link": "https://devolutions.net/unigetui/",
     "foss": true,
     "winget": "Devolutions.UniGetUI",
-    "choco": "wingetui"
+    "choco": "unigetui"
   },
   {
     "id": "winrar",

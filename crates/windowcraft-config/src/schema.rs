@@ -173,7 +173,7 @@ impl NativeOp {
             Self::UnblockDirectory { path } => format!("Remove DENY for S-1-1-0 on {path}"),
             Self::TempCleanup => "Parallel delete of %TEMP% and %SystemRoot%\\Temp, skipping locked files".into(),
             Self::DiskCleanup => "cleanmgr /VERYLOWDISK".into(),
-            Self::ResetComponentBase => "DISM /Online /Cleanup-Image /StartComponentCleanup /ResetBase".into(),
+            Self::ResetComponentBase => "DISM /Online /Cleanup-Image /StartComponentCleanup /ResetBase /NoRestart".into(),
             Self::RestorePoint => "SRSetRestorePointW \"WindowCraft Automatic Restore Point\"".into(),
             Self::BitlockerDecrypt => "Win32_EncryptableVolume.Decrypt on the system drive".into(),
             Self::RemoveEdge => "Edge setup.exe --uninstall --system-level".into(),

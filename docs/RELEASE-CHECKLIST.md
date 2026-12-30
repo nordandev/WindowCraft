@@ -1,6 +1,14 @@
 <!-- Made by Nordan -->
 # Release checklist
 
+## WindowCraft 2.3.0
+
+The first x64 release test run passed 807 tests and skipped 52 opt-in tests. Clippy passed with warnings treated as errors. The last cleanup changes landed during compilation. Use the GitHub Actions results for the final commit and both sets of packages. See the [release notes](RELEASE-NOTES-2.3.0.md).
+
+On Windows 11 Pro x64 build 26300.10251 in WCTest, the first folder menu opened in 5.5 seconds before any tweaks. The next baseline run waited for the menu to close between clicks. All 30 attempts across two folders and a file opened in 400 ms or less. The test stopped before applying Standard. Neither the menu after restart nor System Restore after disk cleanup was verified. The full ISO build and boot test did not run.
+
+The Windows workflow checks both architectures, runs the release tests and renders the interface before packaging. The installer jobs use separate x64 and ARM64 runners. They check the portable app and the upgrade and removal paths for MSI and Setup.
+
 ## WindowCraft 2.2.6
 
 The Windows x64 release tests passed 775 checks and skipped 52 opt-in tests. Clippy passed with warnings treated as errors. The Windows ARM64 cross-check covered all targets. The locked x64 release build passed after the tests. See the [release notes](RELEASE-NOTES-2.2.6.md) and [performance review](PERFORMANCE-2.2.6.md).
@@ -213,9 +221,7 @@ Check the commit and the tag separately. The Release workflow runs CI again befo
 - [ ] 100%, 150% and 200% scaling, plus a small window at the 980 by 600 minimum.
 - [ ] Light mode, dark mode, high contrast, and transparency turned off.
 - [ ] An English Windows. All development happened on a Polish one.
-- [ ] Check the full application with a keyboard and Narrator. The first-start questions accept number keys, Enter and Escape.
-- [x] Introduction and page tips in the VM, 2026-11-09: first start, answers, Start, eight mouse
-      clicks on the tips and a second start in all eight languages, 153 of 153 checks.
+- [ ] Check the full application with a keyboard and Narrator. Verify page tips on first launch, dismissal with Escape, Reset in Settings and persistence after a restart in all eight languages.
 
 ### Trust
 

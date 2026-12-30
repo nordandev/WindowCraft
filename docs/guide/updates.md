@@ -10,12 +10,18 @@ The Active badge is an estimate based on three registry values. WindowCraft chec
 
 | Mode | Policy entries | Effect |
 | --- | ---: | --- |
-| Default | 13 | Removes the policy and preference values listed below, restores startup types and enables update tasks where Windows allows it. |
-| Security / Recommended | 13 | Requests a 365-day feature update delay and a four-day quality update delay. Excludes drivers and requests that Windows avoid restarting while a user is signed in. |
-| Stay on this Windows version (security updates) | 9 | Targets the current Windows 11 release. Keeps driver restrictions and existing quality deferrals. Check that Microsoft still supports the release. |
+| Default | 14 | Removes the policy and preference values listed below, restores startup types and enables update tasks where Windows allows it. |
+| Security / Recommended | 14 | Excludes drivers, requests a 365-day feature update delay and a four-day quality update delay, and asks Windows to notify you before installation. |
+| Stay on this Windows version (security updates) | 10 | Targets the current Windows 11 release. Keeps driver restrictions and existing quality deferrals. Requests a notification before installation. Check that Microsoft still supports the release. |
 | Disable ALL Updates | 1 | Requests that Windows stop automatic updates, stops and disables the update services, disables available tasks and clears the update cache. This can prevent security fixes from reaching the PC. |
 
-WindowCraft asks for confirmation before disabling updates. Unattended `--run` refuses that mode. Rolling back restores the recorded settings but cannot bring back deleted files from `%SystemRoot%\SoftwareDistribution`. The result includes a count of skipped files.
+Security and Stay on this version request [automatic downloads with a notification before installation](https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings). Check Windows Update for downloads that need your approval. [Other restart policies and deadlines](https://learn.microsoft.com/en-us/windows/deployment/update/waas-restart) can still apply.
+
+Windows Home may ignore the driver, deferral and target release settings. Microsoft lists the [editions that support each policy](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#deferqualityupdatesperiodindays).
+
+WindowCraft asks for confirmation before disabling updates. [Microsoft Store downloads](https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/troubleshooting-microsoft-store-apps-download-failure) may stall while updates are disabled. Unattended `--run` refuses that mode. Rolling back restores the recorded settings but cannot bring back deleted files from `%SystemRoot%\SoftwareDistribution`. The result includes a count of skipped files.
+
+Default cannot undo the Turn off Windows Update group on custom installation media. The group also changes update servers and the Windows Update Medic Service.
 
 The separate [device metadata tweak](tweaks.md) controls `PreventDeviceMetadataFromNetwork`. Changing update modes leaves that policy alone.
 
@@ -34,7 +40,8 @@ The first eight rows are under `HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows
 | `TargetReleaseVersion` | Remove | Remove | 1 | Keep |
 | `TargetReleaseVersionInfo` | Remove | Remove | Current DisplayVersion | Keep |
 | `AU\NoAutoUpdate` | Remove | Remove | Remove | 1 |
-| `AU\NoAutoRebootWithLoggedOnUsers` | Remove | 1 | 1 | Keep |
+| `AU\AUOptions` | Remove | 3 | 3 | Keep |
+| `AU\NoAutoRebootWithLoggedOnUsers` | Remove | Remove | Remove | Keep |
 | `DontSearchWindowsUpdate` | Remove | 1 | 1 | Keep |
 | `UX\Settings\DeferFeatureUpdatesPeriodInDays` | Remove | 365 | Keep | Keep |
 | `UX\Settings\DeferQualityUpdatesPeriodInDays` | Remove | 4 | Keep | Keep |

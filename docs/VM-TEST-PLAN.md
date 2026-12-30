@@ -247,7 +247,7 @@ WindowCraft hard-blocks disabling seven critical services (`RpcSs`, `DcomLaunch`
   - `DeferFeatureUpdates` = `0x1`, `DeferFeatureUpdatesPeriodInDays` = `0x16d` (`365`)
   - `DeferQualityUpdates` = `0x1`, `DeferQualityUpdatesPeriodInDays` = `0x4` (`4`)
   - `ExcludeWUDriversInQualityUpdate` = `0x1`
-  - `AU\NoAutoRebootWithLoggedOnUsers` = `0x1`
+  - `AU\AUOptions` = `0x3`. `AU\NoAutoRebootWithLoggedOnUsers` is absent. Check the same values with Stay on this Windows version. Default removes both.
   - `DontSearchWindowsUpdate` = `0x1`
   - Check that `PreventDeviceMetadataFromNetwork` kept its original value. Apply Stay on this Windows version and compare the target with the VM's `DisplayVersion`. Check the [mode table](guide/updates.md) before returning to Security.
 
@@ -341,7 +341,8 @@ The live test builds without a first-logon app. To test the app bundle, use the 
   - `autounattend.xml` contains `<Key>/IMAGE/INDEX</Key>`, `<Value>1</Value>`, and `HideOnlineAccountScreens`, and does not contain `DiskConfiguration`, `WillWipeDisk`, `<ProductKey>`, `<Password>`, or `AutoLogon`.
   - `sources\ei.cfg` contains `[EditionID]` followed by the selected edition ID and `[Channel]` `Retail`.
   - `sources\PID.txt` returns `False`.
-  - `SetupComplete.cmd` exists, deletes `NoAutoUpdate` unless `windows-update` was removed, and writes dark mode values into `Users\Default\NTUSER.DAT` when enabled.
+  - `SetupComplete.cmd` and the first logon command both check `WindowCraftOobePause` before deleting the temporary `NoAutoUpdate` value. Neither removes an existing policy. With the `windows-update` group selected, neither command changes the policy. Check that the first successful cleanup removes the marker under `HKLM\SYSTEM\Setup`.
+  - When dark mode is enabled, `SetupComplete.cmd` writes the theme values into `Users\Default\NTUSER.DAT`.
   - `sources\$OEM$\$$\Setup\Scripts\WindowCraft\` contains `profile.json` and `windowcraft.exe` when `Bundle selected applications` was enabled.
 - [ ] Verify `report.json` next to the ISO (and in `%LOCALAPPDATA%\WindowCraft\iso\report.json`) has `iso_sha256` equal to the SHA-256 of the built ISO:
   ```powershell

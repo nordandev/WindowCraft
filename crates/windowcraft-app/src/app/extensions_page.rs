@@ -15,6 +15,9 @@ pub enum ExtensionMessage {
     Run(String),
     /// The id, the value picked in the list, and the files.
     FilesPicked(String, Option<String>, Vec<PathBuf>),
+    FormatGroup(usize),
+    Convert(String),
+    CancelConversion,
     /// A value picked in the list of an installed extension.
     Choice(String, String),
     /// The text in the link field of an installed extension.
@@ -24,12 +27,79 @@ pub enum ExtensionMessage {
     FolderPicked(Option<PathBuf>),
 }
 
+/// A selection stays local until the user picks a compatible output format.
+pub struct Conversion {
+    files: Vec<PathBuf>,
+    pub groups: Vec<(Msg, Vec<String>)>,
+    pub group: usize,
+}
+
+impl Conversion {
+    pub fn applies_to(listing: &Listing) -> bool {
+        listing.id == "file-converter" && listing.ui.as_ref().is_some_and(|ui| ui.link.is_none() && ui.choices.is_some())
+    }
+
+    fn new(files: Vec<PathBuf>, ui: &extensions::Ui) -> Option<Self> {
+        let inputs = files.iter().map(|file| file.extension()?.to_str().map(str::to_ascii_lowercase)).collect::<Option<BTreeSet<_>>>()?;
+        let mut groups: Vec<(Msg, Vec<String>)> = Vec::new();
+        for option in &ui.choices.as_ref()?.options {
+            let value = option.value.as_str();
+            let patterns = option.patterns.as_deref().unwrap_or(&ui.patterns);
+            if !inputs.iter().all(|ext| {
+                let canonical = match ext.as_str() {
+                    "jpeg" | "jfif" => "jpg",
+                    "tif" => "tiff",
+                    "aif" => "aiff",
+                    "yml" => "yaml",
+                    "ndjson" => "jsonl",
+                    other => other,
+                };
+                canonical != value && patterns.split(';').any(|pattern| pattern.strip_prefix("*.") == Some(ext.as_str()))
+            }) {
+                continue;
+            }
+            let section = match value {
+                "mp3" | "wav" | "aiff" | "flac" | "opus" | "m4a" | "au" | "caf" => Msg::FormatAudio,
+                "mp4" | "mov" | "mkv" | "webm" => Msg::FormatVideo,
+                "json" | "jsonl" | "yaml" | "toml" | "csv" | "tsv" => Msg::FormatData,
+                "pdf" | "html" | "txt" => Msg::FormatDocument,
+                _ => Msg::FormatImage,
+            };
+            if let Some((_, outputs)) = groups.iter_mut().find(|(kind, _)| *kind == section) {
+                outputs.push(value.to_ascii_uppercase());
+            } else {
+                groups.push((section, vec![value.to_ascii_uppercase()]));
+            }
+        }
+        (!groups.is_empty()).then_some(Self { files, groups, group: 0 })
+    }
+
+    pub fn summary(&self) -> String {
+        let name = self.files[0].file_name().unwrap_or_default().to_string_lossy();
+        if self.files.len() == 1 { name.into_owned() } else { format!("{name}  +{}", self.files.len() - 1) }
+    }
+
+    pub fn hint(&self) -> Option<Msg> {
+        let (_, targets) = &self.groups[self.group];
+        if targets.iter().any(|target| target == "SVG") {
+            Some(Msg::FormatSvgHint)
+        } else if targets.iter().any(|target| matches!(target.as_str(), "MP4" | "MKV" | "M4A" | "OPUS")) {
+            Some(Msg::FormatTrackHint)
+        } else if self.files.iter().any(|file| file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))) {
+            Some(Msg::FormatPdfHint)
+        } else {
+            None
+        }
+    }
+}
+
 impl App {
     pub(crate) fn extension_actions_enabled(&self) -> bool {
         !self.extensions_scanning && self.job.is_none()
     }
 
     pub(super) fn refresh_extensions(&mut self) -> Task<Message> {
+        self.conversion = None;
         self.extensions_scanning = true;
         self.extension_scan = self.extension_scan.wrapping_add(1);
         let scan = self.extension_scan;
@@ -121,6 +191,7 @@ impl App {
                 }
                 let tag = self.language.tag();
                 let (title, label) = (extensions::localized(&ui.dialog, tag).to_owned(), extensions::localized(&ui.files, tag).to_owned());
+                let choice = if Conversion::applies_to(&installed.listing) { None } else { choice };
                 let patterns = ui.patterns_for(choice.as_deref()).to_owned();
                 return Task::perform(platform::pick_open_files(title, label, patterns), move |files| {
                     Message::Extension(ExtensionMessage::FilesPicked(id.clone(), choice, files))
@@ -140,22 +211,48 @@ impl App {
                     self.save_folder = Some(folder);
                 }
             }
-            ExtensionMessage::FilesPicked(id, choice, files) => {
-                let Some(installed) = self.installed_extension(&id).cloned() else {
-                    return Task::none();
-                };
-                if files.is_empty() {
+            ExtensionMessage::FormatGroup(index) => {
+                if let Some(pick) = &mut self.conversion && index < pick.groups.len() {
+                    pick.group = index;
+                }
+            }
+            ExtensionMessage::CancelConversion => self.conversion = None,
+            ExtensionMessage::Convert(value) => {
+                let Some(pick) = &self.conversion else { return Task::none() };
+                if !self.extension_actions_enabled() || !pick.groups[pick.group].1.contains(&value) {
                     return Task::none();
                 }
-                let lang = self.language;
-                let label = installed.listing.name(lang.tag()).to_owned();
-                return self.start_job_of_kind(&label, JobKind::ExtensionRun, move |context| {
-                    let target = extensions::Target::Files(&files);
-                    extensions::run(&installed, lang.tag(), choice.as_deref(), target, &context.cancel, |share, step| context.progress(share, step))
-                        .map_err(|error| extension_error(lang, error))
-                });
+                let Some(pick) = self.conversion.take() else { return Task::none() };
+                return self.run_files("file-converter", Some(value.to_ascii_lowercase()), pick.files);
+            }
+            ExtensionMessage::FilesPicked(id, choice, files) => {
+                if files.is_empty() || self.page != Page::Extensions || !self.extension_actions_enabled() {
+                    return Task::none();
+                }
+                if let Some(installed) = self.installed_extension(&id)
+                    && Conversion::applies_to(&installed.listing)
+                    && let Some(ui) = installed.listing.ui.as_ref()
+                {
+                    self.conversion = Conversion::new(files, ui);
+                    if self.conversion.is_none() {
+                        self.show_warning(t(self.language, Msg::FormatIncompatible).to_owned());
+                    }
+                    return Task::none();
+                }
+                return self.run_files(&id, choice, files);
             }
         }
         Task::none()
+    }
+
+    fn run_files(&mut self, id: &str, choice: Option<String>, files: Vec<PathBuf>) -> Task<Message> {
+        let Some(installed) = self.installed_extension(id).cloned() else { return Task::none() };
+        let lang = self.language;
+        let label = installed.listing.name(lang.tag()).to_owned();
+        self.start_job_of_kind(&label, JobKind::ExtensionRun, move |context| {
+            let target = extensions::Target::Files(&files);
+            extensions::run(&installed, lang.tag(), choice.as_deref(), target, &context.cancel, |share, step| context.progress(share, step))
+                .map_err(|error| extension_error(lang, error))
+        })
     }
 }

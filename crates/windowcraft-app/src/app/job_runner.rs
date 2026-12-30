@@ -3,68 +3,104 @@
 
 use super::*;
 
+/// Independent selections can fail separately. A failure to record changes,
+/// a request for elevation or cancellation stops the entire job.
+pub(super) fn run_batch<'a, T>(
+    lang: Language,
+    elevated: bool,
+    context: &JobContext,
+    done: &dyn Fn(&str),
+    items: impl ExactSizeIterator<Item = (&'a str, &'a str, T)>,
+    mut run: impl FnMut(T) -> EngineResult<()>,
+) -> EngineResult<()> {
+    let total = items.len() as f32;
+    let mut failures = 0;
+    let mut first = None;
+    for (index, (id, name, item)) in items.enumerate() {
+        context.cancel.check()?;
+        context.progress(index as f32 / total, name);
+        match run(item) {
+            Ok(()) => done(id),
+            Err(error @ (EngineError::Cancelled | EngineError::Store(_) | EngineError::StoreBusy)) => {
+                return Err(error);
+            }
+            Err(error @ EngineError::NeedsElevation(_)) if !elevated => return Err(error),
+            Err(error) => {
+                // Win32 also returns access denied for a protected item in an elevated process.
+                let detail = match &error {
+                    EngineError::NeedsElevation(target) => format_1(t(lang, Msg::ErrAccessDenied), target),
+                    _ => i18n::error_text(lang, &error),
+                };
+                let message = if detail.contains(name) { detail } else { format!("{name}: {detail}") };
+                context.log(&message);
+                failures += 1;
+                first.get_or_insert(message);
+            }
+        }
+    }
+    match first {
+        Some(message) => Err(batch_failure(lang, failures, message)),
+        None => Ok(()),
+    }
+}
+
 impl App {
     pub(super) fn package_job(&mut self, label: &str, install: bool) -> Task<Message> {
         let manager = self.manager;
-        let apps: Vec<windowcraft_config::App> =
-            self.selected_apps.iter().filter_map(|id| self.catalog.app(id)).cloned().collect();
+        let elevated = self.info.elevated;
         let lang = self.language;
+        let mut apps = Vec::with_capacity(self.selected_apps.len());
+        let mut unavailable = Vec::new();
+        for id in &self.selected_apps {
+            let Some(app) = self.catalog.app(id) else {
+                self.show_engine_error(&EngineError::NotFound(id.clone()));
+                return Task::none();
+            };
+            if manager.package_id(app).is_none() {
+                unavailable.push(app.name.as_str());
+            } else {
+                apps.push(app.clone());
+            }
+        }
+        if !unavailable.is_empty() {
+            self.show_warning(format!("{} ({})", t(lang, Msg::NotAvailableFromSource), unavailable.join(", ")));
+            return Task::none();
+        }
+        if apps.is_empty() {
+            return Task::none();
+        }
         self.start_tracked_job(label, Some(Queue::Apps), move |context, done| {
-            let total = apps.len().max(1) as f32;
-            let mut failure_count = 0;
-            let mut first_error = None;
-            for (index, app) in apps.iter().enumerate() {
-                context.cancel.check()?;
-                context.progress(index as f32 / total, &app.name);
-                let outcome = if install {
+            let items = apps.iter().map(|app| (app.id.as_str(), app.name.as_str(), app));
+            run_batch(lang, elevated, context, done, items, |app| {
+                if install {
                     packages::install(manager, app, &context.cancel, &mut |line| context.log(line))
                 } else {
                     packages::uninstall(manager, app, &context.cancel, &mut |line| context.log(line))
-                };
-                if let Err(error) = outcome {
-                    if matches!(error, EngineError::Cancelled) {
-                        return Err(error);
-                    }
-                    let message = format!("{}: {}", app.name, i18n::error_text(lang, &error));
-                    context.log(&message);
-                    failure_count += 1;
-                    first_error.get_or_insert(message);
-                } else {
-                    done(&app.id);
                 }
-            }
-            if let Some(first) = first_error {
-                Err(batch_failure(lang, failure_count, first))
-            } else {
-                Ok(format_1(t(lang, Msg::NoticeApplicationsProcessed), &apps.len().to_string()))
-            }
+            })?;
+            Ok(format_1(t(lang, Msg::NoticeApplicationsProcessed), &apps.len().to_string()))
         })
     }
 
     pub(super) fn feature_job(&mut self, label: &str, queue: Option<Queue>, features: Vec<Feature>) -> Task<Message> {
         let engine = self.engine.clone();
         let option = self.fix_modes.get("update").cloned();
+        let elevated = self.info.elevated;
         let lang = self.language;
         self.start_tracked_job(label, queue, move |context, done| {
-            let total = features.len().max(1) as f32;
-            let mut scan = None;
-            for (index, feature) in features.iter().enumerate() {
-                context.cancel.check()?;
-                context.progress(index as f32 / total, &feature.name);
-                if feature.apply.contains(&NativeOp::FixSystemScan) {
-                    let results = fixes::system_scan(&context.cancel, |fraction, line| {
-                        context.progress((index as f32 + fraction) / total, line);
-                    })?;
-                    let summary = fixes::scan_summary(&results);
-                    context.log(&summary);
-                    fixes::require_clean(&results)?;
-                    scan = Some(summary);
-                } else {
-                    engine.apply_feature(feature, option.as_deref(), &context.cancel)?;
-                }
+            if let [feature] = features.as_slice() && feature.apply.contains(&NativeOp::FixSystemScan) {
+                let results = fixes::system_scan(&context.cancel, |fraction, line| context.progress(fraction, line))?;
+                let summary = fixes::scan_summary(&results);
+                context.log(&summary);
+                fixes::require_clean(&results)?;
                 done(&feature.id);
+                return Ok(summary);
             }
-            Ok(scan.unwrap_or_else(|| format_1(t(lang, Msg::NoticeItemsCompleted), &features.len().to_string())))
+            let items = features.iter().map(|feature| (feature.id.as_str(), feature.name.as_str(), feature));
+            run_batch(lang, elevated, context, done, items, |feature| {
+                engine.apply_feature(feature, option.as_deref(), &context.cancel).map(drop)
+            })?;
+            Ok(format_1(t(lang, Msg::NoticeItemsCompleted), &features.len().to_string()))
         })
     }
 
@@ -219,5 +255,74 @@ impl App {
                 Task::batch(tasks)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn unavailable_items_do_not_block_later_selections() {
+        let job = jobs::spawn("partial-batch", |context| {
+            let finished = RefCell::new(Vec::new());
+            let items = [("a", "Sandbox", false), ("b", "WSL", true), ("c", "NFS", false)];
+            let done = |id: &str| finished.borrow_mut().push(id.to_owned());
+            let result = run_batch(Language::En, false, context, &done, items.into_iter(), |available| {
+                if available { Ok(()) } else { Err(EngineError::NotFound("component".into())) }
+            });
+            assert_eq!(finished.into_inner(), ["b"]);
+            let message = result.unwrap_err().to_string();
+            assert!(message.contains('2') && message.contains("Sandbox"), "{message}");
+            assert!(context.log.snapshot().iter().any(|line| line.starts_with("NFS: ")));
+            Ok(String::new())
+        });
+        expect_success(job);
+    }
+
+    #[test]
+    fn access_denied_while_elevated_is_a_failure_of_one_item() {
+        let job = jobs::spawn("protected-item", |context| {
+            let items = [("a", "App A", false), ("b", "App B", true)];
+            let finished = RefCell::new(Vec::new());
+            let done = |id: &str| finished.borrow_mut().push(id.to_owned());
+            let result = run_batch(Language::En, true, context, &done, items.into_iter(), |allowed| {
+                if allowed { Ok(()) } else { Err(EngineError::win32("write", "HKLM", 5)) }
+            });
+            assert_eq!(finished.into_inner(), ["b"]);
+            let message = result.unwrap_err().to_string();
+            assert!(message.contains("App A") && message.contains("denied access"), "{message}");
+            Ok(String::new())
+        });
+        expect_success(job);
+    }
+
+    #[test]
+    fn cancellation_and_session_errors_stop_the_queue() {
+        let job = jobs::spawn("stop-batch", |context| {
+            for error in [EngineError::NeedsElevation("HKLM".into()), EngineError::StoreBusy, EngineError::Cancelled] {
+                let mut failure = Some(error);
+                let items = [("a", "A", ()), ("b", "B", ())];
+                let done = |_: &str| panic!("no completed items");
+                let result = run_batch(Language::En, false, context, &done, items.into_iter(), |()| {
+                    Err(failure.take().expect("the next operation must not run"))
+                });
+                assert!(matches!(result, Err(EngineError::NeedsElevation(_) | EngineError::StoreBusy | EngineError::Cancelled)));
+            }
+            Ok(String::new())
+        });
+        expect_success(job);
+    }
+
+    fn expect_success(mut job: jobs::JobHandle) {
+        while let Some(event) = job.events.blocking_recv() {
+            if let JobEvent::Finished { outcome } = event {
+                outcome.expect("batch assertions in the worker");
+                job.join();
+                return;
+            }
+        }
+        panic!("no job result");
     }
 }

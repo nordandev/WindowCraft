@@ -175,10 +175,12 @@ fn sections(app: &App, p: Palette) -> El<'static> {
         let mut rows: Vec<El<'_>> = Vec::new();
         for item in app.catalog.apps.iter().filter(|item| item.category == category) {
             let selected = app.selected_apps.contains(&item.id);
-            let package = match app.manager {
-                PackageManager::Winget => item.winget.as_deref(),
-                PackageManager::Chocolatey => item.choco.as_deref(),
-            };
+            let package = app.manager.package_id(item);
+            // A selection made before a source change or imported from a
+            // profile stays visible until the user clears it.
+            if package.is_none() && !selected {
+                continue;
+            }
             let mut trailing = Row::new().spacing(8).align_y(Alignment::Center);
             if let Some(installed) = app.installed.get(&item.id) {
                 let latest = item.winget.as_ref().and_then(|id| app.upgrades.get(id));
@@ -202,7 +204,9 @@ fn sections(app: &App, p: Palette) -> El<'static> {
                 Some(Message::Apps(AppsMessage::Toggled(item.id.clone()))),
             ));
         }
-        sections = sections.push(group_titled(p, category.to_owned(), rows));
+        if !rows.is_empty() {
+            sections = sections.push(group_titled(p, category.to_owned(), rows));
+        }
     }
     sections.into()
 }

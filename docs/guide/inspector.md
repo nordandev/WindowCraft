@@ -103,8 +103,8 @@ The table below lists the 17 built-in targets.
 
 | Target | Folders | Note |
 | --- | --- | --- |
-| User temporary files | `%TEMP%` |  |
-| System temporary files | `%SystemRoot%\Temp` | Requires administrator rights for protected system files |
+| User temporary files | `%TEMP%` | Keeps `remoteIpMoProxy_*` PowerShell modules |
+| System temporary files | `%SystemRoot%\Temp` | Keeps the same PowerShell modules. Protected files require administrator rights. |
 | CBS and DISM logs | `%SystemRoot%\Logs\CBS`, `%SystemRoot%\Logs\DISM` | Requires administrator rights |
 | Minidump files | `%SystemRoot%\Minidump` | Requires administrator rights |
 | Delivery Optimization cache | `%SystemRoot%\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache` | System group; requires administrator rights |

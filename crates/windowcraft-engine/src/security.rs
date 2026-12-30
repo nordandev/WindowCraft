@@ -108,6 +108,21 @@ fn parse_descriptor(sddl: &str) -> Result<Descriptor> {
     Ok(Descriptor { guard, dacl })
 }
 
+/// Create a new staging folder with no interval in which other users can write.
+/// An existing directory is never reused or given a new owner.
+pub(crate) fn create_admin_dir(path: &Path) -> Result<()> {
+    let descriptor = parse_descriptor("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")?;
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.guard.0,
+        bInheritHandle: BOOL::default(),
+    };
+    let name = name_of(path);
+    // SAFETY: name is terminated and both the attributes and descriptor outlive the call.
+    unsafe { windows::Win32::Storage::FileSystem::CreateDirectoryW(pcwstr(&name), Some(&attributes)) }
+        .map_err(|error| EngineError::windows("CreateDirectoryW", path.display().to_string(), &error))
+}
+
 /// Restores a saved DACL and its inheritance setting.
 pub fn apply_sddl(path: &Path, sddl: &str) -> Result<()> {
     let descriptor = parse_descriptor(sddl)?;

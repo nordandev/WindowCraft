@@ -11,7 +11,7 @@ use crate::theme::*;
 use crate::ui::*;
 use iced::widget::{Column, Row, column, container, mouse_area, opaque, row, scrollable, space, stack, text_input};
 use iced::{Alignment, Border, Color, Length, Padding, mouse};
-use windowcraft_config::{Area, CleanScope, Depth, FeatureKind, Goal, SearchKind, Tweak, TweakGroup, TweakKind};
+use windowcraft_config::{Area, FeatureKind, SearchKind, Tweak, TweakGroup, TweakKind};
 use windowcraft_engine::Detection;
 use windowcraft_engine::autoruns::EntrySource;
 use windowcraft_engine::gaming::InterruptPriority;
@@ -22,7 +22,7 @@ use windowcraft_iso::groups::{self, Mode};
 use windowcraft_iso::msdownload;
 use windowcraft_iso::recipe::{self, Compression};
 
-mod onboarding_view;
+mod tips;
 mod page_apps;
 mod page_tweaks;
 mod page_system;
@@ -34,7 +34,7 @@ mod page_settings;
 mod drawer;
 mod sidebar;
 
-use onboarding_view::*;
+use tips::tip_card;
 use page_apps::*;
 use page_tweaks::*;
 use page_system::*;
@@ -50,7 +50,6 @@ use sidebar::sidebar;
 const DRAWER_GRIP: f32 = 14.0;
 /// The running version, compared with what an extension asks for.
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-
 
 pub fn view(app: &App) -> El<'_> {
     let p = app.palette();
@@ -100,16 +99,13 @@ pub fn view(app: &App) -> El<'_> {
     let workspace = container(columns).width(Length::Fill).height(Length::Fill);
     let mut layers = stack![
         crate::outside::window_input(),
-        press(workspace).inert(app.confirm.is_some() || app.wizard.is_some()),
+        press(workspace).inert(app.confirm.is_some()),
     ];
-    if let Some(area) = app.tip.filter(|_| app.wizard.is_none() && app.confirm.is_none()) {
+    if let Some(area) = app.tip.filter(|_| app.confirm.is_none()) {
         // Under the card: a press anywhere else closes the tip and still
         // reaches the page.
         layers = layers.push(crate::outside::outside(Message::TipDismiss));
         layers = layers.push(tip_card(app, p, area, drawer_width));
-    }
-    if let Some(wizard) = app.wizard {
-        layers = layers.push(press(wizard_view(app, p, wizard)).inert(app.confirm.is_some()));
     }
     if app.confirm.is_some() {
         layers = layers.push(confirm_dialog(app, p));
@@ -347,7 +343,7 @@ fn page_toolbar(app: &App, p: Palette) -> El<'_> {
                 // The inspector can leave too little room for four equal tabs.
                 let mut choices = Row::new().spacing(6);
                 for (index, label) in labels.iter().enumerate() {
-                    choices = choices.push(filter_chip(p, (*label).to_owned(), index == app.tab.index(), select(index)));
+                    choices = choices.push(option_button(p, label, index == app.tab.index(), select(index)));
                 }
                 choices.wrap().vertical_spacing(6).into()
             })

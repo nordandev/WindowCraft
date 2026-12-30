@@ -424,25 +424,19 @@ pub fn icon_button<'a>(p: Palette, icon: Icon, on_press: Message) -> El<'a> {
         .into()
 }
 
-pub fn chip<'a>(p: Palette, label: String, active: bool, on_press: Message) -> El<'a> {
-    chip_sized(p, label, active, on_press, CONTROL_HEIGHT, 14.0)
+pub fn option_button<'a>(p: Palette, label: &'a str, active: bool, on_press: Message) -> El<'a> {
+    small_button(p, label, None, if active { Tone::Primary } else { Tone::Secondary }, Some(on_press))
 }
 
-/// Height of the compact chips that filter a list.
-pub const FILTER_HEIGHT: f32 = 26.0;
-
-/// A compact chip for filters over a list, so a row of them takes little room.
+/// Keep application categories compact so they can wrap in a narrow window.
 pub fn filter_chip<'a>(p: Palette, label: String, active: bool, on_press: Message) -> El<'a> {
-    chip_sized(p, label, active, on_press, FILTER_HEIGHT, 10.0)
-}
-
-fn chip_sized<'a>(p: Palette, label: String, active: bool, on_press: Message, height: f32, padding: f32) -> El<'a> {
+    let height = 26.0;
     let (fill, ink, edge) = if active {
         (Color { a: if p.dark { 0.16 } else { 0.10 }, ..p.accent }, p.accent, Color { a: 0.45, ..p.accent })
     } else {
         (p.elevated, p.ink_secondary, p.hairline)
     };
-    press(container(text(label).size(13).color(ink).font(SANS).wrapping(Wrapping::None)).height(height).center_y(height).padding([0.0, padding]).style(move |_| {
+    press(container(text(label).size(13).color(ink).font(SANS).wrapping(Wrapping::None)).height(height).center_y(height).padding([0.0, 10.0]).style(move |_| {
         container::Style {
             background: Some(fill.into()),
             border: Border { color: edge, width: 1.0, radius: (height / 2.0).into() },

@@ -175,6 +175,7 @@ impl App {
                 self.confirm = Some(Confirm::RemoveAppx(self.selected_appx.iter().cloned().collect()));
             }
             TweaksMessage::InstallAppx => {
+                let elevated = self.info.elevated;
                 let packages: Vec<(String, String, Option<String>)> = self
                     .selected_appx
                     .iter()
@@ -183,27 +184,15 @@ impl App {
                     .collect();
                 let engine = self.engine.clone();
                 let lang = self.language;
-                // Only installed packages leave the selection. A package with no
-                // Store id cannot be installed and stays ticked.
                 return self.start_tracked_job(t(lang, Msg::JobInstallingAppx), Some(Queue::Appx), move |context, done| {
-                    let total = packages.len().max(1) as f32;
-                    let mut skipped = Vec::new();
-                    for (index, (id, name, store)) in packages.iter().enumerate() {
-                        context.progress(index as f32 / total, name);
+                    let items = packages.iter().map(|(id, name, store)| (id.as_str(), name.as_str(), (name, store)));
+                    job_runner::run_batch(lang, elevated, context, done, items, |(name, store)| {
                         let Some(store) = store else {
-                            skipped.push(name.as_str());
-                            continue;
+                            return Err(EngineError::Message(format_1(t(lang, Msg::NoticeAppxNoStore), name)));
                         };
-                        engine.native.run(&NativeOp::WingetInstall { id: format!("msstore:{store}") }, &context.cancel)?;
-                        done(id);
-                    }
-                    let count = packages.len() - skipped.len();
-                    let mut notice = format_1(t(lang, Msg::NoticeInstalledPackages), &count.to_string());
-                    if !skipped.is_empty() {
-                        notice.push_str(". ");
-                        notice.push_str(&format_1(t(lang, Msg::NoticeAppxNoStore), &skipped.join(", ")));
-                    }
-                    Ok(notice)
+                        engine.native.run(&NativeOp::WingetInstall { id: format!("msstore:{store}") }, &context.cancel)
+                    })?;
+                    Ok(format_1(t(lang, Msg::NoticeInstalledPackages), &packages.len().to_string()))
                 });
             }
             TweaksMessage::ImportProfile => {
@@ -222,19 +211,18 @@ impl App {
                 if path.is_some() && self.job.is_some() {
                     self.show_warning(t(self.language, Msg::NoticeAnotherOperationRunning).to_owned());
                 } else if let Some(path) = path {
-                    match std::fs::read_to_string(&path)
-                        .map_err(|error| error.to_string())
-                        .and_then(|text| windowcraft_config::import_any(&text, &self.catalog).map_err(|e| e.to_string()))
-                    {
+                    match windowcraft_config::import_file(&path, &self.catalog) {
                         Ok(resolved) => {
                             self.dismiss_notice();
-                            let kept = self.apply_loaded_profile(resolved);
+                            if !self.apply_loaded_profile(resolved) {
+                                return Task::none();
+                            }
                             let mut notice = format_1(t(self.language, Msg::NoticeImported), &path.display().to_string());
                             if let Some(skipped) = self.notice.take() {
                                 notice.push_str(". ");
                                 notice.push_str(&skipped);
                             }
-                            if kept {
+                            if self.imported.update_mode.is_some() || !self.imported.services.is_empty() {
                                 notice.push_str(". ");
                                 notice.push_str(t(self.language, Msg::NoticeImportedKept));
                             }

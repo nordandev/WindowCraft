@@ -219,7 +219,7 @@
     "id": "microsoft-xbox-gaming-overlay",
     "name": "Xbox Game Bar",
     "category": "Xbox",
-    "description": "In-game screen overlay opened with Win+G for recording gameplay clips, adjusting per-app volume, and viewing hardware stats.",
+    "description": "Win+G opens the game overlay. After removal, Windows may ask for an app to open ms-gamebar. Turn off Game DVR first if you do not use recording.",
     "package_id": "Microsoft.XboxGamingOverlay",
     "store_id": "9NZKPSTSNW4P"
   },

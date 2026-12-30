@@ -147,8 +147,8 @@ fn run_gui(cli: cli::Cli) -> ExitCode {
     // Only tiny-skia presents through a GDI surface that keeps its alpha
     // channel, so only it can show Mica. The GPU path draws solid surfaces.
     let mica = !gpu && accessibility.transparency && !accessibility.high_contrast;
-    let guided = cli.open.is_none() && cli.inspect.is_none() && profile.is_none();
-    let start = app::StartView { page, inspect: cli.inspect, profile, language: lang, mica, guided };
+    let allow_tips = cli.open.is_none() && cli.inspect.is_none() && profile.is_none();
+    let start = app::StartView { page, inspect: cli.inspect, profile, language: lang, mica, allow_tips };
     let info = match sysinfo::query() {
         Ok(info) => info,
         Err(error) => return report_fatal(lang, &error.to_string()),
@@ -157,10 +157,7 @@ fn run_gui(cli: cli::Cli) -> ExitCode {
         Ok(engine) => Arc::new(engine),
         Err(error) => return report_fatal(lang, &error.to_string()),
     };
-    std::thread::spawn(|| {
-        windowcraft_engine::app_update::clear_downloads();
-        windowcraft_engine::extensions::remove_legacy_tools();
-    });
+    std::thread::spawn(windowcraft_engine::app_update::clear_downloads);
     let translucent = mica;
 
     let (size, min_size, position) = window_layout(platform::work_area());

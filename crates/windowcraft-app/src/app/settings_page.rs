@@ -22,7 +22,6 @@ pub enum SettingsMessage {
     InstallAppUpdate,
     /// The checked setup, ready to run.
     AppUpdateDownloaded(Result<PathBuf, String>),
-    ShowOnboardingAgain,
     ShowTipsAgain,
 }
 
@@ -152,24 +151,9 @@ impl App {
                     Err(error) => self.app_update = AppUpdate::Failed(error),
                 }
             }
-            // Both buttons are an explicit request, so they also turn guidance
-            // on in a window that a deep link opened.
-            SettingsMessage::ShowOnboardingAgain => {
-                self.settings.onboarding.ask_again();
-                self.save_settings();
-                self.tip = None;
-                self.guided = true;
-                self.wizard = Some(Wizard { step: 0, answers: self.settings.onboarding.answers });
-            }
             SettingsMessage::ShowTipsAgain => {
-                self.guided = true;
-                self.settings.onboarding.reset_tips();
-                // Tips wait for the questions. Questions that are not on screen
-                // count as skipped here, or the tips would never come back.
-                if self.settings.onboarding.wants_questions() && self.wizard.is_none() {
-                    let answers = self.settings.onboarding.answers;
-                    self.settings.onboarding.skip(answers);
-                }
+                self.allow_tips = true;
+                self.settings.tips = windowcraft_config::Tips::default();
                 if self.save_settings() {
                     self.show_notice(t(self.language, Msg::NoticeTipsReset).to_owned());
                 }

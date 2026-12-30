@@ -110,12 +110,19 @@ pub struct Recipe {
 
 impl Default for Recipe {
     fn default() -> Self {
+        Self::new(Mode::Lite)
+    }
+}
+
+impl Recipe {
+    /// Start a new recipe with the preset defaults. Loaded recipes keep their own choices.
+    pub fn new(mode: Mode) -> Self {
         Self {
             format: RECIPE_FORMAT,
-            mode: Mode::Lite,
+            mode,
             base: None,
             groups: Vec::new(),
-            disable_only: Vec::new(),
+            disable_only: preset_disable_only(mode),
             options: BuildOptions::default(),
             compression: Compression::default(),
             iso_size_limit_bytes: None,
@@ -125,6 +132,11 @@ impl Default for Recipe {
             updates: Vec::new(),
         }
     }
+}
+
+/// Lite disables Recall but keeps its feature files available for servicing.
+pub fn preset_disable_only(mode: Mode) -> Vec<String> {
+    if mode == Mode::Lite { vec!["recall".to_owned()] } else { Vec::new() }
 }
 
 /// Errors returned when loading or validating a recipe.
@@ -451,9 +463,8 @@ mod tests {
             make_group("remove-webview", &["keep-webview"]),
         ];
         let conflicting = Recipe {
-            mode: Mode::Custom,
             groups: vec!["keep-webview".to_owned(), "remove-webview".to_owned()],
-            ..Recipe::default()
+            ..Recipe::new(Mode::Custom)
         };
         let error = validate_with_catalog(&conflicting, &mock_catalog)
             .expect_err("conflicting groups must fail validation");

@@ -8,14 +8,14 @@
 
 pub mod catalog;
 pub mod localize;
-pub mod onboarding;
 pub mod profile;
 pub mod schema;
 pub mod search;
+pub mod tips;
 pub mod validate;
 
 pub use catalog::Catalog;
-pub use onboarding::{Answers, Area, CleanScope, Depth, Goal, Onboarding, OnboardingError, StartPlan};
-pub use profile::{Profile, ProfileError, ResolvedProfile, import_any, parse_json};
+pub use profile::{Profile, ProfileError, ResolvedProfile, import_any, import_file, parse_json};
 pub use schema::*;
 pub use search::{SearchHit, SearchIndex, SearchKind, search};
+pub use tips::{Area, Tips};

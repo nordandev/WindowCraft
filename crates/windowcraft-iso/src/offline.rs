@@ -386,6 +386,7 @@ pub fn apply_groups(
     media: &Path,
     scratch: &Path,
     recipe: &Recipe,
+    image_build: &str,
     language: &str,
     install_drivers: &[DriverPackage],
     existing_deferred: &[String],
@@ -582,7 +583,7 @@ pub fn apply_groups(
     }
 
     // Phase 5: Offline registry hives (services Start=4 and registry ops; BootSystem kept for stage 9).
-    let hives = ImageHives::load(mount, false)?;
+    let hives = ImageHives::load(mount)?;
     for (index, group) in selected.iter().enumerate() {
         context.cancel.check().map_err(IsoError::Engine)?;
         let group_counts = &mut counts[index];
@@ -598,7 +599,7 @@ pub fn apply_groups(
             }
         }
 
-        for op in &group.registry {
+        for op in group.registry_for_build(image_build) {
             if op.hive() == Hive::BootSystem {
                 continue;
             }

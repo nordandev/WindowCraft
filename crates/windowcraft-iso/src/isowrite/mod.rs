@@ -306,6 +306,8 @@ pub(crate) fn write_iso_with_extent_limit(
     let plan = IsoPlan::build(media, options, max_extent_bytes, cancel)?;
     let time = BuildTime::now_utc();
     let total_bytes = plan.total_bytes();
+    crate::preflight::paths::check_output_space(output, total_bytes)
+        .map_err(|issue| IsoError::Preflight(vec![issue]))?;
     publish_file(output, cancel, |file, partial| {
         let buffered = BufWriter::with_capacity(IO_BUFFER_BYTES, file);
         let mut writer = SectorWriter::new(buffered, partial.display().to_string());

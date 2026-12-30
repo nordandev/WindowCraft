@@ -135,30 +135,22 @@ pub struct ImageHives {
     pub system: LoadedHive,
     pub default: LoadedHive,
     pub ntuser: LoadedHive,
-    pub components: Option<LoadedHive>,
 }
 
 impl ImageHives {
-    /// Loads `SOFTWARE`, `SYSTEM`, `DEFAULT`, `Users\Default\NTUSER.DAT`, and
-    /// optionally `COMPONENTS` from `mount` under `WC<pid>_*` names.
-    pub fn load(mount: &Path, with_components: bool) -> Result<Self> {
+    pub fn load(mount: &Path) -> Result<Self> {
         let prefix = format!("WC{}", std::process::id());
         let config = mount.join(r"Windows\System32\config");
         let software = LoadedHive::load(&config.join("SOFTWARE"), &format!("{prefix}_SOFTWARE"))?;
         let system = LoadedHive::load(&config.join("SYSTEM"), &format!("{prefix}_SYSTEM"))?;
         let default = LoadedHive::load(&config.join("DEFAULT"), &format!("{prefix}_DEFAULT"))?;
         let ntuser = LoadedHive::load(&mount.join(r"Users\Default\NTUSER.DAT"), &format!("{prefix}_NTUSER"))?;
-        let components = if with_components {
-            Some(LoadedHive::load(&config.join("COMPONENTS"), &format!("{prefix}_COMPONENTS"))?)
-        } else {
-            None
-        };
-        Ok(Self { software, system, default, ntuser, components })
+        Ok(Self { software, system, default, ntuser })
     }
 
     /// Unloads every loaded hive and returns the first error if any failed.
     pub fn unload(self) -> Result<()> {
-        let Self { software, system, default, ntuser, components } = self;
+        let Self { software, system, default, ntuser } = self;
         let mut first_error = None;
         let mut record = |result: Result<()>| {
             if let Err(error) = result
@@ -167,9 +159,6 @@ impl ImageHives {
                 first_error = Some(error);
             }
         };
-        if let Some(components) = components {
-            record(components.unload());
-        }
         record(ntuser.unload());
         record(default.unload());
         record(system.unload());

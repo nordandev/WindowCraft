@@ -11,12 +11,14 @@ use crate::wim::{ImageInfo, WimFile};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumeInformationW, GetVolumePathNameW};
+use windows::Win32::Storage::FileSystem::{
+    GetDiskFreeSpaceExW, GetVolumeInformationW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
+};
 use windowcraft_engine::dism::cleanup_mountpoints;
 use windowcraft_engine::dism_exe::{dism_exe, dism_version};
 use windowcraft_engine::offline_hive::unload_stale_hives;
 use windowcraft_engine::sysinfo::is_elevated;
-use windowcraft_engine::win::{from_wide, pcwstr, wide};
+use windowcraft_engine::win::{from_wide, pcwstr, system32, wide};
 
 /// Minimum DISM build required to service Windows 11 24H2 (26100) and newer images.
 pub const MIN_DISM_BUILD_FOR_26100: u16 = 26_100;
@@ -40,6 +42,8 @@ pub enum PreflightIssue {
     ServerEdition { edition_id: String },
     InvalidRecipe { detail: String },
     UpdateMissing { path: String },
+    MissingWingetApps { names: String },
+    ProfileArchitecture { app: String, image: String },
     CleanupFailed { detail: String },
 }
 
@@ -58,7 +62,7 @@ impl PreflightIssue {
             Self::InsufficientSpace { required_bytes, available_bytes } => {
                 format!(
                     "Need at least {} MiB free on the work drive, only {} MiB available.",
-                    required_bytes >> 20,
+                    required_bytes.div_ceil(1 << 20),
                     available_bytes >> 20
                 )
             }
@@ -75,9 +79,29 @@ impl PreflightIssue {
             Self::ServerEdition { edition_id } => format!("Windows Server edition {edition_id} is not supported."),
             Self::InvalidRecipe { detail } => format!("Recipe is invalid: {detail}"),
             Self::UpdateMissing { path } => format!("Update file not found: {path}"),
+            Self::MissingWingetApps { names } => format!("WinGet cannot install {names} at first logon."),
+            Self::ProfileArchitecture { app, image } => {
+                format!("WindowCraft for {app} cannot run the bundled profile on {image}. Use WindowCraft for {image} or omit the profile.")
+            }
             Self::CleanupFailed { detail } => format!("Failed to clean stale mounts or hives: {detail}"),
         }
     }
+}
+
+pub(crate) const APP_ARCH: &str = if cfg!(target_arch = "aarch64") { "ARM64" } else if cfg!(target_arch = "x86_64") { "x64" } else { "x86" };
+
+// Setup runs a copy of the current executable at first logon. Windows 11
+// on ARM64 can run the x64 build, but x64 Windows cannot run an ARM64 exe.
+pub(crate) fn profile_architecture(app: &str, image: &str) -> Option<PreflightIssue> {
+    let incompatible = (app == "ARM64" && image.eq_ignore_ascii_case("x64"))
+        || (app != "x86" && image.eq_ignore_ascii_case("x86"));
+    incompatible.then(|| PreflightIssue::ProfileArchitecture { app: app.to_owned(), image: image.to_owned() })
+}
+
+pub(crate) fn dism_api_build() -> windowcraft_engine::Result<u16> {
+    // DismSession and MountedImage load this DLL from System32, even when
+    // the command line tools come from a newer Windows ADK.
+    dism_version(&system32("dismapi.dll")).map(|(_, _, build, _)| build)
 }
 
 pub(crate) fn check_edition(selected: Option<&ImageInfo>, actual: &ImageInfo) -> crate::error::Result<()> {
@@ -101,6 +125,7 @@ pub struct PreflightFacts {
     pub available_bytes: Option<u64>,
     pub source_iso_exists: bool,
     pub source_iso_bytes: u64,
+    pub write_iso_on_work_volume: bool,
     pub updates_total_bytes: u64,
     pub missing_updates: Vec<String>,
     pub recipe_error: Option<String>,
@@ -114,7 +139,7 @@ pub struct PreflightFacts {
     pub image_build: Option<u32>,
 }
 
-/// Minimum free space needed on the work volume: 2x ISO size plus 3x total updates.
+/// Space for working files before accounting for the finished ISO.
 pub fn required_free_bytes(source_iso_bytes: u64, updates_total_bytes: u64) -> u64 {
     source_iso_bytes.saturating_mul(2).saturating_add(updates_total_bytes.saturating_mul(3))
 }
@@ -141,7 +166,10 @@ pub fn evaluate(facts: &PreflightFacts) -> Vec<PreflightIssue> {
         None => issues.push(PreflightIssue::WorkNotNtfs { filesystem: "unknown".to_owned() }),
     }
 
-    let required = required_free_bytes(facts.source_iso_bytes, facts.updates_total_bytes);
+    let mut required = required_free_bytes(facts.source_iso_bytes, facts.updates_total_bytes);
+    if facts.write_iso_on_work_volume {
+        required = required.saturating_add(facts.source_iso_bytes);
+    }
     match facts.available_bytes {
         Some(available) if available >= required => {}
         Some(available) => {
@@ -200,14 +228,39 @@ fn existing_anchor(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Reads the ASCII file system name (`"NTFS"`, `"FAT32"`, `"exFAT"`, ...) for `path`'s volume.
-pub fn volume_filesystem(path: &Path) -> Option<String> {
-    let anchor = existing_anchor(path);
+fn volume_root(path: &Path) -> Option<[u16; 260]> {
+    let anchor = existing_anchor(&std::path::absolute(path).ok()?);
     let wide_anchor = wide(&anchor);
     let mut volume_root = [0u16; 260];
     // SAFETY: `wide_anchor` is null-terminated and `volume_root` is writable for its full length.
     unsafe { GetVolumePathNameW(pcwstr(&wide_anchor), &mut volume_root) }.ok()?;
+    Some(volume_root)
+}
 
+fn volume_id(path: &Path) -> Option<String> {
+    let root = volume_root(path)?;
+    let mut name = [0u16; 50];
+    // SAFETY: GetVolumePathNameW returned a terminated mount point. The output is writable.
+    match unsafe { GetVolumeNameForVolumeMountPointW(pcwstr(&root), &mut name) } {
+        Ok(()) => Some(from_wide(&name)),
+        Err(_) => Some(from_wide(&root)), // Network shares can lack a volume GUID.
+    }
+}
+
+pub(crate) fn same_volume(work: &Path, output: &Path) -> bool {
+    let (Some(a), Some(b)) = (volume_id(work), volume_id(output)) else { return false };
+    a.eq_ignore_ascii_case(&b)
+}
+
+fn writes_iso_on_work_volume(work: &Path, output: &Path, limit: Option<u64>) -> bool {
+    // USB builds stop at the media tree. With a size limit the entire ISO is
+    // written to work/oversized.iso before the actual size can be compared.
+    !output.as_os_str().is_empty() && (limit.is_some() || same_volume(work, output))
+}
+
+/// Reads the file system name for the volume containing this path.
+pub fn volume_filesystem(path: &Path) -> Option<String> {
+    let volume_root = volume_root(path)?;
     let mut fs_name = [0u16; 64];
     // SAFETY: `volume_root` holds the null-terminated volume path written above; `fs_name` is writable.
     unsafe { GetVolumeInformationW(pcwstr(&volume_root), None, None, None, None, Some(&mut fs_name)) }.ok()?;
@@ -305,6 +358,7 @@ fn gather_facts(request: &BuildRequest, work: &Path) -> (PreflightFacts, Option<
         available_bytes,
         source_iso_exists,
         source_iso_bytes,
+        write_iso_on_work_volume: writes_iso_on_work_volume(work, &request.output, request.recipe.iso_size_limit_bytes),
         updates_total_bytes,
         missing_updates,
         recipe_error,
@@ -328,6 +382,12 @@ pub fn preflight(request: &BuildRequest, work: &Path) -> Vec<PreflightIssue> {
 fn checked_facts(request: &BuildRequest, work: &Path) -> (Vec<PreflightIssue>, Option<ImageInfo>) {
     let (facts, image) = gather_facts(request, work);
     let mut issues = evaluate(&facts);
+    if request.profile.is_some()
+        && let Some(chosen) = &image
+        && let Some(issue) = profile_architecture(APP_ARCH, &chosen.architecture)
+    {
+        issues.push(issue);
+    }
     let bytes = facts.source_iso_bytes.min(request.recipe.iso_size_limit_bytes.unwrap_or(u64::MAX));
     if let Err(issue) = paths::check(work, &request.source_iso, &request.recipe.updates, &request.output, bytes) {
         issues.push(issue);
@@ -368,6 +428,7 @@ mod tests {
             available_bytes: Some(30_000_000_000),
             source_iso_exists: true,
             source_iso_bytes: 5_000_000_000,
+            write_iso_on_work_volume: false,
             updates_total_bytes: 1_000_000_000,
             missing_updates: Vec::new(),
             recipe_error: None,
@@ -425,6 +486,26 @@ mod tests {
             evaluate(&short),
             vec![PreflightIssue::InsufficientSpace { required_bytes: required, available_bytes: required - 1 }]
         );
+    }
+
+    #[test]
+    fn iso_output_and_work_files_must_fit_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        let output = dir.path().join("output").join("new.iso");
+        assert!(writes_iso_on_work_volume(&work, &output, None));
+        assert!(writes_iso_on_work_volume(&work, Path::new("other.iso"), Some(1)));
+        assert!(!writes_iso_on_work_volume(&work, Path::new(""), Some(1)));
+        let mut facts = PreflightFacts {
+            available_bytes: Some(13_000_000_000), write_iso_on_work_volume: true, ..passing_facts()
+        };
+        assert_eq!(evaluate(&facts), [PreflightIssue::InsufficientSpace {
+            required_bytes: 18_000_000_000, available_bytes: 13_000_000_000,
+        }]);
+        facts.available_bytes = Some(18_000_000_000);
+        assert!(evaluate(&facts).is_empty());
+        facts.source_iso_bytes = u64::MAX;
+        assert!(matches!(evaluate(&facts).as_slice(), [PreflightIssue::InsufficientSpace { required_bytes: u64::MAX, .. }]));
     }
 
     #[test]

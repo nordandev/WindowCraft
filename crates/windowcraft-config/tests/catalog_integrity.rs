@@ -15,9 +15,23 @@ fn catalog_has_no_structural_problems() {
 }
 
 #[test]
+fn permanent_cleanup_steps_require_confirmation_and_stay_separate() {
+    let catalog = catalog();
+    for id in ["delete-temp-files", "disk-cleanup", "reset-component-base"] {
+        let tweak = catalog.tweak(id).unwrap();
+        assert!(tweak.irreversible && tweak.requires_confirmation(), "{id}");
+        assert_eq!(catalog.presets.standard.iter().any(|entry| entry == id), id == "delete-temp-files", "{id}");
+    }
+    assert!(matches!(catalog.tweak("disk-cleanup").unwrap().apply.as_slice(), [NativeOp::DiskCleanup]));
+    assert!(matches!(catalog.tweak("reset-component-base").unwrap().apply.as_slice(), [NativeOp::ResetComponentBase]));
+}
+
+#[test]
 fn application_counts_match_specification() {
     let catalog = catalog();
     assert_eq!(catalog.apps.len(), 239);
+    assert_eq!(catalog.apps.iter().filter(|app| app.winget.is_some()).count(), 238);
+    assert_eq!(catalog.apps.iter().filter(|app| app.choco.is_some()).count(), 217);
     let mut counts = BTreeMap::new();
     for app in &catalog.apps {
         *counts.entry(app.category.as_str()).or_insert(0) += 1;
@@ -30,11 +44,35 @@ fn application_counts_match_specification() {
         ("Games", 17),
         ("Media", 21),
         ("Microsoft and runtimes", 19),
-        ("Network and system", 24),
+        ("Network and system", 26),
         ("Self-hosted", 12),
-        ("Utilities", 53),
+        ("Utilities", 51),
     ];
     assert_eq!(counts, expected.into_iter().collect());
+    for id in ["cpuz", "systeminformer", "crystaldiskinfo", "crystaldiskmark"] {
+        assert_eq!(catalog.app(id).unwrap().category, "Network and system");
+    }
+}
+
+#[test]
+fn update_modes_request_install_notifications_and_clear_the_legacy_restart_policy() {
+    let catalog = catalog();
+    for (mode, expected) in [("default", "<RemoveEntry>"), ("security", "3"), ("pin-version", "3")] {
+        let mode = catalog.update_mode(mode).unwrap();
+        let value = |name: &str| mode.registry.iter()
+            .find(|entry| entry.path.ends_with(r"\WindowsUpdate\AU") && entry.name == name)
+            .and_then(|entry| entry.value.as_deref());
+        assert_eq!(value("AUOptions"), Some(expected));
+        assert_eq!(value("NoAutoRebootWithLoggedOnUsers"), Some("<RemoveEntry>"));
+    }
+}
+
+#[test]
+fn home_and_gallery_refresh_explorer_in_both_directions() {
+    let catalog = catalog();
+    let tweak = catalog.tweak("remove-home-and-gallery").unwrap();
+    assert_eq!(tweak.apply, [NativeOp::RestartExplorer]);
+    assert_eq!(tweak.undo, [NativeOp::RestartExplorer]);
 }
 
 #[test]

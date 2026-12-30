@@ -9,13 +9,15 @@ use crate::executor::NativeRunner;
 use crate::jobs::CancelToken;
 use crate::process::{run, run_ok};
 use crate::registry::{RegPath, RegistryScope};
-use crate::security::{AclGuard, SID_ADMINISTRATORS, SID_EVERYONE, add_deny, delete_mask, rights_mask};
+use crate::security::{SID_EVERYONE, add_deny, rights_mask};
+use crate::services::{RunState, ScmBackend, ServiceBackend};
 use crate::win::{expand_env, system32};
 use crate::{appx, dns, fixes, packages, power, shell, sysinfo, tasks, wmi};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windowcraft_config::{AclRights, App, NativeOp};
 
+pub(crate) mod onedrive;
 pub(crate) mod state;
 
 const SHORT: Duration = Duration::from_secs(120);
@@ -65,17 +67,12 @@ pub(crate) fn remove_empty_directory(path: &Path) -> Result<()> {
 }
 
 fn find_edge_setup(application: &Path) -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = std::fs::read_dir(application)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path().join(r"Installer\setup.exe"))
-        .filter(|path| path.exists())
-        .collect();
-    candidates.sort_by_key(|path| {
-        path.ancestors().nth(2).and_then(Path::file_name).unwrap_or_default()
-            .to_string_lossy().split('.').filter_map(|s| s.parse::<u32>().ok()).collect::<Vec<_>>()
-    });
-    candidates.pop()
+    std::fs::read_dir(application).ok()?.flatten().filter_map(|entry| {
+        let version = entry.file_name().to_str()?.split('.').map(str::parse::<u32>)
+            .collect::<std::result::Result<Vec<_>, _>>().ok()?;
+        let setup = entry.path().join(r"Installer\setup.exe");
+        setup.is_file().then_some((version, setup))
+    }).max_by(|a, b| a.0.cmp(&b.0)).map(|(_, setup)| setup)
 }
 
 pub(crate) fn edge_uninstaller_available() -> Result<bool> {
@@ -83,6 +80,10 @@ pub(crate) fn edge_uninstaller_available() -> Result<bool> {
     if !path.join("msedge.exe").is_file() || find_edge_setup(&path).is_none() {
         return Ok(false);
     }
+    edge_removal_allowed()
+}
+
+fn edge_removal_allowed() -> Result<bool> {
     for branch in [r"SOFTWARE\WOW6432Node", "SOFTWARE"] {
         let key = RegPath::parse(&format!(r"HKLM\{branch}\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft Edge"))?;
         if RegistryScope::System.open(&key)?.is_some() {
@@ -94,15 +95,16 @@ pub(crate) fn edge_uninstaller_available() -> Result<bool> {
 }
 
 fn remove_edge(cancel: &CancelToken) -> Result<()> {
-    if !edge_uninstaller_available()? {
-        return Err(EngineError::Unsupported("Windows does not offer Edge removal on this device".into()));
-    }
+    cancel.check()?;
     let root = std::env::var_os("ProgramFiles(x86)").ok_or_else(|| EngineError::NotFound("ProgramFiles(x86)".into()))?;
     let application = PathBuf::from(root).join(r"Microsoft\Edge\Application");
     let browser = application.join("msedge.exe");
     let installed = || browser.try_exists().map_err(|e| EngineError::io(browser.display().to_string(), e));
     if !installed()? {
         return Ok(());
+    }
+    if !edge_removal_allowed()? {
+        return Err(EngineError::Unsupported("Windows does not offer Edge removal on this device".into()));
     }
     let setup = find_edge_setup(&application).ok_or_else(|| EngineError::NotFound("Microsoft Edge uninstaller".into()))?;
     let runtime = PathBuf::from(expand_env(r"%ProgramFiles(x86)%\Microsoft\EdgeWebView\Application"));
@@ -116,26 +118,6 @@ fn remove_edge(cancel: &CancelToken) -> Result<()> {
             "Edge removal was not confirmed. Setup returned code {}. Check Installed apps in Windows Settings.",
             output.code
         )));
-    }
-    Ok(())
-}
-
-pub(crate) fn onedrive_setup() -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os("SystemRoot")?);
-    [root.join(r"System32\OneDriveSetup.exe"), root.join(r"SysWOW64\OneDriveSetup.exe")]
-        .into_iter()
-        .find(|path| path.exists())
-}
-
-/// Uninstalls OneDrive with the user's files shielded by a temporary DENY.
-/// The guard restores the original ACL on success, failure, timeout or panic.
-fn remove_onedrive(cancel: &CancelToken) -> Result<()> {
-    let setup = onedrive_setup().ok_or_else(|| EngineError::NotFound("OneDrive uninstaller".into()))?;
-    let folder = std::env::var_os("OneDrive").map(PathBuf::from).filter(|path| path.is_dir());
-    let guard = folder.as_deref().map(|path| AclGuard::deny(path, SID_ADMINISTRATORS, delete_mask())).transpose()?;
-    run_ok(&setup, &["/uninstall"], cancel, Duration::from_secs(15 * 60))?;
-    if let Some(guard) = guard {
-        guard.restore()?;
     }
     Ok(())
 }
@@ -218,6 +200,25 @@ fn expected_publisher(file: &str, publisher: Option<&str>) -> bool {
         ("OOSU10.exe", Some("O&O Software GmbH")) | ("Autologon.exe", Some("Microsoft Corporation")))
 }
 
+fn configure_nfs(
+    already_stopped: bool,
+    cancel: &CancelToken,
+    mut invoke: impl FnMut(&[&str], &CancelToken) -> Result<()>,
+) -> Result<()> {
+    cancel.check()?;
+    if already_stopped {
+        invoke(&["client", "start"], cancel)?;
+    } else {
+        // Even a failed or cancelled stop may have reached the service.
+        // Finish the restart before honoring cancellation or reporting the stop error.
+        let stopped = invoke(&["client", "stop"], cancel);
+        invoke(&["client", "start"], &CancelToken::new())?;
+        stopped?;
+    }
+    cancel.check()?;
+    invoke(&["client", "localhost", "config", "fileaccess=755", "SecFlavors=+sys", "-krb5", "-krb5i"], cancel)
+}
+
 fn winget_install(id: &str, cancel: &CancelToken) -> Result<()> {
     let app = App {
         id: id.to_owned(),
@@ -244,6 +245,14 @@ impl NativeRunner for SystemRunner {
 
     fn remaining_appx(&self, patterns: &[&str]) -> Result<Option<String>> {
         appx::still_installed(patterns)
+    }
+
+    fn remaining_onedrive(&self) -> Result<Option<PathBuf>> {
+        onedrive::remaining()
+    }
+
+    fn orphaned_onedrive_startup(&self, command: &crate::RegValue) -> Result<bool> {
+        onedrive::orphaned_startup(command)
     }
 
     fn run(&self, op: &NativeOp, cancel: &CancelToken) -> Result<()> {
@@ -278,14 +287,11 @@ impl NativeRunner for SystemRunner {
                 let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned());
                 crate::process::disk_cleanup(&drive, cancel, LONG).map(drop)
             }
-            NativeOp::ResetComponentBase => {
-                let arguments = ["/online", "/Cleanup-Image", "/StartComponentCleanup", "/ResetBase"];
-                run_ok(&system32("Dism.exe"), &arguments, cancel, LONG).map(drop)
-            }
+            NativeOp::ResetComponentBase => crate::dism_exe::reset_component_base(cancel),
             NativeOp::RestorePoint => power::create_restore_point(),
             NativeOp::BitlockerDecrypt => wmi::decrypt_system_volume(),
             NativeOp::RemoveEdge => remove_edge(cancel),
-            NativeOp::RemoveOnedrive => remove_onedrive(cancel),
+            NativeOp::RemoveOnedrive => onedrive::remove(cancel),
             NativeOp::WingetInstall { id } => winget_install(id, cancel),
             NativeOp::ReservedStorage { enabled } => state::set_reserved_storage(*enabled),
             NativeOp::HostsBlock { section, url, sha256 } => {
@@ -342,10 +348,8 @@ impl NativeRunner for SystemRunner {
             }
             NativeOp::NfsConfigure => {
                 let admin = system32("nfsadmin.exe");
-                run(&admin, &["client", "stop"], cancel, SHORT, |_| {})?;
-                run(&admin, &["client", "start"], cancel, SHORT, |_| {})?;
-                let arguments = ["client", "localhost", "config", "fileaccess=755", "SecFlavors=+sys", "-krb5", "-krb5i"];
-                run_ok(&admin, &arguments, cancel, SHORT).map(drop)
+                let stopped = ScmBackend.query("NfsClnt")?.is_some_and(|service| service.state == RunState::Stopped);
+                configure_nfs(stopped, cancel, |args, token| run_ok(&admin, args, token, SHORT).map(drop))
             }
             NativeOp::CreateRegistryBackupTask => tasks::register_daily(
                 tasks::REGISTRY_BACKUP_TASK,
@@ -394,6 +398,58 @@ impl NativeRunner for SystemRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nfs_restart_reports_failures_before_configuration() {
+        for failing in ["stop", "start"] {
+            let mut calls = Vec::new();
+            let result = configure_nfs(false, &CancelToken::new(), |args, _| {
+                calls.push(args[1].to_owned());
+                if args[1] == failing { Err(EngineError::Message(failing.into())) } else { Ok(()) }
+            });
+            assert!(matches!(result, Err(EngineError::Message(message)) if message == failing));
+            assert_eq!(calls, ["stop", "start"]);
+        }
+    }
+
+    #[test]
+    fn nfs_restart_finishes_when_cancelled_after_stop() {
+        let cancel = CancelToken::new();
+        let mut calls = Vec::new();
+        let result = configure_nfs(false, &cancel, |args, token| {
+            token.check()?;
+            calls.push(args[1].to_owned());
+            if args[1] == "stop" {
+                cancel.cancel();
+            }
+            Ok(())
+        });
+        assert!(matches!(result, Err(EngineError::Cancelled)));
+        assert_eq!(calls, ["stop", "start"]);
+    }
+
+    #[test]
+    fn nfs_starts_a_stopped_client_without_stopping_it_again() {
+        let mut calls = Vec::new();
+        configure_nfs(true, &CancelToken::new(), |args, _| {
+            calls.push(args.join(" "));
+            Ok(())
+        }).unwrap();
+        assert_eq!(calls, ["client start", "client localhost config fileaccess=755 SecFlavors=+sys -krb5 -krb5i"]);
+    }
+
+    #[test]
+    fn edge_setup_uses_the_newest_numeric_version_with_an_installer() {
+        let dir = tempfile::tempdir().unwrap();
+        for version in ["1.9.0.0", "1.10.0.1", "99.preview", "1.11.0.0"] {
+            let folder = dir.path().join(version).join("Installer");
+            std::fs::create_dir_all(&folder).unwrap();
+            if version != "1.11.0.0" {
+                std::fs::write(folder.join("setup.exe"), b"fixture").unwrap();
+            }
+        }
+        assert_eq!(find_edge_setup(dir.path()).unwrap(), dir.path().join(r"1.10.0.1\Installer\setup.exe"));
+    }
 
     #[test]
     fn downloads_require_their_own_publisher() {

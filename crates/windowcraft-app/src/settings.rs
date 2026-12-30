@@ -8,7 +8,7 @@
 use crate::app::Appearance;
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use windowcraft_config::Onboarding;
+use windowcraft_config::Tips;
 
 const SECONDS_PER_DAY: u64 = 86_400;
 
@@ -55,8 +55,7 @@ pub struct Settings {
     /// Fingerprint of the drift list whose banner the user closed. The banner
     /// comes back when the list changes.
     pub drift_dismissed: String,
-    /// First-start questions and page tips, under the `onboarding` key.
-    pub onboarding: Onboarding,
+    pub tips: Tips,
     /// What WindowCraft does about its own new versions, under `app_update`.
     pub update_mode: UpdateMode,
     /// Unix time of the last scheduled update check, 0 before the first.
@@ -109,7 +108,7 @@ impl Default for Settings {
             last_check: 0,
             last_build: String::new(),
             drift_dismissed: String::new(),
-            onboarding: Onboarding::new(),
+            tips: Tips::default(),
             update_mode: UpdateMode::Notify,
             update_last_run: 0,
             update_notified: String::new(),
@@ -178,7 +177,7 @@ impl Settings {
             last_check: state["last_run"].as_u64().unwrap_or(0),
             last_build: state["build"].as_str().unwrap_or_default().to_owned(),
             drift_dismissed: state["dismissed"].as_str().unwrap_or_default().to_owned(),
-            onboarding: onboarding_from(&value["onboarding"]),
+            tips: read_tips(value),
             update_mode: UpdateMode::from_tag(value["app_update"]["mode"].as_str()),
             update_last_run: value["app_update"]["last_run"].as_u64().unwrap_or(0),
             update_notified: value["app_update"]["notified"].as_str().unwrap_or_default().to_owned(),
@@ -192,8 +191,9 @@ impl Settings {
         value["appearance"] = json!(appearance_tag(self.appearance));
         value["drift_check"] = json!({ "interval_days": self.interval.days(), "after_updates": self.after_updates });
         value["drift_check_state"] = json!({ "last_run": self.last_check, "build": self.last_build, "dismissed": self.drift_dismissed });
-        value["onboarding"] = self.onboarding.to_value();
+        value["tips"] = json!(self.tips);
         if let Some(keys) = value.as_object_mut() {
+            keys.remove("onboarding");
             keys.remove("intro");
         }
         value["sidebar"] = json!({ "collapsed": self.sidebar_collapsed });
@@ -206,13 +206,26 @@ impl Settings {
     }
 }
 
-/// A missing key means the questions were never shown. A state this build
-/// cannot read turns both the questions and the tips off.
-fn onboarding_from(value: &Value) -> Onboarding {
-    if value.is_null() {
-        return Onboarding::new();
+/// Keep previously dismissed tips when migrating older settings.
+fn read_tips(value: &Value) -> Tips {
+    if let Some(tips) = value.get("tips") {
+        return serde_json::from_value(tips.clone()).unwrap_or_else(|_| Tips::quiet());
     }
-    Onboarding::from_value(value.clone()).unwrap_or_else(|_| Onboarding::quiet())
+    let old = &value["onboarding"];
+    if old.is_null() {
+        return Tips::default();
+    }
+    if old["version"] != 1 {
+        return Tips::quiet();
+    }
+    let mut tips = json!({});
+    if let Some(seen) = old.get("tips_seen") {
+        tips["seen"] = seen.clone();
+    }
+    if let Some(off) = old.get("tips_off") {
+        tips["off"] = off.clone();
+    }
+    serde_json::from_value(tips).unwrap_or_else(|_| Tips::quiet())
 }
 
 #[cfg(test)]
@@ -326,7 +339,7 @@ mod tests {
             last_check: 1_700_000_000,
             last_build: "26300.7171".into(),
             drift_dismissed: "9c0d2f1e7a3b4c5d".into(),
-            onboarding: Onboarding::quiet(),
+            tips: Tips::quiet(),
             update_mode: UpdateMode::Install,
             update_last_run: 1_700_000_100,
             update_notified: "1.7.0".into(),
@@ -420,23 +433,33 @@ mod tests {
     }
 
     #[test]
-    fn onboarding_state_round_trips_and_unreadable_states_stay_quiet() {
-        use windowcraft_config::{Answers, Area, Goal};
-        assert_eq!(Settings::parse(r#"{"language":"pl"}"#).onboarding, Onboarding::new(), "1.2 files ask the questions");
-
-        let mut settings = Settings::default();
-        settings.onboarding.finish(Answers { goal: Some(Goal::Gaming), ..Answers::default() });
-        settings.onboarding.tip_seen(Area::Iso);
-        let mut value: Value = serde_json::from_str(r#"{"language":"de"}"#).unwrap();
+    fn page_tips_migrate_without_replaying_seen_or_disabled_cards() {
+        use windowcraft_config::Area;
+        let mut value = json!({
+            "language": "de",
+            "onboarding": {"version": 1, "status": "finished", "answers": {"goal": "gaming"}, "tips_seen": ["iso"]},
+        });
+        let settings = Settings::from_value(&value);
+        assert!(!settings.tips.due(Area::Iso));
+        assert!(settings.tips.due(Area::Applications));
         settings.merge_into(&mut value);
-        let text = value.to_string();
-        assert_eq!(Settings::parse(&text), settings);
-        let value: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(value["onboarding"]["status"], "finished");
+        assert!(value.get("onboarding").is_none());
         assert_eq!(value["language"], "de");
+        assert_eq!(value["tips"]["seen"], json!(["iso"]));
+        assert_eq!(Settings::from_value(&value), settings);
 
-        for broken in [r#"{"onboarding":{"version":9}}"#, r#"{"onboarding":{"version":1,"new_field":true}}"#, r#"{"onboarding":"yes"}"#] {
-            assert_eq!(Settings::parse(broken).onboarding, Onboarding::quiet(), "{broken}");
+        let off = Settings::parse(r#"{"onboarding":{"version":1,"tips_off":true}}"#);
+        assert_eq!(off.tips, Tips::quiet());
+        let pending = Settings::parse(r#"{"onboarding":{"version":1,"status":"pending"}}"#);
+        assert!(pending.tips.due(Area::Applications));
+    }
+
+    #[test]
+    fn current_tip_settings_take_precedence_and_unreadable_states_stay_quiet() {
+        let saved = Settings::parse(r#"{"tips":{"off":true},"onboarding":{"version":1}}"#);
+        assert_eq!(saved.tips, Tips::quiet());
+        for broken in [r#"{"onboarding":{"version":9}}"#, r#"{"onboarding":"yes"}"#, r#"{"tips":{"seen":["other"]}}"#] {
+            assert_eq!(Settings::parse(broken).tips, Tips::quiet(), "{broken}");
         }
     }
 
@@ -445,8 +468,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("settings.json");
         use_test_file(Some(file.clone()));
-        let mut settings = Settings::default();
-        settings.onboarding.skip(windowcraft_config::Answers::default());
+        let settings = Settings::default();
         save(&settings).unwrap();
         assert_eq!(load(), settings);
         assert!(!file.with_extension("json.tmp").exists(), "the temporary file is renamed");

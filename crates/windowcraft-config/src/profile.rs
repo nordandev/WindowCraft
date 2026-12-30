@@ -91,7 +91,7 @@ pub struct Profile {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResolvedProfile {
     pub profile: Profile,
-    /// WinUtil ids with no counterpart in the catalog, left out of `profile`.
+    /// Unknown or retired selections omitted from a WinUtil import.
     pub skipped: Vec<String>,
 }
 
@@ -104,6 +104,15 @@ impl Profile {
         !self.apps.is_empty() && self.tweaks.is_empty() && self.toggles.is_empty()
             && self.segmented.is_empty() && self.features.is_empty() && self.appx_remove.is_empty()
             && self.dns.is_none() && self.update_mode.is_none() && self.services.is_empty()
+    }
+
+    /// CLI runs and ISO first logon use WinGet even when the GUI uses Chocolatey.
+    pub fn unavailable_from_winget<'a>(&'a self, catalog: &'a Catalog) -> Vec<&'a str> {
+        self.apps.iter().filter_map(|id| match catalog.app(id) {
+            Some(app) if app.winget.is_some() => None,
+            Some(app) => Some(app.name.as_str()),
+            None => Some(id.as_str()),
+        }).collect()
     }
 
     pub fn parse(source: &str) -> Result<Self, ProfileError> {
@@ -181,6 +190,7 @@ impl Profile {
                 return Err(ProfileError::Shape(format!("invalid or duplicate service '{}'", rule.name)));
             }
         }
+        let mut groups = BTreeMap::new();
         for (id, kind, section) in self.tweaks.iter().map(|id| (id, TweakKind::Check, "tweaks"))
             .chain(self.toggles.keys().map(|id| (id, TweakKind::Toggle, "toggles")))
             .chain(self.segmented.keys().map(|id| (id, TweakKind::Segmented, "segmented")))
@@ -191,10 +201,10 @@ impl Profile {
             if tweak.kind != kind {
                 return Err(ProfileError::Shape(format!("'{id}' is a {:?} and cannot appear in {section}", tweak.kind)));
             }
-        }
-        for (position, id) in self.tweaks.iter().enumerate() {
-            if let Some(other) = self.tweaks[position + 1..].iter().find(|other| catalog.exclusive_peers(id).any(|peer| peer == *other)) {
-                return Err(ProfileError::Exclusive(id.clone(), other.clone()));
+            if kind == TweakKind::Check && let Some(group) = &tweak.exclusive
+                && let Some(previous) = groups.insert(group, id)
+            {
+                return Err(ProfileError::Exclusive(previous.clone(), id.clone()));
             }
         }
         for (id, option) in &self.segmented {
@@ -228,126 +238,157 @@ impl Profile {
 }
 
 /// Keys WinUtil writes in exported configs.
-const WINUTIL_KEYS: [&str; 7] = ["WPFTweaks", "WPFFeature", "WPFInstall", "Install", "WPFToggle", "WPFAppx", "WPFAppxPackages"];
+const WINUTIL_KEYS: [&str; 7] = ["WPFTweaks", "WPFToggle", "WPFFeature", "WPFInstall", "Install", "WPFAppx", "WPFAppxPackages"];
 
-fn strings(value: &Value) -> Vec<String> {
-    value.as_array().map_or_else(Vec::new, |items| {
-        items.iter().filter_map(|item| item.as_str().map(str::to_owned)).collect()
-    })
+fn strip_key<'a>(name: &'a str, prefix: &str) -> Option<&'a str> {
+    name.get(..prefix.len())?.eq_ignore_ascii_case(prefix).then(|| &name[prefix.len()..])
 }
 
-/// Current name of a setting that WinUtil has renamed.
-fn renamed(legacy: &str) -> &str {
-    match legacy {
-        "WPFTweaksDisableLockscreen" => "WPFToggleDisableLockscreen",
-        other => other,
+/// WinUtil checkboxes can occur more than once, including under an older name.
+fn select_winutil(profile: &mut Profile, catalog: &Catalog, section: &str, name: &str) -> Option<()> {
+    if name.is_empty() {
+        return None;
     }
-}
-
-/// Converts a legacy WinUtil config, mapping ids through `legacy_id`. WinUtil
-/// adds and drops settings between releases, so unknown ids are returned
-/// instead of failing the whole file.
-fn from_winutil(map: &serde_json::Map<String, Value>, catalog: &Catalog) -> Result<(Profile, Vec<String>), ProfileError> {
-    let unknown: Vec<&str> =
-        map.keys().map(String::as_str).filter(|key| !WINUTIL_KEYS.contains(key)).collect();
-    if !unknown.is_empty() {
-        return Err(ProfileError::UnknownKeys(unknown.join(", ")));
-    }
-
-    for (field, values) in map {
-        if !values.as_array().is_some_and(|items| items.iter().all(|value| {
-            if field == "Install" { value.is_object() } else { value.is_string() }
-        })) {
-            return Err(ProfileError::Shape(format!("invalid WinUtil field {field}")));
+    let (list, id) = match section {
+        "WPFTweaks" | "WPFToggle" => {
+            let key = if name.eq_ignore_ascii_case("WPFTweaksDisableLockscreen") {
+                "WPFToggleDisableLockscreen"
+            } else {
+                name
+            };
+            let tweak = catalog.tweak_by_legacy(key)?;
+            if section == "WPFToggle" || tweak.kind == TweakKind::Toggle {
+                profile.toggles.insert(tweak.id.clone(), true);
+                return Some(());
+            }
+            (&mut profile.tweaks, &tweak.id)
         }
+        "WPFFeature" => {
+            let feature = catalog.features.iter().find(|f| f.legacy_id.eq_ignore_ascii_case(name))?;
+            (&mut profile.features, &feature.id)
+        }
+        "WPFInstall" => {
+            let id = strip_key(name, "WPFInstall").unwrap_or(name);
+            let app = catalog.apps.iter().find(|app| app.id.eq_ignore_ascii_case(id))?;
+            (&mut profile.apps, &app.id)
+        }
+        "WPFAppx" | "WPFAppxPackages" => {
+            let package = catalog.appx.iter().find(|p| p.legacy_id.eq_ignore_ascii_case(name))?;
+            (&mut profile.appx_remove, &package.id)
+        }
+        _ => return None,
+    };
+    if !list.contains(id) {
+        list.push(id.clone());
     }
+    Some(())
+}
+
+fn from_winutil(value: &Value, catalog: &Catalog) -> Result<(Profile, Vec<String>), ProfileError> {
     let mut profile = Profile::new();
     let mut skipped = Vec::new();
-    for legacy in map.get("WPFTweaks").map(strings).unwrap_or_default() {
-        let Some(tweak) = catalog.tweak_by_legacy(renamed(&legacy)) else {
-            skipped.push(legacy);
-            continue;
-        };
-        match tweak.kind {
-            TweakKind::Toggle => {
-                if profile.toggles.insert(tweak.id.clone(), true).is_some() {
-                    return Err(ProfileError::Shape(format!("duplicate toggle '{}'", tweak.id)));
+    if let Some(map) = value.as_object() {
+        let unknown: Vec<&str> = map.keys().map(String::as_str).filter(|key| !WINUTIL_KEYS.contains(key)).collect();
+        if !unknown.is_empty() {
+            return Err(ProfileError::UnknownKeys(unknown.join(", ")));
+        }
+        for field in WINUTIL_KEYS {
+            let Some(items) = map.get(field) else { continue };
+            let invalid = || ProfileError::Shape(format!("invalid WinUtil field {field}"));
+            for item in items.as_array().ok_or_else(invalid)? {
+                if field != "Install" {
+                    let name = item.as_str().ok_or_else(invalid)?;
+                    if select_winutil(&mut profile, catalog, field, name).is_none() {
+                        skipped.push(name.to_owned());
+                    }
+                    continue;
+                }
+
+                // Older exports also list package IDs. "na" means unavailable.
+                let package = item.as_object().ok_or_else(invalid)?;
+                let winget = package.get("winget").and_then(Value::as_str);
+                let choco = package.get("choco").and_then(Value::as_str);
+                // Old exports paired some WinGet IDs with another app's Chocolatey ID.
+                // In particular, both Process Monitor and Process Explorer used procexp.
+                let found = winget.and_then(|id| {
+                    if id.eq_ignore_ascii_case("Tonec.InternetDownloadManager") {
+                        return catalog.app("internetdownloadmanager");
+                    }
+                    catalog.apps.iter().find(|app| app.winget.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(id)))
+                }).or_else(|| {
+                    let id = choco?;
+                    for (legacy, app) in [
+                        ("microsoft-teams", "teams"), ("git;github-desktop", "githubdesktop"),
+                        ("steam-client", "steam"), ("wingetui", "wingetui"),
+                    ] {
+                        if id.eq_ignore_ascii_case(legacy) {
+                            return catalog.app(app);
+                        }
+                    }
+                    catalog.apps.iter().find(|app| app.choco.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(id)))
+                });
+                if let Some(app) = found {
+                    if !profile.apps.contains(&app.id) {
+                        profile.apps.push(app.id.clone());
+                    }
+                } else {
+                    let name = [winget, choco].into_iter().flatten().find(|id| !id.is_empty() && *id != "na");
+                    skipped.push(name.unwrap_or("Install").to_owned());
                 }
             }
-            _ => profile.tweaks.push(tweak.id.clone()),
         }
-    }
-    for legacy in map.get("WPFToggle").map(strings).unwrap_or_default() {
-        let Some(tweak) = catalog.tweak_by_legacy(renamed(&legacy)) else {
-            skipped.push(legacy);
-            continue;
+    } else {
+        // ConvertTo-Json emits a single string for a one-item pipeline.
+        let items = match value {
+            Value::String(_) => std::slice::from_ref(value),
+            Value::Array(items) if !items.is_empty() => items.as_slice(),
+            _ => return Err(ProfileError::Shape("expected a profile or WinUtil selections".into())),
         };
-        if profile.toggles.insert(tweak.id.clone(), true).is_some() {
-            return Err(ProfileError::Shape(format!("duplicate toggle '{}'", tweak.id)));
-        }
-    }
-    for legacy in map.get("WPFFeature").map(strings).unwrap_or_default() {
-        let Some(feature) = catalog.features.iter().find(|feature| feature.legacy_id == legacy) else {
-            skipped.push(legacy);
-            continue;
-        };
-        profile.features.push(feature.id.clone());
-    }
-
-    // `WPFInstall` holds WPFInstall<id> names; `Install` holds package objects.
-    for name in map.get("WPFInstall").map(strings).unwrap_or_default() {
-        let id = name.strip_prefix("WPFInstall").unwrap_or(&name);
-        let Some(app) = catalog.app(id) else {
-            skipped.push(name);
-            continue;
-        };
-        profile.apps.push(app.id.clone());
-    }
-    for item in map.get("Install").and_then(Value::as_array).into_iter().flatten() {
-        let winget = item.get("winget").and_then(Value::as_str);
-        let choco = item.get("choco").and_then(Value::as_str);
-        let found = catalog.apps.iter().find(|app| {
-            (winget.is_some() && app.winget.as_deref() == winget) || (choco.is_some() && app.choco.as_deref() == choco)
-        });
-        let Some(app) = found else {
-            // WinUtil writes "na" when a manager does not carry the package.
-            let name = [winget, choco].into_iter().flatten().find(|id| !id.is_empty() && *id != "na");
-            skipped.push(name.unwrap_or("Install").to_owned());
-            continue;
-        };
-        if !profile.apps.contains(&app.id) {
-            profile.apps.push(app.id.clone());
-        }
-    }
-    for key in ["WPFAppx", "WPFAppxPackages"] {
-        for legacy in map.get(key).map(strings).unwrap_or_default() {
-            let Some(package) = catalog.appx.iter().find(|package| package.legacy_id == legacy) else {
-                skipped.push(legacy);
-                continue;
-            };
-            profile.appx_remove.push(package.id.clone());
+        for item in items {
+            let name = item.as_str().ok_or_else(|| ProfileError::Shape("expected a WinUtil selection key".into()))?;
+            let field = WINUTIL_KEYS.iter().find(|&&key| key != "Install" && strip_key(name, key).is_some())
+                .ok_or_else(|| ProfileError::Shape(format!("invalid WinUtil selection '{name}'")))?;
+            if select_winutil(&mut profile, catalog, field, name).is_none() {
+                skipped.push(name.to_owned());
+            }
         }
     }
     Ok((profile, skipped))
 }
 
-/// Accepts either a WindowCraft profile or a legacy WinUtil config.
+/// Reads UTF-8 profiles and the UTF-16LE files written by Windows PowerShell.
+pub fn import_file(path: &std::path::Path, catalog: &Catalog) -> Result<ResolvedProfile, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let text = if let Some(body) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        let (pairs, rest) = body.as_chunks::<2>();
+        if !rest.is_empty() {
+            return Err("Truncated UTF-16 profile".into());
+        }
+        let units: Vec<_> = pairs.iter().copied().map(u16::from_le_bytes).collect();
+        String::from_utf16(&units).map_err(|e| e.to_string())?
+    } else {
+        String::from_utf8(bytes).map_err(|e| e.to_string())?
+    };
+    import_any(&text, catalog).map_err(|e| e.to_string())
+}
+
+/// Accepts a WindowCraft profile or a flat or grouped WinUtil export.
 pub fn import_any(source: &str, catalog: &Catalog) -> Result<ResolvedProfile, ProfileError> {
     let value = parse_json(source).map_err(|e| ProfileError::Malformed(e.to_string()))?;
-    let Value::Object(map) = &value else {
-        return Err(ProfileError::Shape("the top level must be an object".to_owned()));
-    };
-    // Keys of a WindowCraft profile, so one that only lacks its version is not
-    // read as a WinUtil config.
-    const PROFILE_KEYS: [&str; 9] =
-        ["tweaks", "toggles", "segmented", "features", "apps", "appx_remove", "dns", "update_mode", "services"];
-    let (profile, skipped) = if map.contains_key("version") {
-        (Profile::parse(source)?, Vec::new())
-    } else if map.keys().any(|key| PROFILE_KEYS.contains(&key.as_str())) {
-        return Err(ProfileError::MissingVersion);
-    } else {
-        from_winutil(map, catalog)?
-    };
+    if let Some(map) = value.as_object() {
+        if map.contains_key("version") {
+            // Parse the original text to detect duplicate fields.
+            return Profile::parse(source)?.resolve(catalog);
+        }
+        const PROFILE_KEYS: [&str; 9] =
+            ["tweaks", "toggles", "segmented", "features", "apps", "appx_remove", "dns", "update_mode", "services"];
+        if map.keys().any(|key| PROFILE_KEYS.contains(&key.as_str())) {
+            return Err(ProfileError::MissingVersion);
+        }
+    }
+    let (mut profile, mut skipped) = from_winutil(&value, catalog)?;
+    // WinUtil can export an active tweak together with its retired alternative.
+    skipped.extend(profile.omit_retired(catalog));
     Ok(ResolvedProfile { skipped, ..profile.resolve(catalog)? })
 }
 
@@ -435,20 +476,46 @@ mod tests {
     }
 
     #[test]
+    fn flat_winutil_exports_keep_order_and_select_each_item_once() {
+        let catalog = catalog();
+        let profile = import_any(r#"[
+            "WPFInstall7zip", "wpfinstall7ZIP", "WPFInstallFirefox",
+            "WPFTweaksTelemetry", "WPFTweaksActivity", "WPFTweaksTelemetry", "WPFTweaksRestorePoint",
+            "WPFTweaksDisableLockscreen", "WPFToggleDisableLockscreen",
+            "WPFFeaturewsl", "WPFFeaturewsl", "WPFAppxMSTeams", "WPFAPPXMSTEAMS", "WPFTweaksRetired"
+        ]"#, &catalog).unwrap();
+        assert_eq!(profile.skipped, ["WPFTweaksRetired"]);
+        assert_eq!(profile.profile.apps, ["7zip", "firefox"]);
+        assert_eq!(profile.profile.tweaks, ["restore-point", "telemetry", "activity"]);
+        assert_eq!(profile.profile.toggles, BTreeMap::from([("disable-lockscreen".to_owned(), true)]));
+        assert_eq!(profile.profile.features, ["wsl"]);
+        assert_eq!(profile.profile.appx_remove, ["msteams"]);
+        assert_eq!(import_any(r#""WPFToggleDarkMode""#, &catalog).unwrap().profile.toggles.get("dark-mode"), Some(&true));
+        for invalid in [r#"["WPFTweaksActivity",42]"#, r#"["activity"]"#, r#"["WPFToggleActivity",null]"#] {
+            assert!(import_any(invalid, &catalog).is_err(), "{invalid}");
+        }
+        let pair = import_any(r#"["WPFTweaksIPv46","WPFTweaksDisableIPv6"]"#, &catalog).unwrap();
+        assert_eq!(pair.profile.tweaks, ["ipv46"]);
+        assert_eq!(pair.skipped, ["disable-ipv6"]);
+        let native = r#"{"version":1,"tweaks":["ipv46","disable-ipv6"]}"#;
+        assert!(matches!(import_any(native, &catalog), Err(ProfileError::Exclusive(_, _))));
+    }
+
+    #[test]
     fn imports_legacy_winutil_json_and_deduplicates_applications() {
         let catalog = catalog();
         let winutil = r#"{
-            "WPFTweaks": ["WPFTweaksActivity", "WPFToggleDarkMode"],
-            "WPFToggle": ["WPFToggleShowExt"],
-            "WPFFeature": ["WPFFeaturewsl"],
-            "WPFInstall": ["WPFInstall7zip", "bitwarden"],
+            "WPFTweaks": ["WPFTweaksActivity", "WPFToggleDarkMode", "WPFTweaksActivity"],
+            "WPFToggle": ["WPFToggleShowExt", "WPFToggleDarkMode"],
+            "WPFFeature": ["WPFFeaturewsl", "WPFFeaturewsl"],
+            "WPFInstall": ["WPFInstall7zip", "bitwarden", "7zip"],
             "Install": [
                 {"winget": "7zip.7zip"},
                 {"choco": "audacity"},
                 {"winget": "NoSuch.Package"}
             ],
             "WPFAppx": ["WPFAppxMicrosoft_WindowsFeedbackHub"],
-            "WPFAppxPackages": ["WPFAppxMSTeams"]
+            "WPFAppxPackages": ["WPFAppxMSTeams", "WPFAppxMicrosoft_WindowsFeedbackHub"]
         }"#;
 
         let resolved = import_any(winutil, &catalog).unwrap().profile;
@@ -459,6 +526,59 @@ mod tests {
         assert_eq!(resolved.features, ["wsl"]);
         assert_eq!(resolved.apps, ["7zip", "bitwarden", "audacity"]);
         assert_eq!(resolved.appx_remove, ["microsoft-windows-feedback-hub", "msteams"]);
+    }
+
+    #[test]
+    fn retired_package_ids_still_select_the_matching_apps() {
+        let catalog = catalog();
+        let source = r#"{"Install":[
+            {"choco":"steam-client"},{"choco":"wingetui"},
+            {"winget":"Tonec.InternetDownloadManager"},{"choco":"unigetui"},{"choco":"steam"}
+        ]}"#;
+        let resolved = import_any(source, &catalog).unwrap();
+        assert_eq!(resolved.profile.apps, ["steam", "wingetui", "internetdownloadmanager"]);
+        assert!(resolved.skipped.is_empty());
+        assert_eq!(resolved.profile.unavailable_from_winget(&catalog), ["Internet Download Manager"]);
+        assert_eq!(catalog.app("steam").unwrap().choco.as_deref(), Some("steam"));
+        assert_eq!(catalog.app("wingetui").unwrap().choco.as_deref(), Some("unigetui"));
+    }
+
+    #[test]
+    fn importing_a_runtime_needs_an_unambiguous_architecture() {
+        let catalog = catalog();
+        let source = r#"{"Install":[
+            {"winget":"Microsoft.VCRedist.2015+.x64","choco":"vcredist2015"},
+            {"choco":"vcredist2015"}
+        ]}"#;
+        let resolved = import_any(source, &catalog).unwrap();
+        assert_eq!(resolved.profile.apps, ["vc2015_64"]);
+        assert_eq!(resolved.skipped, ["vcredist2015"]);
+    }
+
+    #[test]
+    fn legacy_package_pairs_prefer_the_winget_id_and_keep_teams_on_winget() {
+        let catalog = catalog();
+        let source = r#"{"Install":[
+            {"winget":"microsoft.sysinternals.processmonitor","choco":"procexp"},
+            {"choco":"microsoft-teams"},
+            {"winget":"Microsoft.Teams","choco":"na"}
+        ]}"#;
+        let resolved = import_any(source, &catalog).unwrap();
+        assert_eq!(resolved.profile.apps, ["processmonitor", "teams"]);
+        assert!(resolved.skipped.is_empty());
+        let teams = catalog.app("teams").unwrap();
+        assert_eq!(teams.winget.as_deref(), Some("Microsoft.Teams"));
+        assert!(teams.choco.is_none());
+    }
+
+    #[test]
+    fn github_desktop_import_does_not_select_or_uninstall_git() {
+        let catalog = catalog();
+        let source = r#"{"Install":[{"choco":"git;github-desktop"},{"choco":"github-desktop"}]}"#;
+        let resolved = import_any(source, &catalog).unwrap();
+        assert_eq!(resolved.profile.apps, ["githubdesktop"]);
+        assert_eq!(catalog.app("githubdesktop").unwrap().choco.as_deref(), Some("github-desktop"));
+        assert!(resolved.skipped.is_empty());
     }
 
     #[test]

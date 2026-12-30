@@ -77,6 +77,10 @@ pub(crate) fn check(
     let report = report_path_for_iso(output);
     check_paths(work, inputs, output, Some(&report))?;
     crate::report::check_report_path(&report)?;
+    check_output_space(output, required)
+}
+
+pub(crate) fn check_output_space(output: &Path, required: u64) -> Result<(), PreflightIssue> {
     let parent = std::path::absolute(output).map_err(|_| conflict(output))?;
     let parent = parent.parent().ok_or_else(|| conflict(output))?;
     let available = volume_free_bytes(parent).ok_or_else(|| conflict(output))?;

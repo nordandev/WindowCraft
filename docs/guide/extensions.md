@@ -58,97 +58,39 @@ Note: FLV, OGV, TS, and HEIF files are not supported.
 
 ## File converter
 
-Extension id `file-converter` (version 1.0.0, MIT AND LGPL-2.0-or-later license, requires WindowCraft 1.5.1 or newer). Runs `file-converter.exe --json --lang <tag> --to <target> -- <files...>` locally with no network access and no bundled `ffmpeg`.
+Click Choose files, select one or more files, then choose a category and click an output format to start. The grid shows formats shared by all selected files. If you select a PDF and an MP3 together, pick them separately. Each file keeps its original name and contents. A copy goes into the same folder, with a suffix such as ` (2)` if the name is taken.
 
-### Convert files
+The installed converter determines the formats you see. All conversion runs on this computer. The command line is `file-converter.exe --json --lang <tag> --to <format> -- <files...>`.
 
-Converts images, audio, video containers, data files, or Markdown into the format chosen in Convert to. Pick a target format and click Choose files when you want to convert files on your own PC. The Choose files to convert picker filters to files accepted by the selected target format. Each output file is saved next to the original as `<name>.<ext>`, or `<name> (2).<ext>` if that name is taken. Files already in the target format are skipped.
+### Images and documents
 
-Changes: Creates the converted file beside each input file. The original file stays unchanged.
+| Input | Output |
+| --- | --- |
+| PNG, JPG, JPEG, JFIF, WebP, GIF, BMP, TIF, TIFF, ICO, CUR, TGA, QOI, PPM, PGM, PBM, PNM, PAM, HDR, EXR, DDS or FF | PNG, JPG, WebP, AVIF, BMP, TIFF, GIF, ICO, CUR, QOI, TGA, DDS, PPM, PGM, PBM, PAM, HDR, EXR, FF, SVG or PDF |
+| SVG | PNG, JPG, WebP, AVIF, BMP, TIFF, GIF, ICO, CUR, QOI, TGA, DDS, PPM, PGM, PBM, PAM, HDR, EXR, FF or PDF |
+| PDF | PNG, JPG, WebP, AVIF, BMP, TIFF, GIF, ICO, CUR, QOI, TGA, DDS, PPM, PGM, PBM, PAM, HDR, EXR, FF or TXT |
+| Markdown | HTML or TXT |
+| TXT | HTML |
 
-Undo: Delete the converted output file.
+PDF export creates a single page for each picture. A multi-page PDF becomes a new folder of numbered images. TXT extracts embedded text from PDFs. Scanned pages need OCR, which the converter does not perform.
 
-Inputs: `*.png;*.jpg;*.jpeg;*.jfif;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.tga;*.qoi;*.ppm;*.pgm;*.pbm;*.pnm;*.hdr;*.exr;*.dds;*.ff`
+SVG export traces shapes as vector paths. It works best for logos and illustrations. Photos, gradients and partial transparency can lose detail. The converter traces up to 1,536 pixels per side and keeps the original canvas size. SVG files have a 16 MiB limit. SVG input renders at its declared size without loading linked files.
 
-| Convert to | `--to` | What it does |
-| --- | --- | --- |
-| PNG image | `png` | Converts raster images to PNG. Animated GIF inputs use their first frame. |
-| JPG image | `jpg` | Converts raster images to JPEG. Transparent pixels become white. Animated GIF inputs use their first frame. |
-| WebP image (lossless) | `webp` | Converts raster images to lossless WebP. Refuses animated GIF inputs so frames are not lost. |
-| AVIF image | `avif` | Encodes raster images as AVIF at quality 80. Animated GIF inputs use their first frame. |
-| BMP image | `bmp` | Converts raster images to uncompressed BMP. Animated GIF inputs use their first frame. |
-| TIFF image | `tiff` | Converts raster images to TIFF (saved with `.tif` extension). Animated GIF inputs use their first frame. |
-| GIF image | `gif` | Converts still raster images to GIF. Refuses animated GIF inputs. |
-| ICO icon | `ico` | Converts raster images to Windows ICO icons of at most 256 px per side. Animated GIF inputs use their first frame. |
-| QOI image | `qoi` | Converts raster images to Quite OK Image (QOI) format. Animated GIF inputs use their first frame. |
+JPG and PDF place transparent pixels on white. WebP is lossless. ICO and CUR fit within 256 pixels per side. The cursor hotspot is at the top left. The converter reads the first frame of an animated GIF for still formats and refuses to discard frames for WebP. DDS supports single textures.
 
-Inputs: `*.mp3;*.flac;*.wav;*.aif;*.aiff;*.m4a;*.aac;*.ogg;*.oga;*.caf;*.mka;*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.3gp`
+### Audio and video
 
-| Convert to | `--to` | What it does |
-| --- | --- | --- |
-| MP3 audio | `mp3` | Decodes audio tracks from audio or video files and encodes MP3 with LAME at VBR V0. Surround sound is folded to stereo, and the file gets a seekable VBR header. |
-| FLAC audio | `flac` | Decodes audio tracks from audio or video files and encodes lossless FLAC. A 24-bit source stays 24-bit. |
-| WAV audio | `wav` | Decodes audio tracks from audio or video files into uncompressed WAV. |
-| AIFF audio | `aiff` | Decodes audio tracks from audio or video files into uncompressed AIFF. |
+| Input | Output |
+| --- | --- |
+| MP3, FLAC, WAV, AIF, AIFF, M4A, AAC, OGG, OGA, CAF, MKA or a supported audio track in a video | MP3, WAV, FLAC, AIFF, AU or CAF |
+| MP4, M4V, MOV, M4A, MKV, MKA, WebM or 3GP with AAC or ALAC | M4A |
+| WebM, MKV, MKA, MP4, M4A or MOV with an Opus track | Opus |
+| MP4, M4V, MOV, MKV, WebM or 3GP | MP4, MOV, MKV or WebM |
 
-Inputs: `*.mp4;*.m4v;*.mov;*.m4a;*.mkv;*.mka;*.webm;*.3gp`
+Choosing WAV for an MP3 decodes the sound into uncompressed audio. It cannot restore information lost during MP3 compression. MP3 encoding uses LAME at V0 and folds surround sound to stereo. FLAC keeps up to 24 bits.
 
-| Convert to | `--to` | What it does |
-| --- | --- | --- |
-| M4A audio | `m4a` | Remuxes the first compatible AAC or ALAC audio track into an M4A container without re-encoding. Refuses inputs without an AAC or ALAC track. |
+Video, M4A and Opus copy compatible streams without re-encoding. A filename alone cannot identify the codecs inside. An incompatible track can prevent conversion. WebM output omits subtitles.
 
-Inputs: `*.webm;*.mkv;*.mka;*.mp4;*.m4a;*.mov`
+### Data
 
-| Convert to | `--to` | What it does |
-| --- | --- | --- |
-| Opus audio | `opus` | Remuxes the first Opus audio track into an Ogg/Opus container without re-encoding. Refuses inputs without an Opus track. |
-
-Inputs: `*.mp4;*.m4v;*.mov;*.mkv;*.webm;*.3gp`
-
-| Convert to | `--to` | What it does |
-| --- | --- | --- |
-| MP4 video | `mp4` | Remuxes video and audio streams into an MP4 container without re-encoding. Refuses inputs with incompatible codecs (like Vorbis audio). |
-| MOV video | `mov` | Remuxes video and audio streams into a MOV container without re-encoding. Refuses inputs with incompatible codecs (like VP9 video). |
-| MKV video | `mkv` | Remuxes video, audio, and subtitle streams into a Matroska MKV container without re-encoding. |
-| WebM video | `webm` | Remuxes compatible video and audio streams (VP8/VP9/AV1 and Vorbis/Opus) into a WebM container without re-encoding. Subtitles are left out because WebM cannot store them. |
-
-Inputs: `*.json;*.yaml;*.yml;*.toml;*.csv`
-
-| Convert to | `--to` | What it does |
-| --- | --- | --- |
-| JSON data | `json` | Converts YAML, TOML, or CSV files to formatted JSON. CSV rows produce arrays/objects whose cell values are kept as text. |
-
-Inputs: `*.json;*.yaml;*.yml;*.toml`
-
-| Convert to | `--to` | What it does |
-| --- | --- | --- |
-| YAML data | `yaml` | Converts JSON or TOML files into YAML. |
-| TOML data | `toml` | Converts JSON or YAML files into TOML. Requires a top-level object/table and no `null` values. |
-
-Inputs: `*.json;*.yaml;*.yml`
-
-| Convert to | `--to` | What it does |
-| --- | --- | --- |
-| CSV table | `csv` | Converts JSON or YAML arrays of objects into CSV written with a UTF-8 BOM for Excel compatibility. |
-
-Inputs: `*.md;*.markdown`
-
-| Convert to | `--to` | What it does |
-| --- | --- | --- |
-| HTML page from Markdown | `html` | Renders Markdown files to a standalone HTML document. Raw HTML inside the Markdown is escaped, so it shows as text and does not run. |
-
-## YouTube downloader
-
-Extension id `youtube-downloader` (version 1.0.0, MIT license, requires WindowCraft 1.6.0 or newer). Runs `youtube-downloader.exe --json --lang <tag> --to <mp4|mp3> --out <folder> -- <link>`.
-
-### Download from YouTube
-
-Saves a single YouTube video as MP4 video or its audio track as MP3 sound only, with metadata stripped from the saved file. Paste a link into the field, pick MP4 video or MP3 sound only in Save as, and click Download. The Download button stays disabled until the link is an `http` or `https` address on `youtube.com`, `youtu.be`, or `youtube-nocookie.com` (or a subdomain) with a path or query after the host. Any other link shows "This extension does not take this link." Save to defaults to the Downloads folder until you pick another folder with Browse. The link, Save as choice, and folder stay in memory until WindowCraft closes and are not written to disk.
-
-The first download fetches yt-dlp, ffmpeg (`yt-dlp/FFmpeg-Builds`, GPL shared build: `ffmpeg.exe`, `ffprobe.exe`, and their DLLs), and Deno from their GitHub releases (about 150 MB). Each file is verified against the SHA-256 listed on GitHub or in the release checksum file. The extension checks for a new yt-dlp release once a day. When GitHub cannot be reached, it uses the yt-dlp copy already on disk. Each output file takes the video's title without the video ID, gets cleaned with the metadata stripper code, and moves into your chosen folder. If that name is taken, the new file gets ` (2)`.
-
-Changes: Creates `<title>.mp4` or `<title>.mp3` in the chosen folder. The first download creates `extensions\youtube-downloader\data\tools` in the data folder (about 300 MB). Parts, yt-dlp's temporary files, and Deno's cache go to `data\staging`, which is emptied after every download. A cancelled download leaves its parts in `data\staging` until the next download empties that folder first.
-
-Undo: Delete the saved file. Click Uninstall to delete the tools.
-
-Note: yt-dlp runs with `--ignore-config`, `--no-cache-dir`, `--no-cookies`, and `--no-playlist`. It writes or embeds no info JSON, description, thumbnail, subtitles, comments, chapters, or metadata. Downloads use Windows `curl.exe` and unpacking uses Windows `tar.exe`. Clicking Cancel ends yt-dlp, ffmpeg, Deno, and curl together with the extension.
+JSON, JSONL, NDJSON, YAML, YML, TOML, CSV and TSV can be saved as JSON, JSONL or YAML. For TOML output, use a JSON or YAML object without null values. CSV and TSV need a list of flat records with unique column names. Table input keeps each field as text. JSONL writes one record per line.

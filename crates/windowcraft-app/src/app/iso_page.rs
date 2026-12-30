@@ -238,17 +238,20 @@ impl App {
                     // Custom starts from the groups the page showed a moment ago.
                     self.iso.recipe.groups = preset_ids(self.iso.recipe.mode);
                     self.iso.recipe.base = None;
+                } else if mode != Mode::Custom && mode != self.iso.recipe.mode {
+                    self.iso.recipe.disable_only = recipe::preset_disable_only(mode);
                 }
                 self.iso.recipe.mode = mode;
             }
             IsoMessage::StartFrom(start) => {
-                self.iso.recipe.groups = match start {
-                    IsoStart::Nothing => Vec::new(),
-                    IsoStart::Lite => preset_ids(Mode::Lite),
-                    IsoStart::Core => preset_ids(Mode::Core),
+                let base = match start {
+                    IsoStart::Nothing => Mode::Custom,
+                    IsoStart::Lite => Mode::Lite,
+                    IsoStart::Core => Mode::Core,
                 };
+                self.iso.recipe.groups = preset_ids(base);
                 self.iso.recipe.base = None;
-                self.iso.recipe.disable_only.clear();
+                self.iso.recipe.disable_only = recipe::preset_disable_only(base);
             }
             IsoMessage::Group(id, on) => {
                 // A change to a Lite or Core list makes the build Custom.

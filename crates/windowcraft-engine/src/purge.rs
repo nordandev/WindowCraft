@@ -9,6 +9,7 @@
 
 use crate::error::{EngineError, Result};
 use crate::registry::{RegPath, RegValue, RegistryScope};
+use crate::updates::{OOBE_PAUSE_MARKER, SETUP_KEY};
 use crate::win::{expand_env, local_app_dir};
 use crate::{dism, fixes, sysinfo, tasks};
 use std::path::{Path, PathBuf};
@@ -85,8 +86,8 @@ fn has_mounted_image(dir: &Path) -> bool {
     crate::cleaner::has_mounted_image(&dir.join("iso"))
 }
 
-/// Deletes what WindowCraft keeps for itself: its data folders, plus, when
-/// elevated, the Windows Update backup folders and its scheduled tasks. Without
+/// Deletes WindowCraft data folders and, when elevated, its temporary setup
+/// marker, Windows Update backup folders and scheduled tasks. Without
 /// elevation it removes the current user's scheduled drift check.
 /// Snapshots go too, so changes already applied can no longer be rolled back.
 pub fn purge_data() -> Result<PurgeSummary> {
@@ -101,6 +102,16 @@ pub fn purge_data() -> Result<PurgeSummary> {
         summary.record(dir.display().to_string(), remove_data_dir(&dir));
     }
     if elevated {
+        summary.record("OneDrive setup staging folder".to_owned(), crate::native::onedrive::clear_staging());
+        let setup = RegPath::parse(SETUP_KEY)?;
+        let marker = RegistryScope::System.read(&setup, OOBE_PAUSE_MARKER).and_then(|value| {
+            if value.is_none() {
+                return Ok(false);
+            }
+            RegistryScope::System.write_opt(&setup, OOBE_PAUSE_MARKER, None)?;
+            Ok(true)
+        });
+        summary.record(OOBE_PAUSE_MARKER.to_owned(), marker);
         for dir in fixes::backup_folders() {
             summary.record(dir.display().to_string(), remove_data_dir(&dir));
         }

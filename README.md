@@ -74,15 +74,15 @@ DNS changes, app installs and removals from the AppX tab have no Time Machine se
 
 | Page | What it covers |
 | :--- | :--- |
-| [Applications](docs/guide/applications.md) | 239 apps in 10 categories. WinGet has IDs for all 239 and Chocolatey for 220 |
+| [Applications](docs/guide/applications.md) | 239 apps in 10 categories. WinGet has IDs for 238 and Chocolatey for 217 |
 | Tweaks &amp; Privacy | 73 controls, 33 removable AppX packages and three presets. Minimal queues up to 6 tweaks, Standard up to 14 and Advanced up to 22 |
 | System Config &amp; Fixes | 32 entries for optional Windows components, repairs, Control Panel applets, a PowerShell profile and OpenSSH Server |
 | Windows Updates | Default, Security / Recommended, Stay on this Windows version (security updates) and Disable ALL Updates |
 | ISO Studio | Offline image builder (Lite, Core, Custom), Microsoft download, updates, recipes, native ISO writer and USB export |
 | Time Machine | Every session with its changes, rollback of a session or of one change, drift detection |
 | System &amp; Gaming Inspector | MSI interrupt mode, display timers, autoruns, a cache cleaner and a DNS benchmark over UDP, TCP and DoH |
-| Extensions | Optional extensions from the WindowCraftExtensions repository (a metadata stripper, a file converter and a YouTube downloader), none installed by default |
-| Settings | Eight interface languages, the theme, an optional scheduled drift check, the first-start questions and page tips, WindowCraft update checks, support and website links |
+| Extensions | Optional extensions from the WindowCraftExtensions repository (a metadata stripper and a file converter), none installed by default |
+| Settings | Eight interface languages, the theme, an optional scheduled drift check, page tips, WindowCraft update checks, support and website links |
 
 <table>
   <tr>
@@ -99,7 +99,7 @@ DNS changes, app installs and removals from the AppX tab have no Time Machine se
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/extensions.png" alt="The Extensions page with the Available extensions group and Metadata stripper" width="100%">
+      <img src="docs/screenshots/extensions.png" alt="File converter with image and document formats for a selected photo" width="100%">
       <br>
       <sub>Install individual tools from the WindowCraftExtensions repository.</sub>
     </td>
@@ -116,9 +116,9 @@ DNS changes, app installs and removals from the AppX tab have no Time Machine se
       <sub>Choose a Windows edition before you build an ISO or prepare a USB drive.</sub>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/first-start.png" alt="The plan suggested after four questions on first launch" width="100%">
+      <img src="docs/screenshots/tips.png" alt="Applications with a page tip on the first launch" width="100%">
       <br>
-      <sub>Four questions suggest a preset on first launch. You decide when to run it.</sub>
+      <sub>Follow the page tips or dismiss them at any time.</sub>
     </td>
   </tr>
 </table>
@@ -127,7 +127,7 @@ DNS changes, app installs and removals from the AppX tab have no Time Machine se
 
 WindowCraft runs on Windows 11 (build 22000 or later). Download the [latest release](https://github.com/nordandev/WindowCraft/releases/latest).
 
-[Version 2.2.6](docs/RELEASE-NOTES-2.2.6.md) speeds up search, scrolling and rollback. The [performance comparison with 2.2.5](docs/PERFORMANCE-2.2.6.md) covers all nine pages, startup and background work.
+[Version 2.3.0](docs/RELEASE-NOTES-2.3.0.md) shows compatible formats after you choose files, opens directly on Applications and keeps page tips available in Settings.
 
 | File | Use it when |
 | :--- | :--- |
@@ -140,7 +140,7 @@ Checksums are in `SHA256SUMS.txt`. The builds are unsigned, so SmartScreen may w
 An administrator can preset the interface language for every user with `WCLANGUAGE` (`en`, `pl`, `de`, `fr`, `es`, `it`, `pt-BR` or `uk`). A user's own choice in the app wins.
 
 ```powershell
-msiexec /i WindowCraft-2.2.6-x64.msi WCLANGUAGE=pl /qn
+msiexec /i WindowCraft-2.3.0-x64.msi WCLANGUAGE=pl /qn
 ```
 
 ## Update or uninstall
@@ -149,7 +149,7 @@ Run a newer Setup or MSI to update WindowCraft and keep your history. To remove 
 
 If removal fails because a file is in use, close the program that holds it and try again. If the cleanup program cannot run, an administrator can use `WCSKIPCLEANUP=1` with `msiexec /x` as a last resort. This skips process shutdown and data removal. Close WindowCraft first and use a working portable copy to clean up afterwards.
 
-For a portable copy, run `.\WindowCraft-2.2.6-x64-portable.exe --purge-data` from an elevated PowerShell window in the download folder, then delete the executable. Use the ARM64 filename if you downloaded that build. Without elevation the command removes only your own data.
+For a portable copy, run `.\WindowCraft-2.3.0-x64-portable.exe --purge-data` from an elevated PowerShell window in the download folder, then delete the executable. Use the ARM64 filename if you downloaded that build. Without elevation the command removes only your own data.
 
 ## Privacy
 
