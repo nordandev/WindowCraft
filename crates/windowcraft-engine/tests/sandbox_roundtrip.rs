@@ -795,6 +795,17 @@ fn a_service_disabled_after_apply_stays_disabled_during_drift_repair() {
 fn preset_runs_end_to_end() {
     let rig = rig("preset");
     let catalog = rig.engine.catalog.clone();
+    let scope = &rig.sandbox.scope;
+    let menu = &catalog.tweak("right-click-menu").unwrap().registry;
+    let handler = RegValue::String("original.dll".into());
+    for entry in menu {
+        scope.write(&RegPath::parse(&entry.path).unwrap(), &entry.name, &handler).unwrap();
+    }
+    let shell = r"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell";
+    let view = RegPath::parse(&format!(r"{shell}\Bags\7\Shell")).unwrap();
+    let history = RegPath::parse(&format!(r"{shell}\BagMRU\0")).unwrap();
+    scope.write(&view, "Mode", &RegValue::DWord(4)).unwrap();
+    scope.write(&history, "NodeSlot", &RegValue::DWord(7)).unwrap();
     let items: Vec<(&Tweak, TweakAction)> = catalog
         .presets
         .standard
@@ -805,7 +816,24 @@ fn preset_runs_end_to_end() {
     let report = rig.engine.run("Standard", &items, &CancelToken::new(), |_, _| steps += 1).unwrap();
     assert_eq!(report.applied.len(), 14, "{:?}", report.failed);
     assert_eq!(steps, 14);
-    assert!(rig.native.ran.lock().unwrap().contains(&NativeOp::RestorePoint));
+    {
+        let ran = rig.native.ran.lock().unwrap();
+        assert_eq!(ran.first(), Some(&NativeOp::RestorePoint));
+        assert!(ran.contains(&NativeOp::TempCleanup));
+        assert!(!ran.contains(&NativeOp::DiskCleanup));
+        assert!(!ran.contains(&NativeOp::ResetComponentBase));
+    }
+    let check_explorer = || {
+        for entry in menu {
+            let path = RegPath::parse(&entry.path).unwrap();
+            assert_eq!(scope.read(&path, &entry.name).unwrap().as_ref(), Some(&handler));
+        }
+        assert_eq!(scope.read(&view, "Mode").unwrap(), Some(RegValue::DWord(4)));
+        assert_eq!(scope.read(&history, "NodeSlot").unwrap(), Some(RegValue::DWord(7)));
+    };
+    check_explorer();
+    rig.engine.rollback_session(report.session).unwrap();
+    check_explorer();
 }
 
 #[test]
