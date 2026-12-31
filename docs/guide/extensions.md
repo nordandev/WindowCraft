@@ -60,7 +60,9 @@ Note: FLV, OGV, TS, and HEIF files are not supported.
 
 Click Choose files, select one or more files, then choose a category and click an output format to start. The grid shows formats shared by all selected files. If you select a PDF and an MP3 together, pick them separately. Each file keeps its original name and contents. A copy goes into the same folder, with a suffix such as ` (2)` if the name is taken.
 
-The installed converter determines the formats you see. All conversion runs on this computer. The command line is `file-converter.exe --json --lang <tag> --to <format> -- <files...>`.
+If SVG or PDF is missing, click Refresh and update File converter to [1.1.0](https://github.com/nordandev/WindowCraftExtensions/releases/tag/file-converter-v1.1.0) or later. Try a single PNG or JPG. Choose Images for SVG or Documents for PDF. The picker hides any format already present in your selection.
+
+All conversion runs on this computer. The command line is `file-converter.exe --json --lang <tag> --to <format> -- <files...>`.
 
 ### Images and documents
 

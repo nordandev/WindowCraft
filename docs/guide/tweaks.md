@@ -10,9 +10,11 @@ If you enter a different administrator account at the Windows elevation prompt, 
 
 ## What the status means
 
-A check mark in the box means you selected the tweak. The status on the right shows what Windows reported at the last scan. For example, `Partial 4/14` means four of the fourteen checks for one tweak matched. Open the eye icon to inspect the individual values. Registry values can match even when a policy or an app ignores them.
+A check mark means you selected the tweak. The dot on the right shows what Windows reported at the last scan. Point to an amber dot to see how many settings match. Open the eye icon to inspect individual values. Registry values can match even when a policy or an app ignores them.
 
-Detect Applied replaces the checkbox selection with fully applied tweaks. It also refreshes switches and choices. WindowCraft distinguishes a failed read from an unavailable setting. An unavailable setting stays out of the queue. A green dot means applied, amber means partly applied, gray means unavailable and red means the read failed. Hover over the dot for details, including the number of matching settings. Actions like deleting files have no lasting on or off state.
+A green dot means applied, amber means partly applied, gray means unavailable and red means the read failed. Actions like deleting files have no lasting on or off state.
+
+Detect Applied replaces the checkbox selection with fully applied tweaks. It also refreshes switches and choices. Unavailable settings stay out of the queue.
 
 Clear drops all selected tweaks and imported switches and choices. The other queues stay as they are. Clear leaves Windows settings alone. Open [Time Machine](time-machine.md) to undo recorded changes.
 
@@ -26,7 +28,7 @@ A preset replaces the current tweak queue. Each larger preset includes the prece
 | Standard | 14 | `delivery-optimization`, `disable-windows-ads`, `disable-search-highlights`, `disable-explorer-auto-discovery`, `wpbt`, `services`, `end-task-on-taskbar`, `delete-temp-files` |
 | Advanced | 22 | `widget`, `windows-ai`, `edge-debloat`, `disable-bgapps`, `disable-game-dvr`, `right-click-menu`, `remove-home-and-gallery`, `logi-block` |
 
-When you ask for a restore point, WindowCraft creates it first. If that fails, it stops the run. Review the named actions in the confirmation dialog before you proceed. Time Machine cannot recover files deleted by a cleanup.
+When you ask for a restore point, WindowCraft creates it first. If that fails, it stops the run. Review the named actions in the confirmation dialog before you proceed. Standard and Advanced delete temporary files. Disk Cleanup and resetting the Windows component base are separate choices outside the presets. Time Machine cannot recover deleted files.
 
 ## Profiles
 

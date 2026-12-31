@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "file-converter",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": {
     "en": "File converter",
     "pl": "Konwerter plików",
@@ -672,12 +672,12 @@
   },
   "downloads": {
     "x64": {
-      "url": "https://github.com/windowcraftdev/WindowCraftExtensions/releases/download/file-converter-v1.0.0/file-converter-x64.exe",
-      "sha256": "7d7b299bb34710695d2248e0cad6ac18e6bd2f6f59b59858e44cc6a084afe674"
+      "url": "https://github.com/windowcraftdev/WindowCraftExtensions/releases/download/file-converter-v1.1.0/file-converter-x64.exe",
+      "sha256": "19a18b28278bdf30f25b9d23f2a484c9a2d28e9c6737ac29eba5cfe5f4079672"
     },
     "arm64": {
-      "url": "https://github.com/windowcraftdev/WindowCraftExtensions/releases/download/file-converter-v1.0.0/file-converter-arm64.exe",
-      "sha256": "e4ec845d41fb0629ce9b3ee6620f482cf07297eda225ba34aa5e64c88c0fe043"
+      "url": "https://github.com/windowcraftdev/WindowCraftExtensions/releases/download/file-converter-v1.1.0/file-converter-arm64.exe",
+      "sha256": "62fab0568c4aeef0e161eb50e8de932023b9def38ae879dc3cfd4c9b7c0f57c7"
     }
   }
 }

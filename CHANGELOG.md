@@ -1,7 +1,7 @@
 <!-- Made by Nordan -->
 # Changelog
 
-## 2.3.0 - 2026-12-30
+## 2.3.0 - 2026-12-31
 
 WindowCraft opens without the first-run questionnaire. Page tips remain available in Settings. Colored dots show tweak status. Point to a dot to see the details.
 

@@ -3,11 +3,11 @@
 
 ## WindowCraft 2.3.0
 
-The first x64 release test run passed 807 tests and skipped 52 opt-in tests. Clippy passed with warnings treated as errors. The last cleanup changes landed during compilation. Use the GitHub Actions results for the final commit and both sets of packages. See the [release notes](RELEASE-NOTES-2.3.0.md).
+The [release candidate](https://github.com/nordandev/WindowCraft/actions/runs/52834710429) passed 808 x64 release tests and skipped 52 opt-in tests. Four rendering tests passed separately. Clippy, the ARM64 cross-check and the locked release builds passed. Both native runners opened the portable app, upgraded MSI and Setup from 2.2.6 and removed each installation. A locked data file blocked MSI removal on both architectures. See the [release notes](RELEASE-NOTES-2.3.0.md).
 
 On Windows 11 Pro x64 build 26300.10251 in WCTest, the first folder menu opened in 5.5 seconds before any tweaks. The next baseline run waited for the menu to close between clicks. All 30 attempts across two folders and a file opened in 400 ms or less. The test stopped before applying Standard. Neither the menu after restart nor System Restore after disk cleanup was verified. The full ISO build and boot test did not run.
 
-The Windows workflow checks both architectures, runs the release tests and renders the interface before packaging. The installer jobs use separate x64 and ARM64 runners. They check the portable app and the upgrade and removal paths for MSI and Setup.
+The registry sandbox checked that applying and rolling back Standard preserved folder views, Explorer history and menu handlers. The eight public screenshots use the dark theme. The converter fixture matches the [File converter 1.1.0 release](https://github.com/nordandev/WindowCraftExtensions/releases/tag/file-converter-v1.1.0).
 
 ## WindowCraft 2.2.6
 
